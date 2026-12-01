@@ -69,6 +69,19 @@ final class CardScrollView: PopoverScrollView {
 
 final class GmailEmailRow: NSButton, CardListRow {
     static let inset: CGFloat = 14
+    private static let codeIcon: NSImage? = {
+        let image = Bundle.module.url(forResource: "VerificationTicket", withExtension: "svg")
+            .flatMap(NSImage.init(contentsOf:))
+        image?.size = NSSize(width: 16, height: 16)
+        image?.isTemplate = true
+        return image
+    }()
+    private static let codeTrailingInset = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .overlay)+4
+    static let unreadSenderFont = NSFont.systemFont(ofSize: 14, weight: .medium)
+    static let subjectFontSize: CGFloat = 13
+    static let previewFont = NSFont.systemFont(ofSize: 12, weight: .regular)
+    static func previewColor(_ theme: RiseTheme) -> NSColor { theme.text.withAlphaComponent(0.65) }
+    static func hoverColor(_ theme: RiseTheme) -> NSColor { theme.text.withAlphaComponent(0.04) }
     static var cardWidth: CGFloat { PullRequestTooltip.width }
     static var cardMaximumHeight: CGFloat { 400 }
     static var loadingText: String { "Loading emails" }
@@ -79,6 +92,7 @@ final class GmailEmailRow: NSButton, CardListRow {
     let sender = NSTextField(labelWithString: "")
     let subject = NSTextField(labelWithString: "")
     let preview = NSTextField(wrappingLabelWithString: "")
+    let codeIndicator: NSButton?
     private let divider = Surface()
     var onOpen: (() -> Void)?
     /// The card sets this from the pointer, since scrolling moves rows without telling them.
@@ -87,17 +101,29 @@ final class GmailEmailRow: NSButton, CardListRow {
     override var isFlipped: Bool { true }
     init(_ email: GmailEmail) {
         self.email = email
+        codeIndicator = email.verificationCode.flatMap { _ in
+            Self.codeIcon.map { NSButton(image: $0, target: nil, action: nil) }
+        }
         super.init(frame: .zero)
         title = ""; isBordered = false; target = self; action = #selector(openEmail)
         // Read emails step down a weight, so unread ones stand out as they do in the inbox.
         let weight: NSFont.Weight = email.unread ? .medium : .regular
-        sender.stringValue = email.sender; sender.font = .systemFont(ofSize: 14, weight: weight)
+        sender.stringValue = email.sender; sender.font = email.unread ? Self.unreadSenderFont : .systemFont(ofSize: 14)
         sender.lineBreakMode = .byTruncatingTail
-        subject.stringValue = email.subject; subject.font = .systemFont(ofSize: 13, weight: weight)
+        subject.stringValue = email.subject; subject.font = .systemFont(ofSize: Self.subjectFontSize, weight: weight)
         subject.lineBreakMode = .byTruncatingTail; subject.maximumNumberOfLines = 1
-        preview.stringValue = email.preview; preview.font = .systemFont(ofSize: 12, weight: .regular)
+        preview.stringValue = email.preview; preview.font = Self.previewFont
         preview.maximumNumberOfLines = 3; preview.cell?.truncatesLastVisibleLine = true
         [sender, subject, preview, divider].forEach(addSubview)
+        if let codeIndicator {
+            codeIndicator.title = ""; codeIndicator.imagePosition = .imageOnly; codeIndicator.isBordered = false
+            codeIndicator.target = self; codeIndicator.action = #selector(copyCodeToClipboard)
+            codeIndicator.setAccessibilityLabel("Copy verification code")
+            setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Copy code") { [weak self] in
+                self?.copyCodeToClipboard(); return self != nil
+            }])
+            addSubview(codeIndicator)
+        }
         setAccessibilityLabel((email.unread ? "Unread, " : "")+email.sender+", "+email.subject)
         setAccessibilityValue(email.preview)
     }
@@ -107,7 +133,8 @@ final class GmailEmailRow: NSButton, CardListRow {
         // Read emails are a little dimmer too, though brighter than the preview.
         let text = email.unread ? theme.text : theme.text.withAlphaComponent(0.82)
         sender.textColor = text; subject.textColor = text
-        preview.textColor = theme.text.withAlphaComponent(0.65)
+        preview.textColor = Self.previewColor(theme)
+        codeIndicator?.contentTintColor = theme.text.withAlphaComponent(0.8)
         divider.fill = theme.text.withAlphaComponent(0.12); divider.isHidden = last
         needsDisplay = true
     }
@@ -126,23 +153,41 @@ final class GmailEmailRow: NSButton, CardListRow {
         super.layout()
         let x = Self.inset-2, width = bounds.width-2*x
         sender.frame = NSRect(x: x, y: Self.top, width: width, height: lineHeight(sender))
-        subject.frame = NSRect(x: x, y: sender.frame.maxY+Self.gap, width: width, height: lineHeight(subject))
+        let subjectY = sender.frame.maxY+Self.gap, subjectHeight = lineHeight(subject)
+        var subjectWidth = width
+        if let codeIndicator, let size = codeIndicator.image?.size {
+            let gap: CGFloat = 4
+            let naturalWidth = ceil((email.subject as NSString).size(withAttributes: [.font: subject.font!]).width)+4
+            let availableWidth = bounds.maxX-Self.codeTrailingInset-size.width-gap-x
+            subjectWidth = min(naturalWidth, max(0, availableWidth))
+            codeIndicator.frame = NSRect(x: x+subjectWidth+gap, y: subjectY+(subjectHeight-size.height)/2,
+                                         width: size.width, height: size.height)
+        }
+        subject.frame = NSRect(x: x, y: subjectY, width: subjectWidth, height: subjectHeight)
         preview.isHidden = email.preview.isEmpty
         preview.frame = NSRect(x: x, y: subject.frame.maxY+Self.previewGap, width: width, height: height(preview, width: width, lines: 3))
         divider.frame = NSRect(x: 0, y: bounds.height-0.5, width: bounds.width, height: 0.5)
     }
     override func draw(_ dirtyRect: NSRect) {
-        if isHovered { theme.text.withAlphaComponent(0.04).setFill(); bounds.fill() }
+        if isHovered { Self.hoverColor(theme).setFill(); bounds.fill() }
     }
-    override func hitTest(_ point: NSPoint) -> NSView? { bounds.contains(convert(point, from: superview)) ? self : nil }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        if let codeIndicator, codeIndicator.frame.contains(local) { return codeIndicator }
+        return self
+    }
+    @discardableResult func copyCode(to pasteboard: NSPasteboard) -> Bool {
+        guard let code = email.verificationCode else { return false }
+        pasteboard.clearContents()
+        return pasteboard.setString(code, forType: .string)
+    }
+    @objc func copyCodeToClipboard() { copyCode(to: .general) }
     @objc private func openEmail() { onOpen?() }
 }
 
-/// Gmail and Proton Mail tabs share their card.
-typealias GmailTooltip = ListCard<GmailEmailRow>
-
 /// The same surface and positioning springs as the PR card, with a bounded, native list.
-@MainActor final class ListCard<Row: CardListRow>: FlippedView {
+@MainActor class ListCard<Row: CardListRow>: FlippedView {
     static var width: CGFloat { Row.cardWidth }
     static var maximumHeight: CGFloat { Row.cardMaximumHeight }
     let scroll = CardScrollView()
@@ -157,7 +202,7 @@ typealias GmailTooltip = ListCard<GmailEmailRow>
     private var anchorTop: CGFloat = 0, maxBottom: CGFloat = 0, contentHeight: CGFloat = 72
     private var loading = false, hasMore = false, error: String?
     private var layingOut = false
-    private var theme = RiseTheme.neutral
+    private(set) var theme = RiseTheme.neutral
     private(set) var key: String?
     var onPointer: ((Bool) -> Void)?
     var onLoadMore: (() -> Void)?
@@ -197,10 +242,19 @@ typealias GmailTooltip = ListCard<GmailEmailRow>
     override func mouseExited(with event: NSEvent) { onPointer?(false); updateHover() }
     override func mouseMoved(with event: NSEvent) { updateHover() }
     /// Only the row under the pointer is highlighted, including after the list scrolls under it.
-    func updateHover() {
-        let point = window.map { stack.convert($0.mouseLocationOutsideOfEventStream, from: nil) }
-        let inside = !isHidden && window.map { bounds.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } == true
-        for row in rows { row.isHovered = inside && point.map(row.frame.contains) == true }
+    func updateHover() { updateHover(at: window?.mouseLocationOutsideOfEventStream) }
+    func updateHover(at point: NSPoint?) { highlight(rowUnderPointer(at: point)) }
+    func highlight(_ hovered: Row?) {
+        for row in rows { row.isHovered = row === hovered }
+    }
+    func containsPointer(at point: NSPoint?) -> Bool {
+        key != nil && !isHidden && point.map { bounds.intersection(visibleRect).contains(convert($0, from: nil)) } == true
+    }
+    func rowUnderPointer(at point: NSPoint?) -> Row? {
+        guard let point, containsPointer(at: point),
+              scroll.contentView.bounds.contains(scroll.contentView.convert(point, from: nil)) else { return nil }
+        let local = stack.convert(point, from: nil)
+        return rows.first { $0.frame.contains(local) }
     }
 
     /// Comes and goes with the hover cards' motion, out of its tab or out of `growsFrom` when given.
@@ -215,7 +269,7 @@ typealias GmailTooltip = ListCard<GmailEmailRow>
         KeroLitEdge.apply(to: panel, theme: theme)
         if switching { rows.forEach { $0.removeFromSuperview() }; rows = []; scroll.contentView.scroll(to: .zero); scroll.hideScrollerUntilScrolled() }
         update(inbox)
-        if appearing { height.settle(); if !glides { top.settle() }; render() }
+        if appearing { height.settle(); if !glides { top.settle() }; render(); updateHover() }
         if appearing && !glides { CardMotionAnimator.animateIn(self, CardMotion.selected, tab: tabOrigin) }
         animate()
     }
@@ -298,7 +352,10 @@ typealias GmailTooltip = ListCard<GmailEmailRow>
         panel.layer?.shadowPath = PageOutline.path(in: panel.bounds, radius: FindBar.radius, continuous: true)
         scroll.reflectScrolledClipView(scroll.contentView)
     }
-    @objc private func scrolled() { updateHover(); loadIfNearEnd() }
+    @objc private func scrolled() {
+        guard !layingOut else { return }
+        updateHover(); loadIfNearEnd()
+    }
     private func loadIfNearEnd() {
         guard !layingOut, key != nil, !isHidden, !loading, error == nil, hasMore, !rows.isEmpty,
               scroll.contentView.bounds.height > 0,
@@ -307,7 +364,7 @@ typealias GmailTooltip = ListCard<GmailEmailRow>
     }
     @objc private func retryLoading() { onLoadMore?() }
     private func animate() {
-        guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { height.settle(); top.settle(); render(); return }
+        guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { height.settle(); top.settle(); render(); updateHover(); return }
         guard link == nil else { return }
         lastTick = CACurrentMediaTime()
         let link = displayLink(target: self, selector: #selector(tick(_:)))
@@ -320,5 +377,6 @@ typealias GmailTooltip = ListCard<GmailEmailRow>
             link.invalidate(); self.link = nil; height.settle(); top.settle()
         }
         render()
+        updateHover()
     }
 }

@@ -23,6 +23,7 @@ import AppKit
     func install() {
         guard monitor == nil else { return }
         FloatingPageEntrance.shared.install(); FloatingPageExit.shared.install(); FloatingPageWatcher.shared.install()
+        FloatingPageResize.shared.install()
         FloatingPageTuck.shared.onUntuck = { [weak self] window in self?.untuck(window) }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             self?.route(.from(event), in: event.window, at: event.locationInWindow) == true ? nil : event
@@ -58,7 +59,7 @@ import AppKit
             let verb = moves ? "move" : "don't move"
             FloatingPageLog.logger.notice("Two fingers \(verb, privacy: .public) it: \(reason, privacy: .public), at y \(Int(location.y)) of \(Int(page.frame.height)); \(FloatingPageLog.describe(page), privacy: .public)")
         }
-        guard moves else { return false }
+        guard moves, !FloatingPageResize.shared.isPinching(page) else { return false }
         begin(page, at: input.timestamp)
         handle(input)
         return true
@@ -95,6 +96,7 @@ import AppKit
 
     private func begin(_ window: NSWindow, at timestamp: TimeInterval) {
         guard let screen = window.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        FloatingPageResize.shared.stop(window)
         stopClock()
         FloatingPageEntrance.shared.finish(window)
         // The same window keeps where it was before it was tucked, to come back out there.
@@ -125,6 +127,11 @@ import AppKit
         motion?.untuck()
         FloatingPageTuck.shared.apply(window, edge: nil, area: placementArea(on: screen))
         startClock()
+    }
+    func stopMoving(_ window: NSWindow) {
+        guard self.window === window, motion != nil else { return }
+        if dragging { swallowsMomentum = true }
+        motion = nil; lastInput = nil; stopClock()
     }
     private func end(at timestamp: TimeInterval, cancelled: Bool) {
         motion?.end(at: timestamp, cancelled: cancelled, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
@@ -321,7 +328,8 @@ import AppKit
 
 /// A page's floating window closing from its own X or return button goes as Rise's floating video
 /// does. Chrome closes the window at once, so the engine says so first, while it still shows: Rise
-/// takes its picture, frame and shadow too, and plays the close on that in a window of its own.
+/// takes its frame and shadow, lays the engine's own picture of it over them, and plays the close on
+/// that in a window of its own.
 @MainActor final class FloatingPageExit {
     static let shared = FloatingPageExit()
     /// Room around the window for its shadow, and for the blur to spread into.
@@ -333,25 +341,46 @@ import AppKit
         guard observer == nil else { return }
         // Delivered as the engine posts it, before the window goes.
         observer = NotificationCenter.default.addObserver(forName: Notification.Name("RisePictureInPictureWillClose"), object: nil, queue: nil) { note in
-            MainActor.assumeIsolated { if let window = note.object as? NSWindow { FloatingPageExit.shared.windowWillClose(window) } }
+            let picture = note.userInfo?["picture"].flatMap { value -> CGImage? in
+                CFGetTypeID(value as CFTypeRef) == CGImage.typeID ? (value as! CGImage) : nil
+            }
+            MainActor.assumeIsolated { if let window = note.object as? NSWindow { FloatingPageExit.shared.windowWillClose(window, picture: picture) } }
         }
     }
-    func windowWillClose(_ window: NSWindow) {
+    /// `picture` is the engine's, of the window as its compositor drew it (patch 0058).
+    func windowWillClose(_ window: NSWindow, picture: CGImage?) {
         FloatingPageEntrance.shared.finish(window)
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, window.isVisible,
               let top = NSScreen.screens.first?.frame.maxY else { return }
+        // Without screen recording, the window server's picture of the window leaves out what other
+        // processes draw in it, the page and Chrome's bar, which Chromium's GPU process draws: just
+        // the window's background shows, white in light mode, and that was the close. So without
+        // the engine's picture, the window goes as Chrome closes it rather than flash.
+        guard picture != nil || CGPreflightScreenCaptureAccess() else {
+            FloatingPageLog.logger.notice("Closes without its picture: \(FloatingPageLog.describe(window), privacy: .public)")
+            return
+        }
         let frame = window.frame.insetBy(dx: -Self.margin, dy: -Self.margin)
-        // Only this window's pixels, placed on the screen as they show.
-        guard let picture = CGWindowListCreateImage(CGRect(x: frame.minX, y: top-frame.maxY, width: frame.width, height: frame.height),
-                                                    .optionIncludingWindow, CGWindowID(window.windowNumber), [.bestResolution]) else { return }
+        // Only this window's pixels, placed on the screen as they show: its shadow and shape.
+        guard let shadow = CGWindowListCreateImage(CGRect(x: frame.minX, y: top-frame.maxY, width: frame.width, height: frame.height),
+                                                   .optionIncludingWindow, CGWindowID(window.windowNumber), [.bestResolution]) else { return }
         let stand = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         stand.isOpaque = false; stand.backgroundColor = .clear; stand.hasShadow = false; stand.ignoresMouseEvents = true
         stand.isReleasedWhenClosed = false; stand.animationBehavior = .none; stand.level = window.level
         stand.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         let content = NSView(frame: NSRect(origin: .zero, size: frame.size))
         content.wantsLayer = true; content.layerUsesCoreImageFilters = true
-        content.layer?.contents = picture; content.layer?.contentsGravity = .resize
+        content.layer?.contents = shadow; content.layer?.contentsGravity = .resize
         content.layer?.contentsScale = window.backingScaleFactor
+        if let picture {
+            // Cut to the window's own corners, a touch inside them, so none of the background
+            // beneath shows round them.
+            let page = CALayer()
+            page.frame = CGRect(x: Self.margin, y: Self.margin, width: window.frame.width, height: window.frame.height)
+            page.contents = picture; page.contentsGravity = .resize; page.contentsScale = window.backingScaleFactor
+            page.cornerRadius = max(0, Self.cornerRadius(of: window)-0.5); page.cornerCurve = .continuous; page.masksToBounds = true
+            content.layer?.addSublayer(page)
+        }
         stand.contentView = content
         stand.order(.above, relativeTo: window.windowNumber)
         if let layer = content.layer { FloatingClose.play(on: layer, width: window.frame.width) }
@@ -359,5 +388,15 @@ import AppKit
         DispatchQueue.main.asyncAfter(deadline: .now()+FloatingClose.duration) { [weak self] in
             stand.orderOut(nil); self?.leaving.removeAll { $0 === stand }
         }
+    }
+    private typealias CornerRadius = @convention(c) (AnyObject, Selector) -> CGFloat
+    private static let cornerRadiusSelector = NSSelectorFromString("_cornerRadius")
+    /// The window's corners, as AppKit's frame view rounds them: Chrome sets them to its own on
+    /// macOS 26 (`-_getCachedWindowCornerRadius`, which this asks). Square if that's not there.
+    static func cornerRadius(of window: NSWindow) -> CGFloat {
+        guard let frameView = window.contentView?.superview,
+              let method = class_getInstanceMethod(type(of: frameView), cornerRadiusSelector) else { return 0 }
+        let radius = unsafeBitCast(method_getImplementation(method), to: CornerRadius.self)(frameView, cornerRadiusSelector)
+        return radius.isFinite ? min(max(0, radius), min(window.frame.width, window.frame.height)/2) : 0
     }
 }

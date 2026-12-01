@@ -10,6 +10,9 @@ import RiseCore
     private var selected = false
     private var theme = RiseTheme.neutral
     var dragFill: NSColor? { didSet { update(selected: selected, theme: theme) } }
+    /// A right click (or Control-click) on the pair rather than either half: the gap between the
+    /// halves and the edges round them, which each half's own menu doesn't reach.
+    var onMenu: ((NSEvent) -> Void)?
     var rowHeight: CGFloat {
         left.showsSubtitle || right.showsSubtitle ? TabAppearance.subtitleRowHeight + 8 : TabAppearance.height
     }
@@ -32,6 +35,18 @@ import RiseCore
         divider.isHidden = selected
         setAccessibilityLabel("Split tabs: \(left.titleField.stringValue) and \(right.titleField.stringValue)" + (selected ? ", selected" : ""))
         needsLayout = true; needsDisplay = true
+    }
+    /// The divider is only drawn; the gap it sits in is the pair's.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === divider ? self : hit
+    }
+    override func rightMouseDown(with event: NSEvent) {
+        if let onMenu { onMenu(event) } else { super.rightMouseDown(with: event) }
+    }
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control), let onMenu { onMenu(event); return }
+        super.mouseDown(with: event)
     }
     override func layout() {
         super.layout()

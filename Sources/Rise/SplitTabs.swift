@@ -127,13 +127,13 @@ import RiseCore
 
     func installSplitHandle() {
         splitHandle.isHidden = true
+        splitHandle.setHoverHint("Drag or swipe to resize the split")
         pageShadow.addSubview(splitHandle, positioned: .above, relativeTo: pageClip)
         var start: Double?
         splitHandle.onDrag = { [weak self] distance in
             guard let self, let group = self.activeSplitGroup else { return }
-            self.splitMotion?.stop(); self.splitMotion = nil
             let from = start ?? group.fraction; start = from
-            self.setSplitFraction(from+Double(distance/max(1, self.pageBody.width-Self.splitGap)), of: group.id)
+            self.resizeSplit(by: distance, from: from, id: group.id)
         }
         splitHandle.onDragEnd = { [weak self] in start = nil; self?.scheduleSave() }
         splitHandle.onReset = { [weak self] in self?.centerSplit() }
@@ -141,6 +141,18 @@ import RiseCore
         splitHandle.onReturnToPeek = { [weak self] in self?.returnSplitToPeek() }
         splitHandle.onSwapSides = { [weak self] in self?.swapSplitSides() }
         splitHandle.swapShortcut = { NSApp.mainMenu?.items.lazy.compactMap { $0.submenu?.items.first { $0.action == #selector(BrowserController.swapSplitSides) } }.first }
+    }
+    func handleSplitResizeScroll(_ event: NSEvent) -> Bool {
+        let group = activeSplitGroup
+        return splitHandle.handleResizeScroll(event, splitID: group?.id) { distance in
+            guard let group else { return }
+            resizeSplit(by: distance, from: group.fraction, id: group.id)
+            scheduleSave()
+        }
+    }
+    private func resizeSplit(by distance: CGFloat, from fraction: Double, id: UUID) {
+        splitMotion?.stop(); splitMotion = nil
+        setSplitFraction(fraction+Double(distance/max(1, pageBody.width-Self.splitGap)), of: id)
     }
     func setSplitFraction(_ fraction: Double, of id: UUID) {
         guard let index = splitGroups.firstIndex(where: { $0.id == id }) else { return }

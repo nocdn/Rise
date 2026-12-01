@@ -1,15 +1,23 @@
 import AppKit
 
 enum GmailCategory: String, CaseIterable {
-    case primary, promotions, social, updates, forums, purchases, reservations, all
-    var title: String { self == .all ? "All Categories" : rawValue.capitalized }
-    var query: String { self == .all ? "in:inbox" : "in:inbox category:\(rawValue)" }
+    case primary, promotions, social, updates, forums, purchases, reservations, all, allMail
+    var title: String {
+        switch self {
+        case .all: "All Categories"
+        case .allMail: "All Mail"
+        default: rawValue.capitalized
+        }
+    }
+    private var inboxQuery: String { self == .all ? "in:inbox" : "in:inbox category:\(rawValue)" }
+    var previewRoute: String { self == .allMail ? route : "search/\(inboxQuery)" }
     /// Gmail's own view of the category: an inbox tab where it has one, else its search.
     var route: String {
         switch self {
+        case .allMail: "all"
         case .primary, .all: "inbox"
         case .social, .promotions, .updates, .forums: "category/\(rawValue)"
-        case .purchases, .reservations: "search/\(query)"
+        case .purchases, .reservations: previewRoute
         }
     }
 }
@@ -29,9 +37,9 @@ struct GmailAccount: Equatable {
         parts.fragment = nil
         guard let base = parts.url else { return nil }; baseURL = base
     }
-    func searchURL(category: GmailCategory, page: Int) -> URL {
+    func previewURL(category: GmailCategory, page: Int) -> URL {
         var parts = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
-        parts.fragment = "search/\(category.query)" + (page > 1 ? "/p\(page)" : "")
+        parts.fragment = category.previewRoute + (page > 1 ? "/p\(page)" : "")
         return parts.url!
     }
     func listURL(category: GmailCategory, page: Int = 1) -> URL {
@@ -60,6 +68,9 @@ struct GmailEmail: MailListItem {
     let subject: String
     let preview: String
     var unread = false
+    var verificationCode: String? = nil
+
+    private enum CodingKeys: String, CodingKey { case id, sender, subject, preview, unread }
 }
 
 struct MailPage<Item: Decodable>: Decodable {
@@ -245,7 +256,7 @@ extension MailInbox where Reader == GmailPageReader {
             if !advanced { throw Failure.unavailable }
         } else {
             self.request = request; self.page = 0; firstID = nil
-            let url = request.account.searchURL(category: request.category, page: page)
+            let url = request.account.previewURL(category: request.category, page: page)
             // Gmail rewrites the address's encoding. The same route would only scroll to its
             // fragment, so refreshing it needs a real reload.
             if Self.route(web.url) == Self.route(url) { web.reload() } else { web.load(url) }
@@ -257,9 +268,8 @@ extension MailInbox where Reader == GmailPageReader {
             if !web.isLoading, GmailAccount(url: web.url) == request.account,
                let value = try? await run(Self.snapshot, in: web),
                let raw = value as? [String: Any], raw["ready"] as? Bool == true,
-               raw["query"] as? String == request.category.query, page > 1 || raw["page"] as? Int == 1,
-               let data = try? JSONSerialization.data(withJSONObject: raw),
-               let result = try? JSONDecoder().decode(GmailPage.self, from: data),
+               raw["list"] as? String == request.category.previewRoute, page > 1 || raw["page"] as? Int == 1,
+               let result = try? Self.decodePage(raw),
                page == 1 || result.emails.isEmpty || result.emails.first?.id != previous {
                 self.page = page; firstID = result.emails.first?.id
                 return result
@@ -269,6 +279,16 @@ extension MailInbox where Reader == GmailPageReader {
         throw Failure.unavailable
     }
     func cancel() { companion?.stopLoading(); request = nil; page = 0; firstID = nil }
+    static func decodePage(_ raw: [String: Any]) throws -> GmailPage {
+        let data = try JSONSerialization.data(withJSONObject: raw)
+        let page = try JSONDecoder().decode(GmailPage.self, from: data)
+        let emails = page.emails.map { email in
+            var email = email
+            email.verificationCode = EmailVerificationCode.extract(subject: email.subject, preview: email.preview)
+            return email
+        }
+        return GmailPage(emails: emails, hasMore: page.hasMore)
+    }
     nonisolated static func route(_ url: URL?) -> String? {
         guard let url, let fragment = url.fragment else { return nil }
         var parts = URLComponents(url: url, resolvingAgainstBaseURL: false); parts?.fragment = nil
@@ -322,9 +342,9 @@ extension MailInbox where Reader == GmailPageReader {
       const hasMore = !!next && next.getAttribute('aria-disabled') !== 'true' && !next.classList.contains('T-I-JE');
       const empty = [...document.querySelectorAll('.ae4 .TC')].some(e => e.getClientRects().length && clean(e.textContent));
       const route = decodeURIComponent(location.hash.slice(1)).replace(/\+/g, ' ');
-      const query = route.startsWith('search/') ? route.slice(7).replace(/\/p\d+$/, '') : '';
+      const list = route.replace(/\/p\d+$/, '');
       const page = Number(route.match(/\/p(\d+)$/)?.[1] || 1);
-      return {emails, hasMore, query, page, ready: emails.length > 0 || empty};
+      return {emails, hasMore, list, page, ready: emails.length > 0 || empty};
     })();
     """#
 }

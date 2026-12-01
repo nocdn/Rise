@@ -25,6 +25,11 @@ import RiseCore
         // A busy page mustn't hold the swap up.
         DispatchQueue.main.asyncAfter(deadline: .now()+0.08) { start() }
     }
+    /// A split's sides from its menu in the sidebar: the one showing swaps as its pages cross over,
+    /// any other at once, as nothing of it shows.
+    func swapSidesOfSplit(_ id: UUID) {
+        if activeSplitGroup?.id == id { swapSplitSides() } else { swapSplitGroupSides(id) }
+    }
     private func swapSplitGroupSides(_ id: UUID) {
         guard let index = splitGroups.firstIndex(where: { $0.id == id }) else { return }
         let group = splitGroups[index]

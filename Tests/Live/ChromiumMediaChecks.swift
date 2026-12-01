@@ -482,6 +482,9 @@ private final class HeaderRecordingServer {
         <table><tr class="zA zE"><td class="yW"><span email="a@example.com" name="Alice">Ali…</span></td>
         <td><span class="bog"><span data-legacy-thread-id="abcdef">Subject &amp; details</span><img alt="image"></span>
         <span class="y2"><span class="Zt"> - </span>Hello <b>there</b><img alt="ignored"><span aria-hidden="true">hidden</span>!\u{200b} More text.</span></td></tr></table>
+        <table><tr class="zA zE"><td class="yW"><span email="accounts@example.com">Accounts</span></td>
+        <td><span class="bog"><span data-legacy-thread-id="123abc">Verify your email</span></span>
+        <span class="y2"><span class="Zt"> - </span>Your one-time code is <b>042</b>&nbsp;<span>681</span>.</span></td></tr></table>
         <div role="button" id="older"><img class="amJ"></div>
         <script>older.onclick = () => older.setAttribute('aria-disabled', 'true')</script>
         """, baseURL: URL(string: "https://mail.google.com/mail/u/0/#search/in%3Ainbox+category%3Aupdates"))
@@ -492,10 +495,11 @@ private final class HeaderRecordingServer {
         }
         let snapshot = try await reader(GmailPageReader.snapshot)
         let raw = try XCTUnwrap(snapshot as? [String: Any])
-        let page = try JSONDecoder().decode(GmailPage.self, from: JSONSerialization.data(withJSONObject: raw))
-        XCTAssertEqual(page.emails, [GmailEmail(id: "abcdef", sender: "Alice", subject: "Subject & details", preview: "Hello there! More text.", unread: true)])
+        let page = try GmailPageReader.decodePage(raw)
+        XCTAssertEqual(page.emails.first, GmailEmail(id: "abcdef", sender: "Alice", subject: "Subject & details", preview: "Hello there! More text.", unread: true))
+        XCTAssertEqual(page.emails.last?.verificationCode, "042681")
         XCTAssertTrue(page.hasMore); XCTAssertEqual(raw["ready"] as? Bool, true)
-        XCTAssertEqual(raw["query"] as? String, "in:inbox category:updates")
+        XCTAssertEqual(raw["list"] as? String, "search/in:inbox category:updates")
         _ = try await web.evaluateJavaScript("window.shifted = []; document.querySelector('tr.zA').addEventListener('click', e => shifted.push(e.shiftKey)); 0")
         let popped = try await web.evaluateJavaScript(GmailPageReader.popOut("abcdef")) as? Bool
         XCTAssertEqual(popped, true)
@@ -507,6 +511,10 @@ private final class HeaderRecordingServer {
         XCTAssertEqual(advanced, true)
         let stopped = try await reader(GmailPageReader.nextPage) as? Bool
         XCTAssertEqual(stopped, false)
+        _ = try await web.evaluateJavaScript("location.hash = 'all/p2'; 0")
+        let allMail = try await reader(GmailPageReader.snapshot) as? [String: Any]
+        XCTAssertEqual(allMail?["list"] as? String, GmailCategory.allMail.previewRoute)
+        XCTAssertEqual(allMail?["page"] as? Int, 2)
         _ = try await web.evaluateJavaScript("document.body.innerHTML = '<div class=ae4><div class=TC>No conversations found.</div></div>'; 0")
         let empty = try await reader(GmailPageReader.snapshot) as? [String: Any]
         XCTAssertEqual(empty?["ready"] as? Bool, true, "An empty category finishes loading")

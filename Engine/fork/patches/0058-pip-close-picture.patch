@@ -1,0 +1,227 @@
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -71,6 +71,7 @@ source_set("picture_in_picture_browser_frame_view") {
+     "//chrome/browser/ui/views/frame:browser_view_header",
+     "//chrome/browser/ui/views/page_info",
+     "//components/vector_icons",
++    "//components/viz/common",
+     "//components/web_modal",
+     "//components/webapps/isolated_web_apps:scheme",
+     "//content/public/common",
+diff --git a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
+--- a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
++++ b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
+@@ -7,6 +7,7 @@
+ #include <memory>
+ 
+ #include "base/containers/to_vector.h"
++#include "base/functional/bind.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/task/single_thread_task_runner.h"
+@@ -287,11 +288,19 @@ PictureInPictureBrowserFrameView::PictureInPictureBrowserFrameView(
+                   IDS_PICTURE_IN_PICTURE_BACK_TO_TAB_CONTROL_TEXT),
+               base::BindRepeating(
+                   [](PictureInPictureBrowserFrameView* frame_view) {
+-                    rise_pip::AnnounceClosing(
+-                        frame_view->GetWidget()->GetNativeWindow());
+-                    DefinitelyExitPictureInPicture(
+-                        *frame_view, PictureInPictureWindowManager::
+-                                         UiBehavior::kCloseWindowAndFocusOpener);
++                    rise_pip::CloseWithPicture(
++                        frame_view->GetWidget(),
++                        base::BindOnce(
++                            [](base::WeakPtr<PictureInPictureBrowserFrameView>
++                                   frame_view) {
++                              if (frame_view) {
++                                DefinitelyExitPictureInPicture(
++                                    *frame_view,
++                                    PictureInPictureWindowManager::UiBehavior::
++                                        kCloseWindowAndFocusOpener);
++                              }
++                            },
++                            frame_view->weak_factory_.GetWeakPtr()));
+                   },
+                   base::Unretained(this))));
+       back_to_tab_button_->SetProperty(views::kMarginsKey,
+@@ -308,11 +317,18 @@ PictureInPictureBrowserFrameView::PictureInPictureBrowserFrameView(
+           l10n_util::GetStringUTF16(IDS_PICTURE_IN_PICTURE_CLOSE_CONTROL_TEXT),
+           base::BindRepeating(
+               [](PictureInPictureBrowserFrameView* frame_view) {
+-                rise_pip::AnnounceClosing(
+-                    frame_view->GetWidget()->GetNativeWindow());
+-                DefinitelyExitPictureInPicture(
+-                    *frame_view,
+-                    PictureInPictureWindowManager::UiBehavior::kCloseWindowOnly);
++                rise_pip::CloseWithPicture(
++                    frame_view->GetWidget(),
++                    base::BindOnce(
++                        [](base::WeakPtr<PictureInPictureBrowserFrameView>
++                               frame_view) {
++                          if (frame_view) {
++                            DefinitelyExitPictureInPicture(
++                                *frame_view, PictureInPictureWindowManager::
++                                                 UiBehavior::kCloseWindowOnly);
++                          }
++                        },
++                        frame_view->weak_factory_.GetWeakPtr()));
+               },
+               base::Unretained(this))));
+ 
+diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.h b/chrome/browser/ui/views/frame/rise_pip_top_bar.h
+--- a/chrome/browser/ui/views/frame/rise_pip_top_bar.h
++++ b/chrome/browser/ui/views/frame/rise_pip_top_bar.h
+@@ -24,6 +24,10 @@
+ // square backgrounds that show the moment the pointer is over them, shrink a
+ // touch while pressed, and in the window's corners follow its curve. The
+ // return and close buttons carry the glyphs of Rise's own floating video.
++namespace views {
++class Widget;
++}  // namespace views
++
+ namespace rise_pip {
+ 
+ inline constexpr int kTopBarHeight = 36;
+@@ -164,6 +168,16 @@ void AnnounceShowing(gfx::NativeWindow window);
+ // ("RisePictureInPictureWillClose", posted with the NSWindow).
+ void AnnounceClosing(gfx::NativeWindow window);
+ 
++// Closes `widget` from its own buttons by running `close`, first telling Rise
++// as AnnounceClosing does, with the window's picture as its compositor draws
++// it, page and all, under the notification's "picture" key (a CGImage). Rise
++// can't take that picture itself: without screen recording, the window server
++// leaves out the page, which another process draws, so Rise's close played
++// over a blank window, white in light mode. The close waits for the picture,
++// a frame or two, for at most a tenth of a second, and then goes without one.
++// Once a close is waiting, the window's buttons are ignored.
++void CloseWithPicture(views::Widget* widget, base::OnceClosure close);
++
+ // The system symbol `name` at `point_size`, semibold, in `color`.
+ gfx::ImageSkia SymbolImage(const char* name, float point_size, SkColor color);
+ 
+diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar_mac.mm b/chrome/browser/ui/views/frame/rise_pip_top_bar_mac.mm
+--- a/chrome/browser/ui/views/frame/rise_pip_top_bar_mac.mm
++++ b/chrome/browser/ui/views/frame/rise_pip_top_bar_mac.mm
+@@ -5,9 +5,25 @@
+ #include "chrome/browser/ui/views/frame/rise_pip_top_bar.h"
+ 
+ #import <AppKit/AppKit.h>
++#import <objc/runtime.h>
+ 
++#include <memory>
++#include <utility>
++
++#include "base/apple/scoped_cftyperef.h"
++#include "base/functional/bind.h"
++#include "base/memory/ref_counted.h"
++#include "base/memory/weak_ptr.h"
++#include "base/task/single_thread_task_runner.h"
++#include "base/time/time.h"
++#include "components/viz/common/frame_sinks/copy_output_request.h"
++#include "components/viz/common/frame_sinks/copy_output_result.h"
+ #include "skia/ext/skia_utils_mac.h"
++#include "third_party/skia/include/core/SkBitmap.h"
++#include "third_party/skia/include/utils/mac/SkCGUtils.h"
++#include "ui/compositor/layer.h"
+ #include "ui/gfx/image/image_skia_util_mac.h"
++#include "ui/views/widget/widget.h"
+ 
+ namespace rise_pip {
+ 
+@@ -45,4 +61,95 @@ void AnnounceClosing(gfx::NativeWindow window) {
+                     object:ns_window];
+ }
+ 
++namespace {
++
++// Marks a window whose close is waiting for its picture.
++const char kClosingKey = 0;
++
++// The close, run by whichever comes first: the picture or the time limit.
++class PendingClose : public base::RefCounted<PendingClose> {
++ public:
++  PendingClose(base::WeakPtr<views::Widget> widget, base::OnceClosure close)
++      : widget_(std::move(widget)), close_(std::move(close)) {}
++  PendingClose(const PendingClose&) = delete;
++  PendingClose& operator=(const PendingClose&) = delete;
++
++  void Finish(const SkBitmap& picture) {
++    if (!close_) {
++      return;
++    }
++    base::OnceClosure close = std::move(close_);
++    // Closed meanwhile some other way, with nothing left to announce or close.
++    if (!widget_ || widget_->IsClosed()) {
++      return;
++    }
++    NSWindow* ns_window = widget_->GetNativeWindow().GetNativeNSWindow();
++    if (ns_window) {
++      objc_setAssociatedObject(ns_window, &kClosingKey, nil,
++                               OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++      NSDictionary* info = nil;
++      if (!picture.drawsNothing()) {
++        base::apple::ScopedCFTypeRef<CGImageRef> image(
++            SkCreateCGImageRef(picture));
++        if (image) {
++          info = @{@"picture" : (__bridge id)image.get()};
++        }
++      }
++      [NSNotificationCenter.defaultCenter
++          postNotificationName:@"RisePictureInPictureWillClose"
++                        object:ns_window
++                      userInfo:info];
++    }
++    std::move(close).Run();
++  }
++
++ private:
++  friend class base::RefCounted<PendingClose>;
++  ~PendingClose() = default;
++
++  base::WeakPtr<views::Widget> widget_;
++  base::OnceClosure close_;
++};
++
++}  // namespace
++
++void CloseWithPicture(views::Widget* widget, base::OnceClosure close) {
++  NSWindow* ns_window = widget->GetNativeWindow().GetNativeNSWindow();
++  ui::Layer* layer = widget->GetLayer();
++  if (!ns_window || !layer || !layer->GetCompositor() || !ns_window.visible) {
++    AnnounceClosing(widget->GetNativeWindow());
++    std::move(close).Run();
++    return;
++  }
++  // A second press while the first waits would close the window twice.
++  if (objc_getAssociatedObject(ns_window, &kClosingKey)) {
++    return;
++  }
++  objc_setAssociatedObject(ns_window, &kClosingKey, @YES,
++                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++  auto pending = base::MakeRefCounted<PendingClose>(widget->GetWeakPtr(),
++                                                    std::move(close));
++  // The window's root layer holds the page's surface, so the copy has the
++  // page as the window shows it, in pixels.
++  layer->RequestCopyOfOutput(std::make_unique<viz::CopyOutputRequest>(
++      viz::CopyOutputRequest::ResultFormat::RGBA,
++      viz::CopyOutputRequest::ResultDestination::kSystemMemory,
++      base::BindOnce(
++          [](scoped_refptr<PendingClose> pending,
++             std::unique_ptr<viz::CopyOutputResult> result) {
++            SkBitmap picture;
++            if (result && !result->IsEmpty()) {
++              auto scoped = result->ScopedAccessSkBitmap();
++              picture = scoped.GetOutScopedBitmap();
++            }
++            pending->Finish(picture);
++          },
++          pending)));
++  // A compositor that doesn't draw, as for a covered window, never answers.
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE,
++      base::BindOnce(&PendingClose::Finish, pending, SkBitmap()),
++      base::Milliseconds(100));
++}
++
+ }  // namespace rise_pip

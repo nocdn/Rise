@@ -55,8 +55,7 @@ struct FloatingVideoScrollInput {
     var onTogglePlayback: (() -> Void)?
     var onMinimize: (() -> Void)?
     var onSeek: ((Double, Bool) -> Void)?
-    private var localPinchMonitor: Any?
-    private var globalPinchMonitor: Any?
+    private var magnifyEvents = FloatingMagnifyDeduplicator()
     private var spaceMonitor: Any?
     private lazy var spaceShortcut = FloatingVideoSpaceShortcut(available: { [weak self] in
         guard let self else { return false }; return self.takesSpace(at: self.pointerLocation())
@@ -170,7 +169,7 @@ struct FloatingVideoScrollInput {
         }
         overlay.mouseDrag = { [weak self] event in self?.handleMouse(event) }
         overlay.pinch = { [weak self] event in
-            guard let self, self.isNewMagnify(event) else { return }
+            guard let self, self.magnifyEvents.accepts(event) else { return }
             self.handleMagnification(event.magnification, phase: event.phase, via: "overlay")
         }
         observeScreenChanges()
@@ -409,7 +408,7 @@ struct FloatingVideoScrollInput {
     override func sendEvent(_ event: NSEvent) {
         if event.type == .flagsChanged { overlay.updateModifiers(event.modifierFlags) }
         if event.type == .magnify {
-            if isNewMagnify(event) { handleMagnification(event.magnification, phase: event.phase, via: "panel") }
+            if magnifyEvents.accepts(event) { handleMagnification(event.magnification, phase: event.phase, via: "panel") }
             return
         }
         if event.type == .endGesture, resizeMotion?.phase == .pinching {
@@ -419,29 +418,13 @@ struct FloatingVideoScrollInput {
         super.sendEvent(event)
     }
 
-    /// AppKit sends a pinch to the key window, which this panel never is, so
-    /// one that begins over the video is taken wherever it is delivered. With
-    /// Rise in the background, the global monitor sees it (without consuming it).
     private func installEventMonitors() {
-        guard localPinchMonitor == nil else { return }
-        localPinchMonitor = NSEvent.addLocalMonitorForEvents(matching: Self.pinchTypes) { [weak self] event in
-            // Not `self?.routePinch(event) ?? event`: that turns "handled" (nil) back into the event.
-            guard let self else { return event }
-            self.noteGesture(event, raw: event.type, via: "Rise")
-            return self.routePinch(event)
+        guard spaceMonitor == nil else { return }
+        FloatingPinchEvents.shared.watch(self) { [weak self] event, raw, source in
+            guard let self else { return false }
+            self.noteGesture(event, raw: raw, via: source)
+            return self.routePinch(event) == nil
         }
-        // A trackpad pinch travels as a raw gesture event (type 29) that only
-        // the receiving app turns into magnify, so a global monitor for magnify
-        // alone never fires; watching raw gestures catches it.
-        globalPinchMonitor = NSEvent.addGlobalMonitorForEvents(matching: Self.pinchTypes.union(.gesture)) { [weak self] event in
-            MainActor.assumeIsolated {
-                let raw = event.type
-                let event = event.type == .gesture ? event.cgEvent.flatMap(NSEvent.init(cgEvent:)) ?? event : event
-                self?.noteGesture(event, raw: raw, via: "another app")
-                _ = self?.routePinch(event)
-            }
-        }
-        installGestureTap()
         // The panel never takes keyboard focus, so Space reaches Rise's key window.
         spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
             guard let self else { return event }
@@ -479,18 +462,13 @@ struct FloatingVideoScrollInput {
         // Tracking areas miss the crossing that happened while the panel ignored the mouse.
         overlay.refreshHover()
     }
-    /// A pinch arrives as magnify events, bracketed by the gesture's begin and end.
-    private static let pinchTypes: NSEvent.EventTypeMask = [.magnify, .beginGesture, .endGesture]
-
     private func removeEventMonitors() {
         spaceShortcut.setEnabled(false); returnShortcut.setEnabled(false)
         FloatingResizeCursor.show(nil)
         overlay.hideHoverHints()
         if let localPointerMonitor { NSEvent.removeMonitor(localPointerMonitor); self.localPointerMonitor = nil }
         if let globalPointerMonitor { NSEvent.removeMonitor(globalPointerMonitor); self.globalPointerMonitor = nil }
-        if let localPinchMonitor { NSEvent.removeMonitor(localPinchMonitor); self.localPinchMonitor = nil }
-        if let globalPinchMonitor { NSEvent.removeMonitor(globalPinchMonitor); self.globalPinchMonitor = nil }
-        removeGestureTap()
+        FloatingPinchEvents.shared.unwatch(self)
         if let spaceMonitor { NSEvent.removeMonitor(spaceMonitor); self.spaceMonitor = nil }
     }
     /// Notes a gesture's start near the video: what it is and where it came from, as one that
@@ -526,61 +504,10 @@ struct FloatingVideoScrollInput {
                 return event
             }
         }
-        guard isNewMagnify(event) else { return nil }
+        guard magnifyEvents.accepts(event) else { return nil }
         handleMagnification(event.magnification, phase: event.phase, via: event.window === self ? "this panel" : event.window == nil ? "another app" : "Rise's key window")
         return nil
     }
-    /// The same magnify can come by more than one way, as the tap sees what the panel is sent: the
-    /// same moment, phase and amount. Events made rather than sent may share a moment, never all three.
-    private var lastMagnify: (time: TimeInterval, phase: UInt, amount: CGFloat)?
-    private func isNewMagnify(_ event: NSEvent) -> Bool {
-        let magnify = (time: event.timestamp, phase: event.phase.rawValue, amount: event.magnification)
-        if let lastMagnify, lastMagnify == magnify { return false }
-        lastMagnify = magnify; return true
-    }
-
-    // MARK: Pinches with Rise behind another app
-
-    /// With Rise behind another app, a pinch over the video is sent to neither the panel nor the
-    /// global monitor, so a listen-only tap on the session's gestures watches for it. It only
-    /// watches: the gesture still reaches whatever it was for.
-    private static weak var gestureTapTarget: FloatingVideoWindow?
-    private static var gestureTap: CFMachPort?, gestureTapSource: CFRunLoopSource?
-    private func installGestureTap() {
-        Self.gestureTapTarget = self
-        guard Self.gestureTap == nil else { return }
-        let gestureType: CGEventMask = 29  // NSEventType.gesture, as the trackpad sends a pinch
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
-                                          eventsOfInterest: 1 << gestureType, callback: { _, type, event, _ in
-            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                if let tap = FloatingVideoWindow.gestureTap { CGEvent.tapEnable(tap: tap, enable: true) }
-            } else if Thread.isMainThread {
-                MainActor.assumeIsolated { FloatingVideoWindow.tapped(event) }
-            }
-            return Unmanaged.passUnretained(event)
-        }, userInfo: nil) else {
-            Self.log.error("Can't watch for pinches with Rise behind another app: no event tap (listen access \(CGPreflightListenEventAccess()))")
-            return
-        }
-        let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        Self.gestureTap = tap; Self.gestureTapSource = source
-    }
-    private func removeGestureTap() {
-        guard Self.gestureTapTarget === self || Self.gestureTapTarget == nil else { return }
-        Self.gestureTapTarget = nil
-        if let source = Self.gestureTapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        if let tap = Self.gestureTap { CGEvent.tapEnable(tap: tap, enable: false); CFMachPortInvalidate(tap) }
-        Self.gestureTap = nil; Self.gestureTapSource = nil
-    }
-    private static func tapped(_ event: CGEvent) {
-        // In front, Rise is sent the pinch itself.
-        guard !NSApp.isActive, let window = gestureTapTarget, let pinch = NSEvent(cgEvent: event),
-              [.magnify, .beginGesture, .endGesture].contains(pinch.type) else { return }
-        window.noteGesture(pinch, raw: .gesture, via: "the event tap")
-        _ = window.routePinch(pinch)
-    }
-
     /// Space plays or pauses while the pointer is over the video, and F returns it to its tab;
     /// neither reaches the page behind it. Returns nil when it was handled.
     var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }

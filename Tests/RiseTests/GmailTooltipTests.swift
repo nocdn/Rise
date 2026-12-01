@@ -18,10 +18,11 @@ final class GmailTooltipTests: XCTestCase {
         XCTAssertNil(GmailAccount(url: URL(string: "https://mail.google.com.evil.test/mail/u/0/")))
         XCTAssertNil(GmailAccount(url: URL(string: "https://mail.google.com/chat/")))
         XCTAssertEqual(account(2).baseURL.absoluteString, "https://mail.google.com/mail/u/2/")
-        XCTAssertEqual(account(2).searchURL(category: .updates, page: 2).fragment?.removingPercentEncoding, "search/in:inbox category:updates/p2")
-        XCTAssertEqual(account().searchURL(category: .all, page: 1).fragment?.removingPercentEncoding, "search/in:inbox")
+        XCTAssertEqual(account(2).previewURL(category: .updates, page: 2).fragment?.removingPercentEncoding, "search/in:inbox category:updates/p2")
+        XCTAssertEqual(account().previewURL(category: .all, page: 1).fragment?.removingPercentEncoding, "search/in:inbox")
+        XCTAssertEqual(account(2).previewURL(category: .allMail, page: 2).absoluteString, "https://mail.google.com/mail/u/2/#all/p2")
         let auth = GmailAccount(url: URL(string: "https://mail.google.com/mail/?authuser=person@example.com#inbox"))!
-        XCTAssertEqual(URLComponents(url: auth.searchURL(category: .primary, page: 1), resolvingAgainstBaseURL: false)?.queryItems?.first?.value, "person@example.com")
+        XCTAssertEqual(URLComponents(url: auth.previewURL(category: .primary, page: 1), resolvingAgainstBaseURL: false)?.queryItems?.first?.value, "person@example.com")
         XCTAssertEqual(account(2).messageURL(id: "abcdef")?.absoluteString, "https://mail.google.com/mail/u/2/#inbox/abcdef")
         XCTAssertNil(account().messageURL(id: "x/compose"))
         XCTAssertEqual(account(1).listURL(category: .updates).absoluteString, "https://mail.google.com/mail/u/1/#category/updates")
@@ -33,7 +34,113 @@ final class GmailTooltipTests: XCTestCase {
         XCTAssertFalse(GmailAccount.isPopout(URL(string: "https://mail.google.com/mail/u/0/#inbox")))
         XCTAssertFalse(GmailAccount.isPopout(URL(string: "https://mail.google.com.evil.test/mail/u/0/popout")))
         XCTAssertEqual(GmailPageReader.route(URL(string: "https://mail.google.com/mail/u/0/#search/in%3Ainbox+category%3Aupdates")),
-                       GmailPageReader.route(account().searchURL(category: .updates, page: 1)))
+                       GmailPageReader.route(account().previewURL(category: .updates, page: 1)))
+    }
+    @MainActor func testVerificationCodeIconAndSideCard() async throws {
+        _ = NSApplication.shared
+        let inbox = GmailInbox(), card = GmailTooltip()
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 780, height: 500),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = FlippedView(frame: NSRect(x: 0, y: 0, width: 780, height: 500))
+        window.contentView = host
+        host.addSubview(card); host.addSubview(card.codeCard); window.orderFront(nil)
+        defer { card.dismiss(animated: false); inbox.tearDown(); window.orderOut(nil) }
+        let coded = GmailEmail(id: "a", sender: "Example", subject: String(repeating: "Sign-in code ", count: 20),
+                               preview: "Use 042681 to sign in.", unread: true, verificationCode: "042681")
+        inbox.loadPage = { _, _ in GmailPage(emails: [coded, self.email("b")], hasMore: false) }
+        inbox.show(.init(account: account(), category: .allMail))
+        try await wait { !inbox.isLoading }
+        card.present(key: "test", inbox: inbox, left: 150, anchorTop: 100, maxBottom: 492, theme: .neutral)
+        host.layoutSubtreeIfNeeded()
+
+        let row = try XCTUnwrap(card.rows.first)
+        let icon = try XCTUnwrap(row.codeIndicator)
+        XCTAssertEqual(icon.title, "")
+        XCTAssertEqual(icon.image?.isTemplate, true)
+        XCTAssertFalse(icon.isBordered)
+        XCTAssertEqual(icon.frame.midY, row.subject.frame.midY)
+        XCTAssertEqual(icon.frame.size, NSSize(width: 16, height: 16))
+        XCTAssertEqual(row.subject.frame.minX, row.sender.frame.minX)
+        XCTAssertEqual(icon.frame.minX, row.subject.frame.maxX+4)
+        let overlayWidth = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .overlay)
+        XCTAssertEqual(icon.frame.maxX, row.bounds.maxX-overlayWidth-4)
+        XCTAssertEqual(row.subject.lineBreakMode, .byTruncatingTail)
+        XCTAssertEqual(row.subject.maximumNumberOfLines, 1)
+        XCTAssertNil(card.rows[1].codeIndicator)
+        let subjectFrame = row.subject.frame
+
+        let short = GmailEmailRow(GmailEmail(id: "c", sender: "Example", subject: "Sign-in code",
+                                             preview: "", verificationCode: "042681"))
+        short.frame.size = row.frame.size
+        short.layout()
+        let shortIcon = try XCTUnwrap(short.codeIndicator)
+        XCTAssertEqual(shortIcon.frame.minX, short.subject.frame.maxX+4)
+        XCTAssertLessThan(shortIcon.frame.midX, short.bounds.midX)
+
+        card.updateHover(at: row.convert(NSPoint(x: 40, y: row.bounds.midY), to: nil))
+        let side = card.codeCard
+        XCTAssertTrue(side.isShown)
+        XCTAssertFalse(icon.isHidden)
+        XCTAssertEqual(icon.alphaValue, 1)
+        let iconCenter = row.convert(NSPoint(x: icon.frame.midX, y: icon.frame.midY), to: row.superview)
+        XCTAssertTrue(row.hitTest(iconCenter) === icon)
+        XCTAssertEqual(row.subject.frame, subjectFrame)
+        XCTAssertEqual(side.frame.minX, card.frame.maxX+TabHoverCards.gap)
+        XCTAssertEqual(side.frame.midY, row.convert(row.bounds, to: host).midY, accuracy: 1)
+        XCTAssertEqual(side.titleLabel.stringValue, "042681")
+        XCTAssertEqual(side.titleLabel.font?.pointSize, row.subject.font?.pointSize)
+        XCTAssertEqual(side.titleLabel.textColor, row.sender.textColor)
+        XCTAssertEqual(side.hint.stringValue, "Copy code")
+        XCTAssertEqual(side.hint.font, row.preview.font)
+        XCTAssertEqual(side.hint.textColor, row.preview.textColor)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            XCTAssertTrue(side.layer?.animation(forKey: CardMotionAnimator.inKeys[0]) is CASpringAnimation)
+        }
+
+        XCTAssertTrue(side.actionHighlight.isHidden)
+        card.updateHover(at: host.convert(NSPoint(x: card.frame.maxX+3, y: side.frame.midY), to: nil))
+        XCTAssertTrue(side.actionHighlight.isHidden)
+        card.updateHover(at: host.convert(NSPoint(x: side.frame.midX, y: side.frame.midY), to: nil))
+        XCTAssertTrue(side.isShown)
+        XCTAssertEqual(icon.alphaValue, 1)
+        XCTAssertTrue(row.isHovered)
+        XCTAssertFalse(side.actionHighlight.isHidden)
+        XCTAssertEqual(side.actionHighlight.frame, side.bounds.insetBy(dx: 4, dy: 4))
+        XCTAssertEqual(side.actionHighlight.layer?.backgroundColor, GmailEmailRow.hoverColor(.neutral).cgColor)
+        let button = try XCTUnwrap(side.hitTest(NSPoint(x: side.frame.midX, y: side.frame.midY)) as? NSButton)
+        XCTAssertTrue(side.hitTest(side.convert(NSPoint(x: side.titleLabel.frame.midX, y: side.titleLabel.frame.midY), to: host)) === button)
+        XCTAssertTrue(side.hitTest(side.convert(NSPoint(x: side.hint.frame.midX, y: side.hint.frame.midY), to: host)) === button)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        card.codePasteboard = pasteboard
+        let frame = side.frame
+        let width = side.widthToFit(title: "042681")
+        button.performClick(nil)
+        XCTAssertEqual(pasteboard.string(forType: .string), "042681")
+        XCTAssertEqual(side.hint.stringValue, "Copied code")
+        XCTAssertGreaterThanOrEqual(side.hint.frame.width, ("Copied code" as NSString).size(withAttributes: [.font: row.preview.font!]).width)
+        XCTAssertEqual(side.widthToFit(title: "042681"), width)
+        XCTAssertEqual(side.frame, frame)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let moves = side.actionCaption.subviews.compactMap { $0.layer?.animation(forKey: "torph.position") }
+            XCTAssertFalse(moves.isEmpty)
+            XCTAssertTrue(moves.allSatisfy { $0.duration == 0.2 })
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(side.hint.stringValue, "Copied code")
+        try await wait { side.hint.stringValue == "Copy code" }
+        XCTAssertEqual(side.frame, frame)
+        XCTAssertEqual(side.widthToFit(title: "042681"), width)
+
+        let other = card.rows[1]
+        card.updateHover(at: other.convert(NSPoint(x: 40, y: other.bounds.midY), to: nil))
+        XCTAssertFalse(side.isShown)
+        XCTAssertEqual(icon.alphaValue, 1)
+        XCTAssertEqual(row.subject.frame, subjectFrame)
+        XCTAssertTrue(side.actionHighlight.isHidden)
+        XCTAssertTrue(other.isHovered)
+        card.dismiss(animated: false)
+        XCTAssertTrue(side.isHidden)
     }
     @MainActor func testPaginationDeduplicatesAndRejectsAnOldCategoryResponse() async throws {
         let inbox = GmailInbox()
@@ -175,11 +282,12 @@ final class GmailTooltipTests: XCTestCase {
             preferences.removePersistentDomain(forName: suite)
             browser.gmailInbox.tearDown(); browser.saveWork?.cancel(); browser.tabs.forEach { $0.cancelLoad() }; browser.window?.orderOut(nil)
         }
-        XCTAssertEqual(browser.gmailCategory, .updates)
+        XCTAssertEqual(browser.gmailCategory, .allMail)
         let menu = try XCTUnwrap(browser.makeMoreSiteMenu().items.first { $0.title == "Gmail Preview Category" }?.submenu)
-        XCTAssertEqual(menu.items.first { $0.title == "Updates" }?.state, .on)
-        XCTAssertEqual(menu.items.last?.title, "All Categories")
-        XCTAssertTrue(menu.items[menu.items.count-2].isSeparatorItem)
+        XCTAssertEqual(menu.items.last?.title, "All Mail")
+        XCTAssertEqual(menu.items.last?.state, .on)
+        XCTAssertEqual(menu.items[menu.items.count-2].title, "All Categories")
+        XCTAssertTrue(menu.items[menu.items.count-3].isSeparatorItem)
         let item = try XCTUnwrap(menu.items.first { $0.title == "Social" })
         (item.representedObject as? MenuAction)?.invoke()
         XCTAssertEqual(browser.gmailCategory, .social)

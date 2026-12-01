@@ -78,6 +78,7 @@ import RiseChromium
             let later = pixels(await (video.page as? ChromiumPage)?.snapshot(rect: rect))
             check(panel.renderedFrameCount > frames+10, "The picture keeps painting (\(panel.renderedFrameCount-frames) frames in 1.5 s)")
             check(spread(first) > 30 && first != later, "It shows the moving video, not a blank picture (spread \(spread(first)))")
+            await checkMenuPlayback(panel, on: other)
             let time = await value("return document.querySelector('video').currentTime", in: video.page) as? Double ?? 0
             panel.onTogglePlayback?()
             check(await waitUntil(3) { await self.value("return document.querySelector('video').paused", in: video.page) as? Bool == true }, "Its play button pauses the video")
@@ -196,6 +197,36 @@ import RiseChromium
             }, "Both bars finish back in their normal positions")
             finish()
         }
+    }
+
+    func checkMenuPlayback(_ panel: FloatingVideoWindow, on tab: BrowserTab) async {
+        guard let window = browser.window else { return }
+        let present = browser.presentContextMenu
+        defer { browser.presentContextMenu = present }
+        var framesWhileOpen: Int?
+        browser.presentContextMenu = { menu, point, view in
+            let before = panel.renderedFrameCount
+            let timer = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent()+0.65, 0, 0, 0) { _ in
+                MainActor.assumeIsolated {
+                    framesWhileOpen = panel.renderedFrameCount-before
+                    menu.cancelTrackingWithoutAnimation()
+                }
+            }
+            CFRunLoopAddTimer(CFRunLoopGetMain(), timer, .commonModes)
+            CFRunLoopAddTimer(CFRunLoopGetMain(), timer, CFRunLoopMode(RunLoop.Mode.eventTracking.rawValue as CFString))
+            present(menu, point, view)
+            CFRunLoopTimerInvalidate(timer)
+        }
+        _ = await waitUntil(3) { await self.value("return document.readyState", in: tab.page) as? String == "complete" }
+        let point = tab.page.view.convert(NSPoint(x: 100, y: 100), to: nil)
+        for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+            if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0) {
+                window.sendEvent(event)
+            }
+        }
+        _ = await waitUntil(3) { framesWhileOpen != nil }
+        check((framesWhileOpen ?? 0) > 8, "PiP keeps drawing while another page's native right-click menu tracks (\(framesWhileOpen.map(String.init) ?? "menu did not track") frames)")
     }
     /// With RISE_TUCK_PAUSE set, says where `rect` is (screen points from the top left) and waits,
     /// so the screen can be photographed from outside, which sees Chromium's drawing.

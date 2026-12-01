@@ -1,0 +1,31 @@
+diff --git a/build/config/mac/BUILD.gn b/build/config/mac/BUILD.gn
+--- a/build/config/mac/BUILD.gn
++++ b/build/config/mac/BUILD.gn
+@@ -29,7 +29,12 @@ config("compiler") {
+   # This is here so that all files get recompiled after an Xcode update.
+   # (defines are passed via the command line, and build system rebuild things
+   # when their commandline changes). Nothing should ever read this define.
+-  defines = [ "CR_XCODE_BUILD=$xcode_build" ]
++  # Rise: not with a pinned SDK. Its headers don't change with Xcode, and the
++  # compiler is Chromium's own, so an update would recompile all of Chromium,
++  # hours, for nothing. A new pin changes -isysroot, which recompiles as due.
++  if (!mac_sdk_pinned) {
++    defines = [ "CR_XCODE_BUILD=$xcode_build" ]
++  }
+ 
+   asmflags = common_mac_flags
+   cflags = common_mac_flags
+diff --git a/build/config/mac/mac_sdk.gni b/build/config/mac/mac_sdk.gni
+--- a/build/config/mac/mac_sdk.gni
++++ b/build/config/mac/mac_sdk.gni
+@@ -110,6 +110,10 @@ if (use_system_xcode) {
+ }
+ sdk_info_args += [ mac_sdk_name ]
+ 
++# Rise: whether the SDK is one the build was given (Rise pins its own copy,
++# scripts/engine/build.sh) rather than whichever the installed Xcode has.
++mac_sdk_pinned = mac_sdk_path != ""
++
+ _mac_sdk_result = exec_script(script_name, sdk_info_args, "scope")
+ xcode_version = _mac_sdk_result.xcode_version
+ xcode_version_int = _mac_sdk_result.xcode_version_int

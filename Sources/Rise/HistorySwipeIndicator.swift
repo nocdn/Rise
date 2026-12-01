@@ -1,8 +1,9 @@
 import AppKit
 import QuartzCore
 
-/// A page a held swipe can go to, nearest first.
+/// A page listed by a history swipe or an arrow's history menu.
 struct HistoryListEntry {
+    let url: URL?
     let title: String
     let icon: NSImage?
 }

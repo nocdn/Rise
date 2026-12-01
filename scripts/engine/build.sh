@@ -15,6 +15,39 @@ if ! xcrun -f metal >/dev/null 2>&1; then
 fi
 
 "$(dirname "$0")/patch.sh"
-[[ -f "$OUT_DIR/args.gn" ]] || (cd "$CHROMIUM_SRC" && gn gen "$OUT_DIR" --args="$(gn_args)")
+
+# Chromium compiles against the installed Xcode's SDK and stamps that Xcode's build into every
+# compile command, so any Xcode update, minor ones too, recompiles all of Chromium the next time its
+# build files are generated: hours, with nothing changed for the engine. So the engine compiles
+# against its own copy of the SDK, the version pinned in chromium.json (mac_sdk), kept beside the
+# checkout, and patch 0059 leaves out the stamp for it. Changing the pin is the one time a full
+# rebuild is due.
+sdk_version="$(pin mac_sdk)"
+SDK="$ENGINE_ROOT/sdk/MacOSX$sdk_version.sdk"
+if [[ ! -f "$SDK/SDKSettings.plist" ]]; then
+  installed="$(xcrun --sdk macosx --show-sdk-path)"
+  installed_version="$(xcrun --sdk macosx --show-sdk-version)"
+  if [[ "$installed_version" != "$sdk_version" ]]; then
+    echo "The engine compiles against the macOS $sdk_version SDK (mac_sdk in Engine/chromium.json), which isn't at $SDK, and Xcode has $installed_version. Put the $sdk_version SDK there, or change mac_sdk to $installed_version, which recompiles all of the engine." >&2
+    exit 1
+  fi
+  mkdir -p "$ENGINE_ROOT/sdk"
+  rm -rf "$SDK.partial"
+  ditto "$(cd "$installed" && pwd -P)" "$SDK.partial" && mv "$SDK.partial" "$SDK"
+fi
+# Chromium wants the SDK inside the build directory, as its own links to Xcode's are (gn lists a
+# few of its files as outputs there), so a link there names the copy. In `xcode_links` at the top,
+# where V8's metagen looks for an embedder's SDK to carry into the scratch build directory it asks
+# gn about, or it fails.
+mkdir -p "$OUT_DIR/xcode_links"
+ln -sfn "$SDK" "$OUT_DIR/xcode_links/MacOSX$sdk_version.sdk"
+sdk_arg="mac_sdk_path = \"//${OUT_DIR#"$CHROMIUM_SRC"/}/xcode_links/MacOSX$sdk_version.sdk\""
+if [[ ! -f "$OUT_DIR/args.gn" ]]; then
+  (cd "$CHROMIUM_SRC" && gn gen "$OUT_DIR" --args="$(gn_args) $sdk_arg")
+elif ! grep -qxF "$sdk_arg" "$OUT_DIR/args.gn"; then
+  # Autoninja generates the build files again for the new argument.
+  { grep -v '^mac_sdk_path' "$OUT_DIR/args.gn"; echo "$sdk_arg"; } > "$OUT_DIR/args.gn.new"
+  mv "$OUT_DIR/args.gn.new" "$OUT_DIR/args.gn"
+fi
 autoninja -C "$OUT_DIR" -j "$jobs" chrome "$@"
 echo "Engine built: $OUT_DIR/Chromium.app"
