@@ -9,6 +9,7 @@ import AppKit
     private var recent: [URL: Date] = [:]
     private var completedUntil: [URL: Date] = [:]
     var onComplete: ((URL) -> Void)?
+    var onHoverBounds: ((_ page: WebPage, _ url: URL?, _ rects: [NSRect]) -> Void)?
     private(set) var enabled: Bool
     var activeLoadCount: Int { loads.count }
     private let pages = NSHashTable<AnyObject>.weakObjects()
@@ -28,10 +29,18 @@ import AppKit
         guard !pages.contains(page) else { return }
         pages.add(page)
         page.addMessageHandler("risePreload", world: .named(Self.worldName)) { [weak self] message in
-            // The engine itself reports hovers for the link pill; only the dwell matters here.
-            guard let self, let page = message.page, let body = message.body as? [String: Any], body["kind"] as? String == "preload",
-                  let url = (body["url"] as? String).flatMap(URL.init(string:)) else { return }
-            self.preload(url, from: page)
+            guard let self, let page = message.page, let body = message.body as? [String: Any] else { return }
+            let url = (body["url"] as? String).flatMap(URL.init(string:))
+            switch body["kind"] as? String {
+            case "preload": if let url { self.preload(url, from: page) }
+            case "hover" where message.frame.isMain:
+                let rects = (body["rects"] as? [[Double]] ?? []).prefix(32).compactMap { rect -> NSRect? in
+                    guard rect.count == 4, rect.allSatisfy(\.isFinite), rect[2] > 0, rect[3] > 0 else { return nil }
+                    return NSRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3])
+                }
+                self.onHoverBounds?(page, url, rects)
+            default: break
+            }
         }
         page.addUserScript(Self.hoverScript, world: .named(Self.worldName), mainFrameOnly: false, handlers: ["risePreload"])
     }
@@ -184,11 +193,27 @@ import AppKit
     private static let hoverScriptSource = #"""
     (() => {
         globalThis.riseLinkPreload?.dispose();
-        let timer = null, hovered = null;
-        const notify = (kind, url = '') => riseHandlers.risePreload.postMessage({kind, url});
+        let timer = null, hovered = null, boundsFrame = 0;
+        // Layout changes can move the same hovered link. Send its visible fragments once per frame.
+        const reportBounds = () => {
+            if (window !== top || boundsFrame) return;
+            boundsFrame = requestAnimationFrame(() => {
+                boundsFrame = 0;
+                const v = visualViewport;
+                const x = v?.offsetLeft ?? 0, y = v?.offsetTop ?? 0, scale = v?.scale ?? 1;
+                const width = v?.width ?? innerWidth, height = v?.height ?? innerHeight;
+                const rects = [];
+                for (const r of hovered?.getClientRects() ?? []) {
+                    if (r.width > 0 && r.height > 0 && r.right > x && r.left < x+width && r.bottom > y && r.top < y+height)
+                        rects.push([(r.left-x)*scale, (r.top-y)*scale, r.width*scale, r.height*scale]);
+                    if (rects.length === 32) break;
+                }
+                riseHandlers.risePreload.postMessage({kind:'hover', url: hovered?.href ?? '', rects});
+            });
+        };
         const cancel = () => {
             clearTimeout(timer); timer = null;
-            if (hovered) notify('hover');
+            if (hovered) reportBounds();
             hovered = null;
         };
         const linkAt = event => event.composedPath().find(node =>
@@ -226,23 +251,32 @@ import AppKit
             cancel();
             if (!link) return;
             hovered = link;
-            notify('hover', link.href);
+            if (event.isTrusted) reportBounds();
             const url = eligible(link);
             if (!url) return;
             timer = setTimeout(() => {
                 timer = null;
                 if (hovered === link && link.isConnected && eligible(link) === url)
-                    notify('preload', url);
+                    riseHandlers.risePreload.postMessage({kind:'preload', url});
             }, 150);
         };
         const out = event => {
             if (hovered && (!event.relatedTarget || !hovered.contains(event.relatedTarget))) cancel();
         };
-        const events = [['pointerover', over], ['pointerout', out], ['pointerdown', cancel], ['pagehide', cancel], ['blur', cancel]];
+        const moved = () => { if (hovered) reportBounds(); };
+        const events = [['pointerover', over], ['pointerout', out], ['pointerdown', cancel], ['pagehide', cancel], ['blur', cancel],
+                        ['scroll', moved], ['resize', moved]];
         events.forEach(([name, handler]) => window.addEventListener(name, handler, true));
+        visualViewport?.addEventListener('scroll', moved);
+        visualViewport?.addEventListener('resize', moved);
         globalThis.riseLinkPreload = {
             cancel,
-            dispose() { cancel(); events.forEach(([name, handler]) => window.removeEventListener(name, handler, true)); }
+            dispose() {
+                cancel(); cancelAnimationFrame(boundsFrame);
+                events.forEach(([name, handler]) => window.removeEventListener(name, handler, true));
+                visualViewport?.removeEventListener('scroll', moved);
+                visualViewport?.removeEventListener('resize', moved);
+            }
         };
     })();
     """#

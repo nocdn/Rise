@@ -33,8 +33,16 @@ took: Chromium built from source with our own patches and our own embedding laye
 | `scripts/engine/fetch.sh` | Copies Chromium.app from another Mac that built it, for Macs that can't (`docs/EngineRebuild.md`) |
 | `Engine/ublock.json` | The uBlock Origin release Rise carries for ad blocking, and the key that fixes its extension id |
 
-Needs Xcode with the macOS SDK the pin expects (27.0 for Chromium 158), its Metal
-toolchain (`xcodebuild -downloadComponent MetalToolchain`), and about 100 GB free.
+Needs Xcode, its Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`), and about
+100 GB free. The engine compiles against its own copy of the macOS SDK, the version `mac_sdk` in
+`Engine/chromium.json` pins (27.2), which `build.sh` copies from Xcode the first time into
+`$RISE_CHROMIUM_ROOT/sdk`, links into the build directory (gn wants the SDK there) and passes as
+`mac_sdk_path`. Chromium otherwise compiles against the
+installed Xcode's SDK and stamps that Xcode's build into every compile command, so any Xcode
+update, a minor one too, recompiled all of Chromium (hours) the next time its build files were
+generated, with nothing changed for the engine; patch 0059 leaves the stamp out for a pinned SDK.
+Xcode updates now leave the engine's build alone. Change `mac_sdk` only to move to a newer SDK on
+purpose: that one is a full rebuild.
 
 The checkout lives outside the repo: `RISE_CHROMIUM_ROOT`, by default
 `~/github/rise-chromium`. Only patches and scripts are committed.
@@ -110,6 +118,9 @@ run without a Chromium checkout: `python3 -m unittest discover -s scripts/engine
 | `0054-page-size-ignores-ancestor-scaling.patch` | A page's size is its view's own, not how big an ancestor that scales it shows it: Rise's floating video stretches its page to fill the window, and measured in the window, every step of a resize laid the page out at another size, which showed through the picture as a flicker or a blank corner |
 | `0055-keep-reading-the-old-key.patch` | Rise's profile keeps what it encrypted before Chromium 158: 158 marks the key older Chromiums encrypt with ("v10") as unavailable for a profile outside Chromium's default folder, as Rise's is, and dropped every cookie it couldn't read and every extension whose signed settings it couldn't check, files and all. Rise reads that key still; 158's own ("v11"), which takes precedence, encrypts |
 | `0056-cursor-check-only-in-full-screen.patch` | A page checks the system cursor, a round trip to the window server, only in full screen and at most ten times a second: Chromium asked on every mouse move, for a reset only full screen's toolbar window causes, and it took about 3% of the main thread while the pointer moved over a page |
+| `0057-pip-resize-waits-for-the-page.patch` | A page's floating window (Document Picture-in-Picture) pinched to resize grows as an edge drag does, taking each size with the first frame Chromium draws at it (`riseResizeToFrameWhenDrawn:`, at once when the window isn't on screen), and hands the window server that frame, its content and its fence together rather than when the run loop idles. Its page (the window's own tab: the frame view's `GetActiveWebContents()` is the opener's) waits for its frame on a resize as Chromium's app windows do and, when late, shows its last picture scaled to the new size. Pinching it bigger showed the page's old picture in its corner beside black until the page caught up, which a busy page, such as a video player whose tab is in the background, never did while the fingers moved |
+| `0058-pip-close-picture.patch` | A floating window's X and return buttons close it once its compositor has handed over the window's picture, page and all (at most a tenth of a second on), posted to Rise with `RisePictureInPictureWillClose` under `picture`, as the window server's picture lacks the GPU process's drawing without screen recording and Rise's close played over a blank window; a second press while one waits is ignored |
+| `0059-pinned-sdk-skips-xcode-stamp.patch` | With a pinned SDK (`mac_sdk_path`, which `build.sh` passes), every compile command leaves out the installed Xcode's build number (`CR_XCODE_BUILD`), which Chromium adds so an Xcode update recompiles everything; with the SDK pinned its headers don't change with Xcode, and Chromium's compiler is its own |
 
 `0002` is exported from the fork's tree with `git diff HEAD` over `base` and `chrome`, less the
 paths the other patches and `brand.py` own (see `Engine/fork-plan.md`); new files are added

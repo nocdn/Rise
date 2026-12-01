@@ -36,6 +36,8 @@ import RiseCore
     lazy var smartTabSearch = SmartTabSearch(browser: self)
     /// The page whose link is under the pointer, as its view.
     weak var hoveredWebView: NSView?
+    weak var linkBoundsView: NSView?
+    var hoveredLinkBounds: (url: URL, rects: [NSRect])?
     let developerBar = DeveloperHeader(color: NSColor(hex: 0xFCF6F7))
     let developerAddress = DeveloperAddressField(frame: .zero)
     lazy var developerMotion = DeveloperModeMotion { [weak self] in self?.layoutChrome() }
@@ -449,11 +451,13 @@ import RiseCore
                 self.historySwipe.cancel()
                 return handled
             }
+            if self.handleSplitResizeScroll(event) { return true }
             return self.historySwipe.handle(event)
         }
         window.otherMouseEvent = { [weak self] event in self?.handleMiddleTabClick(event) ?? false }
         window.modifiersChanged = { [weak self] flags in self?.updateHoveredLinkModifiers(flags); self?.sidebarPeekModifiersChanged(flags) }
         window.pointerMoved = { [weak self] event in
+            self?.updateLinkStatusPosition(at: event.locationInWindow)
             self?.refreshFullscreenNavigation(pointer: event.locationInWindow)
             self?.sidebar.refreshReturningTabHover(at: event.locationInWindow)
             self?.tabHoverPointerMoved()
@@ -472,6 +476,9 @@ import RiseCore
             guard let self, let hovered = self.linkStatus.url,
                   LinkPreloader.cacheKey(hovered) == url else { return }
             self.linkStatus.markReady(hovered)
+        }
+        linkPreloader.onHoverBounds = { [weak self] page, url, rects in
+            self?.recordLinkBounds(rects, for: url, in: page)
         }
         window.title = "Rise"; window.titleVisibility = .hidden; window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = false; window.minSize = NSSize(width: 720, height: 480)
@@ -565,6 +572,7 @@ import RiseCore
         sidebar.onTabSearchEnded = { [weak self] in self?.window?.makeFirstResponder(self?.selectedTab?.page.view) }
         sidebar.onClose = { [weak self] id in self?.closeTab(id) }
         sidebar.onTabMenu = { [weak self] id, event in self?.tabMenu(id, event: event) }
+        sidebar.onSplitMenu = { [weak self] id, event in self?.splitMenu(id, event: event) }
         sidebar.onReorder = { [weak self] in self?.reorderTabs($0) }
         installSplitDrop()
         sidebar.onPin = { [weak self] id, slot in self?.pinTab(id, at: slot) }
@@ -1224,8 +1232,7 @@ import RiseCore
         update()
     }
     /// What right-clicking a page bar's arrow lists: the pages that way in the history of the page
-    /// the arrow acts on, nearest first, by title alone, as the swipe's list has them. Choosing one
-    /// goes straight there.
+    /// the arrow acts on, nearest first, by title alone. Command-click opens the page in a new tab.
     func historyMenu(for button: HistoryArrowButton) -> NSMenu? {
         let barTab = allPageBarTabs.first { $0.bar.navigation.contains { $0 === button } }?.tab
         guard let tab = peekTab ?? barTab ?? selectedTab else { return nil }
@@ -1237,7 +1244,13 @@ import RiseCore
         for (offset, entry) in entries.enumerated() {
             let item = menuItem(Self.historyMenuTitle(entry.title)) { [weak self, weak tab] in
                 guard let self, let tab, tab.page === page else { return }
-                self.goThroughHistory(direction, steps: offset+1, in: tab)
+                if NSApp.currentEvent?.modifierFlags.contains(.command) == true {
+                    guard let url = entry.url else { return }
+                    let opener = tab === self.peekTab ? self.selectedID : tab.id
+                    self.addTab(url: url, opener: opener)
+                } else {
+                    self.goThroughHistory(direction, steps: offset+1, in: tab)
+                }
             }
             if item.title != entry.title { item.toolTip = entry.title }
             menu.addItem(item)

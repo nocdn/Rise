@@ -108,6 +108,46 @@ final class SplitTabsTests: XCTestCase {
         XCTAssertTrue(browser.sidebar.rows[left.id]?.superview === browser.sidebar.rowsHost)
         XCTAssertTrue(browser.sidebar.rows[other.id]?.superview === browser.sidebar.rowsHost)
     }
+    @MainActor func testRightClickBetweenTheHalvesGivesTheSplitsOwnMenu() throws {
+        let browser = browser(); defer { clean(browser) }
+        let left = browser.addTab(), right = browser.addTab(), other = browser.addTab()
+        browser.select(left.id); browser.showSplit(right); browser.select(other.id); browser.root.layoutSubtreeIfNeeded()
+        let group = try XCTUnwrap(browser.splitGroups.first)
+        let row = try XCTUnwrap(browser.sidebar.splitRows[group.id])
+        row.layoutSubtreeIfNeeded()
+        // The gap between the halves is the pair's own, not either half's.
+        let gap = NSPoint(x: (row.left.frame.maxX+row.right.frame.minX)/2, y: row.bounds.midY)
+        XCTAssertTrue(row.hitTest(row.convert(gap, to: row.superview)) === row)
+        // As the window sends a click there, past the sidebar's scrolling and anything over it.
+        let frame = try XCTUnwrap(row.window?.contentView?.superview)
+        XCTAssertTrue(frame.hitTest(frame.convert(row.convert(gap, to: nil), from: nil)) === row, "The window sends the gap's clicks to the pair")
+        var asked: UUID?
+        let ask = browser.sidebar.onSplitMenu
+        browser.sidebar.onSplitMenu = { id, _ in asked = id }
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: row.convert(gap, to: nil), modifierFlags: [], timestamp: 0,
+                                                     windowNumber: row.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        row.rightMouseDown(with: click)
+        XCTAssertEqual(asked, group.id)
+        browser.sidebar.onSplitMenu = ask
+
+        let menu = try XCTUnwrap(browser.makeSplitMenu(group.id))
+        XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title), ["Separate tabs", "Swap sides", "Close tabs"])
+        // Swapping a split that isn't showing swaps it at once.
+        menu.performActionForItem(at: 1)
+        XCTAssertEqual(browser.splitGroups.first?.leftID, right.id); XCTAssertEqual(browser.splitGroups.first?.rightID, left.id)
+        XCTAssertEqual(browser.selectedID, other.id)
+        try XCTUnwrap(browser.makeSplitMenu(group.id)).performActionForItem(at: 0)
+        XCTAssertTrue(browser.splitGroups.isEmpty)
+        XCTAssertTrue(browser.tabs.contains { $0.id == left.id } && browser.tabs.contains { $0.id == right.id })
+
+        browser.select(left.id); browser.showSplit(right); browser.select(other.id)
+        let again = try XCTUnwrap(browser.splitGroups.first)
+        let close = try XCTUnwrap(browser.makeSplitMenu(again.id))
+        close.performActionForItem(at: try XCTUnwrap(close.items.firstIndex { $0.title == "Close tabs" }))
+        XCTAssertFalse(browser.tabs.contains { $0.id == left.id || $0.id == right.id })
+        XCTAssertTrue(browser.splitGroups.isEmpty)
+        XCTAssertEqual(browser.selectedID, other.id)
+    }
     @MainActor func testMultiplePairsRestoreAndRegroupWithoutDuplicateMembership() throws {
         let browser = browser(); defer { clean(browser) }
         let a = browser.addTab(), b = browser.addTab(), c = browser.addTab(), d = browser.addTab(), other = browser.addTab()
@@ -134,6 +174,18 @@ final class SplitTabsTests: XCTestCase {
         return NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: view.window!.windowNumber,
                                   context: nil, eventNumber: 1, clickCount: clicks, pressure: 1)!
     }
+    private func scroll(_ phase: Int64, at point: NSPoint, x: Int32 = 0, y: Int32 = 0, momentum: Int64 = 0,
+                        precise: Bool = true) throws -> NSEvent {
+        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: precise ? .pixel : .line,
+                                       wheelCount: 2, wheel1: y, wheel2: -x, wheel3: 0))
+        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
+        // The router expects window coordinates. An unposted CGEvent has no window.
+        cg.location = .zero
+        let origin = try XCTUnwrap(NSEvent(cgEvent: cg)).locationInWindow
+        cg.location = NSPoint(x: point.x-origin.x, y: origin.y-point.y)
+        return try XCTUnwrap(NSEvent(cgEvent: cg))
+    }
     @MainActor func testSplitPagesAreRoundedCardsWithTheHandleInTheGapBetweenThem() throws {
         let browser = browser(); defer { clean(browser) }
         let left = browser.addTab(), right = browser.addTab()
@@ -150,6 +202,7 @@ final class SplitTabsTests: XCTestCase {
         let handle = browser.splitHandle
         XCTAssertFalse(handle.isHidden); XCTAssertTrue(handle.superview === browser.pageShadow)
         XCTAssertEqual(handle.frame.minX, l.maxX); XCTAssertEqual(handle.frame.width, gap)
+        XCTAssertNil(handle.toolTip, "The divider shows the shared native hover popover")
 
         browser.separateSplit(containing: left.id); browser.root.layoutSubtreeIfNeeded()
         XCTAssertNil(browser.pageClip.restingOutline); XCTAssertTrue(handle.isHidden)
@@ -172,6 +225,43 @@ final class SplitTabsTests: XCTestCase {
         XCTAssertEqual(right.page.view.frame.width, (room*0.2).rounded(), accuracy: 1)
         handle.mouseDown(with: mouse(.leftMouseDown, at: handle, clicks: 2))
         XCTAssertEqual(browser.activeSplitGroup?.fraction, 0.5)
+        XCTAssertEqual(left.page.view.frame.width, start, accuracy: 1)
+    }
+    @MainActor func testTrackpadKeepsResizingAfterTheDividerMovesAwayFromThePointer() throws {
+        let browser = browser(); defer { clean(browser) }
+        let left = browser.addTab(), right = browser.addTab()
+        browser.select(left.id); browser.showSplit(right)
+        let route = try XCTUnwrap((browser.window as? BrowserWindow)?.historyScrollEvent)
+        let handle = browser.splitHandle, start = left.page.view.frame.width
+        let point = handle.convert(NSPoint(x: handle.bounds.midX, y: handle.bounds.midY), to: nil)
+        XCTAssertFalse(route(try scroll(1, at: point)))
+        XCTAssertTrue(route(try scroll(2, at: point, x: 60)))
+        XCTAssertEqual(left.page.view.frame.width, start+60, accuracy: 1)
+        XCTAssertFalse(handle.isFrontmost(at: point), "The divider moved away from the stationary pointer")
+        XCTAssertTrue(route(try scroll(2, at: point, x: -25)))
+        XCTAssertEqual(left.page.view.frame.width, start+35, accuracy: 1)
+        XCTAssertTrue(route(try scroll(4, at: point)))
+        XCTAssertTrue(route(try scroll(0, at: point, x: 200, momentum: 2)))
+        XCTAssertEqual(left.page.view.frame.width, start+35, accuracy: 1)
+        XCTAssertFalse(route(try scroll(0, at: point, x: 5, precise: false)))
+        XCTAssertTrue(route(try scroll(0, at: point, momentum: 3)))
+        XCTAssertFalse(browser.historySwipe.isActive)
+    }
+    @MainActor func testTrackpadResizeRequiresAHorizontalGestureStartingOnTheDivider() throws {
+        let browser = browser(); defer { clean(browser) }
+        let left = browser.addTab(), right = browser.addTab()
+        browser.select(left.id); browser.showSplit(right)
+        let route = try XCTUnwrap((browser.window as? BrowserWindow)?.historyScrollEvent)
+        let handle = browser.splitHandle, start = left.page.view.frame.width
+        let point = handle.convert(NSPoint(x: handle.bounds.midX, y: handle.bounds.midY), to: nil)
+        let page = NSPoint(x: point.x-100, y: point.y)
+        XCTAssertFalse(route(try scroll(1, at: point, x: 5, y: 60)))
+        XCTAssertFalse(route(try scroll(2, at: point, x: 60)), "A vertical gesture stays vertical")
+        _ = route(try scroll(4, at: point))
+        _ = route(try scroll(1, at: page, x: 60))
+        _ = route(try scroll(2, at: point, x: 60))
+        _ = route(try scroll(4, at: point))
+        XCTAssertFalse(route(try scroll(1, at: point, x: 5, precise: false)))
         XCTAssertEqual(left.page.view.frame.width, start, accuracy: 1)
     }
     @MainActor func testTheHandleGrowsAndDarkensOnHoverAndDarkensAndShrinksWhilePressed() throws {

@@ -1,0 +1,106 @@
+diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
+--- a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
++++ b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
+@@ -399,6 +399,22 @@ - (void)setCommandDispatcherDelegate:(id<CommandDispatcherDelegate>)delegate {
+   [_commandDispatcher setDelegate:delegate];
+ }
+ 
++// Rise: resizes the way an edge drag does with AsyncLiveResize. The compositor
++// is told the new size first and the window takes the frame with the first
++// compositor frame drawn at that size, so a programmatic resize (Rise's pinch)
++// never shows the old picture beside a gutter while the content catches up.
++// A request made while one is pending replaces the one queued behind it. A
++// window that isn't on screen (hidden, covered, or the screen locked) draws no
++// frames, so it would never take the frame; it resizes at once instead.
++- (void)riseResizeToFrameWhenDrawn:(NSRect)frame {
++  if (_bridge && [self isVisible] &&
++      ([self occlusionState] & NSWindowOcclusionStateVisible)) {
++    _bridge->OnLiveResizeToFrame(frame);
++  } else {
++    [self setFrame:frame display:YES];
++  }
++}
++
+ - (void)setWindowTouchBarDelegate:(id<WindowTouchBarDelegate>)delegate {
+   _touchBarDelegate = delegate;
+ }
+diff --git a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm b/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
+--- a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
++++ b/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
+@@ -2102,6 +2102,15 @@ NSUInteger CountBridgedWindows(NSArray* child_windows) {
+               display:YES
+               animate:NO];
+ 
++    // Rise: send the window server the new frame and the layer host's new
++    // context now, and let the content's commit (held by its fence) go with
++    // them. Otherwise they wait for the implicit transaction, which commits
++    // only once the run loop idles; while a pinch keeps it busy the window
++    // showed at its new size around the last size's content, beside black.
++    disabler.reset();
++    fence_mach_port.reset();
++    [CATransaction flush];
++
+     // If a subsequent resize came in, send the new size to the host now.
+     live_resize_.pending_window_frame = std::nullopt;
+     auto pending_frame =
+diff --git a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
+--- a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
++++ b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
+@@ -37,6 +37,7 @@
+ #include "components/web_modal/web_contents_modal_dialog_host.h"
+ #include "components/webapps/isolated_web_apps/scheme.h"
+ #include "content/public/browser/document_picture_in_picture_window_controller.h"
++#include "content/public/browser/render_widget_host_view.h"
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/common/content_constants.h"
+ #include "extensions/buildflags/buildflags.h"
+@@ -536,6 +537,22 @@ void PictureInPictureBrowserFrameView::Layout(PassKey) {
+ #endif
+ 
+   LayoutSuperclass<BrowserFrameView>(this);
++
++#if BUILDFLAG(IS_MAC)
++  // Rise: the page is nearly all of this window, so on a resize wait for its
++  // frame at the new size, as Chromium does for app shim windows, and while it
++  // is late show its last picture scaled to fill rather than beside a gutter
++  // that grows with the window (DelegatedFrameHost::EmbedSurface). Set on
++  // every layout to cover a replaced view. The window's own page, that is:
++  // GetActiveWebContents() is the opener's, whose tab this mustn't change.
++  if (content::WebContents* contents =
++          GetBrowserView()->GetActiveWebContents()) {
++    if (content::RenderWidgetHostView* view =
++            contents->GetRenderWidgetHostView()) {
++      view->SetShouldUseDefaultDeadlineOnResize(true);
++    }
++  }
++#endif
+ }
+ 
+ void PictureInPictureBrowserFrameView::AddedToWidget() {
+diff --git a/content/browser/renderer_host/delegated_frame_host.cc b/content/browser/renderer_host/delegated_frame_host.cc
+--- a/content/browser/renderer_host/delegated_frame_host.cc
++++ b/content/browser/renderer_host/delegated_frame_host.cc
+@@ -380,9 +380,22 @@ void DelegatedFrameHost::EmbedSurface(
+     current_frame_size_in_dip_ = surface_dip_size_;
+     client_->GetDelegatedFrameHostLayer()->SetFallbackBackgroundColor(
+         SkColor4f::FromColor(GetGutterColor()));
++#if BUILDFLAG(IS_MAC)
++    // Rise: a view that waits for its page on resize is all of its window (a
++    // page's floating window, which Rise pinches to resize). The wait holds
++    // only the first frame at a new size (cc blocks on a surface once), so when
++    // the window draws again before the page has, show the page's last picture
++    // scaled to the new size, as a video's picture in picture does, rather than
++    // in its corner beside a gutter. A pinch keeps the shape, so it's uniform.
++    const bool stretch_content_to_fill_bounds =
++        client_->GetResizeDeadlinePolicy().policy_type() ==
++        cc::DeadlinePolicy::kUseDefaultDeadline;
++#else
++    const bool stretch_content_to_fill_bounds = false;
++#endif
+     client_->GetDelegatedFrameHostLayer()->SetShowSurface(
+         new_primary_surface_id, current_frame_size_in_dip_, deadline_policy,
+-        false /* stretch_content_to_fill_bounds */);
++        stretch_content_to_fill_bounds);
+     if (compositor_)
+       compositor_->OnChildResizing();
+   }

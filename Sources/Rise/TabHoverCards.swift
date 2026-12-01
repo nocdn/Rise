@@ -6,6 +6,7 @@ import AppKit
 /// into the card through a safe triangle to select text.
 @MainActor final class TabHoverCards {
     static let delay = 0.5, grace = 0.35
+    static let gap: CGFloat = 6
     /// How old a preloaded Gmail list gets before browsing refreshes it; opening the card refreshes after a minute.
     static let backgroundRefresh: TimeInterval = 300
     /// Calendar refreshes more often, so a new event's countdown appears in time.
@@ -111,6 +112,7 @@ import AppKit
     /// The pointer moved while the card is open: off the tab, outside the card and its safe triangle closes it.
     func tabHoverPointerMoved() {
         let hover = tabHoverCards
+        if hover.shownID != nil, hover.kind == .gmail || hover.kind == .protonMail { hover.gmailCard.updateHover() }
         if hover.kind == .title, let id = hover.shownID {
             guard let row = hoverAnchor(id), let point = pointerInRoot,
                   row.visibleRect.intersection(row.bounds).contains(row.convert(point, from: root)) else {
@@ -166,7 +168,7 @@ import AppKit
             raiseHoverCard(hover.titleCard)
             trackPointer(true)
             hover.titleCard.showsHint = !(row is PinnedTabTile)
-            hover.titleCard.present(title: tab.title, beside: row.convert(row.bounds, to: root), left: sidebar.frame.maxX+6,
+            hover.titleCard.present(title: tab.title, beside: row.convert(row.bounds, to: root), left: sidebar.frame.maxX+TabHoverCards.gap,
                                     pinned: row is PinnedTabTile, theme: theme)
             return
         }
@@ -417,11 +419,12 @@ import AppKit
         hover.gmailCard.onLoadMore = { [weak self] in self?.gmailInbox.loadMore() }
         hover.gmailCard.onOpen = { [weak self] email in self?.openGmailEmail(email) }
         raiseHoverCard(hover.gmailCard)
+        raiseHoverCard(hover.gmailCard.codeCard)
         trackPointer(true)
         gmailInbox.prepare(account: account, category: gmailCategory, source: tab.page, host: root)
         let anchor = previewAnchor(row)
         hover.gmailCard.present(key: account.baseURL.absoluteString+"|"+gmailCategory.rawValue, inbox: gmailInbox,
-                            left: sidebar.frame.maxX+6, anchorTop: anchor.top, maxBottom: root.bounds.height-8,
+                            left: sidebar.frame.maxX+TabHoverCards.gap, anchorTop: anchor.top, maxBottom: root.bounds.height-8,
                             theme: theme, growsFrom: anchor.growsFrom)
     }
     func gmailInboxChanged() {

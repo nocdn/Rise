@@ -21,8 +21,17 @@ import AppKit
     var swapShortcut: (() -> NSMenuItem?)?
     private let pill = CALayer()
     private var tint = NSColor.black
+    private var hoverHint: ButtonHoverHint?
     private var pressPoint: NSPoint?
-    private(set) var hovering = false { didSet { if hovering != oldValue { update(lengthChanged: true) } } }
+    private var swipeSplitID: UUID?
+    private var ownsSwipe = false
+    private(set) var hovering = false {
+        didSet {
+            guard hovering != oldValue else { return }
+            update(lengthChanged: true)
+            hoverHint?.setHovered(hovering && !pressed && !(ownsSwipe && swipeSplitID != nil))
+        }
+    }
     private(set) var pressed = false {
         didSet {
             guard pressed != oldValue else { return }
@@ -42,7 +51,15 @@ import AppKit
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func applyTheme(_ theme: RiseTheme) { tint = theme.text; update(lengthChanged: false) }
+    func setHoverHint(_ text: String) {
+        let hint = ButtonHoverHint(button: self, text: text)
+        hint.anchor = { [weak self] in self?.pill.frame ?? .zero }
+        hoverHint = hint; toolTip = nil
+    }
+    func applyTheme(_ theme: RiseTheme) {
+        tint = theme.text; update(lengthChanged: false)
+        hoverHint?.appearance = theme.appearance
+    }
     var length: CGFloat { hovering || pressed ? Self.hoverLength : Self.restingLength }
     /// Darker on hover, and darker again while held.
     var alpha: CGFloat { pressed ? 0.42 : hovering ? 0.3 : 0.18 }
@@ -80,10 +97,21 @@ import AppKit
         guard let window, window.isVisible, !isHiddenOrHasHiddenAncestor else { hovering = false; return }
         hovering = bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
     }
+    override func viewDidHide() {
+        super.viewDidHide()
+        hovering = false; swipeSplitID = nil
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { hovering = false; swipeSplitID = nil; ownsSwipe = false }
+    }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
     override func cursorUpdate(with event: NSEvent) { NSCursor.resizeLeftRight.set() }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func menu(for event: NSEvent) -> NSMenu? { canReturnToPeek == nil ? nil : makeContextMenu().separatingIconSections() }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        hoverHint?.hide()
+        return canReturnToPeek == nil ? nil : makeContextMenu().separatingIconSections()
+    }
     func makeContextMenu() -> NSMenu {
         let menu = NSMenu(); menu.autoenablesItems = false
         let item = NSMenuItem(title: "Return to Peek state", action: #selector(returnToPeek), keyEquivalent: "")
@@ -100,6 +128,7 @@ import AppKit
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
     override func mouseDown(with event: NSEvent) {
+        hoverHint?.hide(); swipeSplitID = nil
         if event.clickCount == 2 { pressPoint = nil; onReset?(); return }
         pressPoint = event.locationInWindow; pressed = true
     }
@@ -113,6 +142,36 @@ import AppKit
         pressPoint = nil; pressed = false
         if dragged { onDragEnd?() }
         refreshHover()
+    }
+
+    func handleResizeScroll(_ event: NSEvent, splitID: UUID?, resize: (CGFloat) -> Void) -> Bool {
+        let phase = event.phase, momentum = event.momentumPhase
+        if !momentum.isEmpty || !phase.isDisjoint(with: [.ended, .cancelled]) {
+            // The divider stops at finger-up. Its inertia shouldn't reach either page.
+            let consumed = ownsSwipe
+            swipeSplitID = nil
+            if !momentum.isDisjoint(with: [.ended, .cancelled]) { ownsSwipe = false }
+            return consumed
+        }
+        if !phase.isDisjoint(with: [.mayBegin, .began]) {
+            ownsSwipe = false; swipeSplitID = nil
+            if phase.contains(.began), event.hasPreciseScrollingDeltas, isFrontmost(at: event.locationInWindow) {
+                swipeSplitID = splitID
+            }
+        }
+        guard event.hasPreciseScrollingDeltas, !phase.isDisjoint(with: [.began, .changed]) else { return false }
+        // The gap moves out from under a stationary pointer as we resize. Only the
+        // gesture's start is hit-tested, and the rest stays with that same split.
+        guard let swipeSplitID, swipeSplitID == splitID, !isHiddenOrHasHiddenAncestor, !pressed else { return ownsSwipe }
+        let x = event.scrollingDeltaX, y = event.scrollingDeltaY
+        if !ownsSwipe {
+            guard x != 0 || y != 0 else { return false }
+            guard abs(x) > abs(y) else { self.swipeSplitID = nil; return false }
+            ownsSwipe = true; hoverHint?.hide()
+        }
+        // Follow the fingers in either macOS scroll direction.
+        if x != 0 { resize(event.isDirectionInvertedFromDevice ? x : -x) }
+        return true
     }
 
     /// For tests: the pill as it rests once any spring is done, and how far it's shrunk.

@@ -260,7 +260,7 @@ import AppKit
             let origin = SitePermissions.origin(url)
             let icon = blank ? nil : suggestionFavicons.image(for: url, fetch: false, dark: theme == .dark)
                 ?? tabs.first { origin != nil && SitePermissions.origin($0.url) == origin && $0.favicon != nil }?.favicon(for: theme)
-            return HistoryListEntry(title: title, icon: icon)
+            return HistoryListEntry(url: url, title: title, icon: icon)
         }
     }
     func historyPage(at event: NSEvent) -> WebPage? {

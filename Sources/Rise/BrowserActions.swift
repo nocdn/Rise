@@ -94,6 +94,25 @@ import RiseCore
         menu.addItem(menuItem("Close Tab") { [weak self] in self?.closeTab(id) })
         return menu
     }
+    func splitMenu(_ id: UUID, event: NSEvent) {
+        guard let menu = makeSplitMenu(id), let row = sidebar.splitRows[id] else { return }
+        NSMenu.popUpContextMenu(menu.separatingIconSections(), with: event, for: row)
+    }
+    /// For the split itself, the one showing or any other in the sidebar.
+    func makeSplitMenu(_ id: UUID) -> NSMenu? {
+        guard let group = splitGroups.first(where: { $0.id == id }) else { return nil }
+        let menu = NSMenu()
+        menu.addItem(menuItem("Separate tabs") { [weak self] in self?.separateSplit(containing: group.leftID) })
+        let swap = menuItem("Swap sides") { [weak self] in self?.swapSidesOfSplit(id) }
+        // The menu bar's Swap Split Sides shortcut acts on the split showing, so only that one says it.
+        if activeSplitGroup?.id == id, let shortcut = NSApp.mainMenu?.items.lazy.compactMap({ $0.submenu?.items.first { $0.action == #selector(BrowserController.swapSplitSides) } }).first {
+            swap.keyEquivalent = shortcut.keyEquivalent; swap.keyEquivalentModifierMask = shortcut.keyEquivalentModifierMask
+        }
+        menu.addItem(swap)
+        menu.addItem(.separator())
+        menu.addItem(menuItem("Close tabs") { [weak self] in self?.closeTab(group.rightID); self?.closeTab(group.leftID) })
+        return menu
+    }
     @objc func peekCurrentPage() { if let url = selectedTab?.url { showPeek(url: url) } }
     /// `existing` brings back a page that was a Peek before, as ⌘Z does, without loading it again,
     /// shrinking it out of `standIn`, the page it had become, when given. `fromSelection` grows it

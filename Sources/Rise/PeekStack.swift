@@ -19,7 +19,7 @@ import AppKit
         hoveredWebView = web
         linkStatus.show(url, theme: theme, peek: true, blocked: true)
         root.addSubview(linkStatus, positioned: .below, relativeTo: dismissArea)
-        linkStatus.place(in: web.convert(web.bounds, to: root))
+        placeLinkStatus(in: web)
         linkStatus.shake()
         // Two quick taps on the trackpad, in time with the shake.
         let haptics = NSHapticFeedbackManager.defaultPerformer

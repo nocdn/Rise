@@ -34,7 +34,7 @@ import AppKit
     func updateHoveredLinkModifiers(_ flags: NSEvent.ModifierFlags) {
         if let web = hoveredWebView, web.superview != nil, let url = linkStatus.url {
             linkStatus.show(url, theme: theme, peek: shouldPeek(modifiers: flags), blocked: hoversInsidePeek)
-            linkStatus.place(in: web.convert(web.bounds, to: root))
+            placeLinkStatus(in: web)
             // Option pressed on a link asks for its summary.
             if flags.contains(.option) != hoveredWithOption { hoveredWithOption = flags.contains(.option); linkHoverChanged(url, in: web, modifiers: flags) }
         }
@@ -42,6 +42,7 @@ import AppKit
     }
     /// The page went away or changed: no link status, and no pull request card over its links.
     func hideLinkStatus() {
+        linkBoundsView = nil; hoveredLinkBounds = nil
         clearLinkStatus()
         hideLinkCard()
     }
@@ -52,8 +53,36 @@ import AppKit
     }
     func layoutLinkStatus() {
         guard let webView = hoveredWebView, webView.superview != nil else { clearLinkStatus(); return }
-        let page = webView.convert(webView.bounds, to: root)
         if let url = linkStatus.url { linkStatus.show(url, theme: theme, peek: shouldPeek(modifiers: NSEvent.modifierFlags), blocked: hoversInsidePeek) }
-        linkStatus.place(in: page)
+        placeLinkStatus(in: webView)
+    }
+    func placeLinkStatus(in web: NSView) {
+        linkStatus.place(in: web.convert(web.bounds, to: root), avoiding: linkStatusBounds(in: web), pointer: pointerInRoot)
+    }
+    func updateLinkStatusPosition(at point: NSPoint) {
+        guard let web = hoveredWebView, web.superview != nil, linkStatus.url != nil else { return }
+        linkStatus.updatePosition(avoiding: linkStatusBounds(in: web), pointer: root.convert(point, from: nil))
+    }
+    /// Chromium supplies the URL. The isolated hover script supplies the link's painted boxes.
+    func recordLinkBounds(_ rects: [NSRect], for url: URL?, in page: WebPage) {
+        let web = page.view
+        guard web.window === window, !page.isCovered, !web.isHiddenOrHasHiddenAncestor else { return }
+        if let url, !rects.isEmpty {
+            let zoom = page.zoom
+            hoveredLinkBounds = (url, rects.map { rect in
+                let y = web.isFlipped ? web.bounds.minY + rect.minY * zoom : web.bounds.maxY - rect.maxY * zoom
+                return NSRect(x: web.bounds.minX + rect.minX * zoom, y: y, width: rect.width * zoom, height: rect.height * zoom)
+            })
+            linkBoundsView = web
+        } else if linkBoundsView === web {
+            linkBoundsView = nil; hoveredLinkBounds = nil
+        }
+        if hoveredWebView === web {
+            linkStatus.updatePosition(avoiding: linkStatusBounds(in: web), pointer: pointerInRoot)
+        }
+    }
+    private func linkStatusBounds(in web: NSView) -> [NSRect] {
+        guard linkBoundsView === web, let bounds = hoveredLinkBounds, bounds.url == linkStatus.url else { return [] }
+        return bounds.rects.map { web.convert($0.intersection(web.bounds), to: root) }.filter { !$0.isEmpty }
     }
 }

@@ -103,7 +103,8 @@ RiseCore/TorphText.swift and the iOS TorphTextView/TorphAnimation port the text-
 segmentation, word/character diff, FLIP, fades, grouped replacements and interrupted
 size transitions of Torph (numbers:false). Source: https://github.com/lochie/torph
 at d79a5aa63226acf97d49c3e34fafb2e85c07b026. MIT © 2025 Lochie Axon.
-The complete MIT license ships in the iOS app as Torph-LICENSE.txt. Native word
+The Gmail copy confirmation uses the Torph diff and FLIP on macOS.
+The complete MIT license ships in both apps as Torph-LICENSE.txt. Native word
 segmentation uses ICU; changed words retain Swift grapheme clusters, and punctuation
 fragments are flattened before character matching. Numeric rolling and web framework
 adapters are outside this text-label port.

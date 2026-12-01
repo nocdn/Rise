@@ -80,6 +80,22 @@ final class FloatingVideoResizeMotionTests: XCTestCase {
         XCTAssertLessThan(next.width, motion.width)
     }
 
+    func testDocumentPinchKeepsTheFreelyResizedShapeAndHonoursBothNativeLimits() {
+        let frame = CGRect(x: -1100, y: 250, width: 540, height: 270)
+        var motion = FloatingVideoResizeMotion(windowFrame: frame, visibleFrame: screen,
+                                               minimumSize: CGSize(width: 220, height: 200), maximumSize: CGSize(width: 900, height: 320))
+        motion.begin(); motion.magnify(by: 0.1)
+        XCTAssertEqual(motion.videoFrame.width, 594, accuracy: 0.001)
+        XCTAssertEqual(motion.videoFrame.height, 297, accuracy: 0.001)
+        motion.magnify(by: 1)
+        XCTAssertEqual(motion.videoFrame.size, CGSize(width: 640, height: 320))
+        motion.magnify(by: -0.1)
+        XCTAssertEqual(motion.videoFrame.width, 586, accuracy: 0.001, "Reversing direction immediately pulls away from the limit")
+        motion.magnify(by: -1); motion.end()
+        XCTAssertEqual(motion.phase, .idle)
+        XCTAssertEqual(motion.videoFrame.size, CGSize(width: 400, height: 200))
+    }
+
     func testMaximizedBrowserUsesOnePaddingForItsFourVisibleEdges() {
         let browser = screen.insetBy(dx: 8, dy: 3)
         let area = FloatingVideoMotion.placementArea(visibleFrame: screen, browserFrame: browser)

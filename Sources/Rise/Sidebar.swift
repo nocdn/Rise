@@ -98,6 +98,8 @@ import RiseCore
     var onSelect: ((UUID) -> Void)?
     var onClose: ((UUID) -> Void)?
     var onTabMenu: ((UUID, NSEvent) -> Void)?
+    /// A split's own menu, from its row between or round its halves; the split's id.
+    var onSplitMenu: ((UUID, NSEvent) -> Void)?
     var onReorder: (([UUID]) -> Void)?
     var onRename: ((UUID, String) -> Void)?
     var onTabHover: ((UUID, Bool) -> Void)?
@@ -211,6 +213,8 @@ import RiseCore
             guard let left = rows[group.leftID], let right = rows[group.rightID] else { continue }
             let row = splitRows[group.id] ?? SplitTabRow(group: group, left: left, right: right)
             splitRows[group.id] = row
+            let groupID = group.id
+            row.onMenu = { [weak self] event in self?.onSplitMenu?(groupID, event) }
             if row.superview !== rowsHost && drag?.view !== row && returningDrag?.view !== row { rowsHost.addSubview(row) }
             row.update(selected: selected.map { group.contains($0.id) } ?? false, theme: theme)
         }

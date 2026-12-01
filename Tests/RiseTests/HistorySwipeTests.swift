@@ -202,7 +202,7 @@ final class HistorySwipeListTests: XCTestCase {
         XCTAssertTrue(router.handle(event(.ended)))
         try await wait { page.url == pages[0] }
     }
-    @MainActor func testRightClickingAnArrowListsItsPagesAndGoesToTheOneChosen() async throws {
+    @MainActor func testHistoryArrowMenusNavigateInPlaceOrOpenANewTabWithCommand() async throws {
         _ = NSApplication.shared
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("session.json")
         let browser = BrowserController(sessionURL: file, restore: false)
@@ -233,6 +233,25 @@ final class HistorySwipeListTests: XCTestCase {
         let ahead = try XCTUnwrap(forward.menu(for: click))
         ahead.performActionForItem(at: 1)
         try await wait { page.url == pages[2] }
+
+        let history = page.backForwardList
+        let commandClick = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: .zero, modifierFlags: .command, timestamp: 0,
+                                                            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        for (arrow, index, destination) in [(back, 1, pages[0]), (forward, 0, pages[3])] {
+            browser.select(tab.id)
+            let menu = try XCTUnwrap(arrow.menu(for: click))
+            let count = browser.tabs.count
+            NSApp.postEvent(commandClick, atStart: true)
+            _ = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
+            menu.performActionForItem(at: index)
+            NSApp.postEvent(click, atStart: true)
+            _ = NSApp.nextEvent(matching: .rightMouseDown, until: .distantPast, inMode: .default, dequeue: true)
+
+            XCTAssertEqual(browser.tabs.count, count + 1)
+            XCTAssertNotEqual(browser.selectedID, tab.id)
+            XCTAssertEqual(browser.selectedTab?.url, destination)
+            XCTAssertEqual(page.backForwardList, history)
+        }
     }
     @MainActor func testLongTitlesInAnArrowsMenuAreShortenedInTheMiddle() {
         let long = "aditya on X: \"I've never seen any agent use browser this fast. I was just...is not sped up at all. @ego_agent loving it. https://t.co/Kv5dhD5oad\" / X"

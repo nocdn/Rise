@@ -189,7 +189,14 @@ enum RisePages {
     /// A right-click, for Rise's menu.
     var onContextMenu: ((RCContextMenu) -> Void)?
     nonisolated func browserView(_ browserView: RCBrowserView, showContextMenu menu: RCContextMenu) {
-        MainActor.assumeIsolated { onContextMenu?(menu) }
+        // AppKit tracks the popup in a nested run loop. Return from Chromium's
+        // IPC task first so it can process compositor and PiP frame messages
+        // while the menu is open.
+        let main = CFRunLoopGetMain()
+        CFRunLoopPerformBlock(main, RunLoop.Mode.default.rawValue as CFString) { [weak self] in
+            MainActor.assumeIsolated { self?.onContextMenu?(menu) }
+        }
+        CFRunLoopWakeUp(main)
     }
     /// A dialog the page asks for: `finish` takes whether it was accepted and a prompt's text.
     /// Returns the sheet showing it, or nil if it couldn't be shown (having finished it).

@@ -65,6 +65,8 @@ final class LinkStatusPill: Surface {
     private(set) var url: URL?
     private(set) var ready = false
     private var restingFrame = NSRect.zero
+    private var pageFrame = NSRect.zero
+    private static let linkClearance: CGFloat = 8
     var isShimmering: Bool { text.isShimmering }
     init() {
         super.init(radius: 13)
@@ -108,7 +110,7 @@ final class LinkStatusPill: Surface {
         ready = true
         text.startShimmer()
     }
-    func place(in page: NSRect) {
+    func place(in page: NSRect, avoiding links: [NSRect] = [], pointer: NSPoint? = nil) {
         // Measure the glyphs independently of the previous field frame and leave
         // room for NSTextFieldCell's internal drawing insets.
         let hintInset: CGFloat = showsPeekHint ? 6 : 0
@@ -117,14 +119,43 @@ final class LinkStatusPill: Surface {
         let leading: CGFloat = showsRepositoryStatus ? 9 : 12
         let glyphWidth: CGFloat = showsRepositoryStatus ? 17 : 0
         let width = min(max(80, text.attributedStringValue.size().width + prefixWidth + suffixWidth + glyphWidth + leading + 14 - 2*hintInset + (showsPeekHint ? 4 : 0)), max(0, min(650, page.width - 28)))
+        pageFrame = page
         restingFrame = NSRect(x: page.minX + 10, y: page.maxY - 36, width: width, height: 26)
-        applyPosition()
+        applyPosition(frameAvoiding(links, pointer: pointer))
+        layoutContent(prefixWidth: prefixWidth, suffixWidth: suffixWidth, hintInset: hintInset, leading: leading, glyphWidth: glyphWidth)
+    }
+    /// Compare with the usual left position so moving the pill can't change what trips it.
+    private func frameAvoiding(_ links: [NSRect], pointer: NSPoint?) -> NSRect {
+        let margin = Self.linkClearance
+        let clearance = restingFrame.insetBy(dx: -margin, dy: -margin).intersection(pageFrame)
+        let linkEdge = links.filter { $0.intersects(clearance) }.map(\.maxX).max()
+        let pointerEdge = pointer.flatMap { clearance.contains($0) ? $0.x : nil }
+        guard let edge = linkEdge ?? pointerEdge else { return restingFrame }
+        let right = pageFrame.maxX - 10
+        // Leave as much room for the link as possible in a narrow pane. The existing text fade
+        // handles the shorter URL, while the pill keeps a readable minimum width.
+        let width = min(restingFrame.width, max(80, right - max(edge, pointerEdge ?? edge) - margin))
+        return NSRect(x: right - width, y: restingFrame.minY, width: width, height: restingFrame.height)
+    }
+    func updatePosition(avoiding links: [NSRect], pointer: NSPoint?) {
+        guard !isHidden else { return }
+        let next = frameAvoiding(links, pointer: pointer)
+        guard next != frame else { return }
+        let widthChanged = next.width != frame.width
+        applyPosition(next)
+        if widthChanged {
+            let hintInset: CGFloat = showsPeekHint ? 6 : 0
+            layoutContent(prefixWidth: peekPrefix.frame.width, suffixWidth: peekSuffix.frame.width, hintInset: hintInset,
+                          leading: showsRepositoryStatus ? 9 : 12, glyphWidth: showsRepositoryStatus ? 17 : 0)
+        }
+    }
+    private func layoutContent(prefixWidth: CGFloat, suffixWidth: CGFloat, hintInset: CGFloat, leading: CGFloat, glyphWidth: CGFloat) {
         peekPrefix.frame = NSRect(x: 12, y: (26-peekPrefix.intrinsicContentSize.height)/2, width: prefixWidth, height: peekPrefix.intrinsicContentSize.height)
         // Overlap only the cells' drawing slack. The literal spaces in the hints
         // provide the glyph spacing, while their full widths prevent clipping.
         repositoryGlyph.frame = NSRect(x: leading, y: 6, width: 14, height: 14)
         text.frame = NSRect(x: leading + prefixWidth - hintInset + glyphWidth, y: (26 - text.intrinsicContentSize.height)/2,
-                            width: max(0, width - leading - 12 - prefixWidth - suffixWidth - glyphWidth + 2*hintInset), height: text.intrinsicContentSize.height)
+                            width: max(0, bounds.width - leading - 12 - prefixWidth - suffixWidth - glyphWidth + 2*hintInset), height: text.intrinsicContentSize.height)
         peekSuffix.frame = NSRect(x: text.frame.maxX - hintInset, y: (26-peekSuffix.intrinsicContentSize.height)/2, width: suffixWidth, height: peekSuffix.intrinsicContentSize.height)
         text.needsLayout = true
     }
@@ -137,9 +168,9 @@ final class LinkStatusPill: Surface {
         shake.timingFunction = CAMediaTimingFunction(name: .easeOut)
         layer.add(shake, forKey: "shake")
     }
-    private func applyPosition() {
+    private func applyPosition(_ position: NSRect) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        frame = restingFrame
+        frame = position
         CATransaction.commit()
     }
 }

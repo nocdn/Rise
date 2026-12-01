@@ -15,27 +15,47 @@ struct FloatingVideoResizeMotion {
     private let anchor: CGPoint
     private let anchorFraction: CGPoint
     private let initialWidth: CGFloat
+    private let rubberBand: Bool
     private var requestedWidth: CGFloat
     private var target: CGFloat
 
     /// `maximumSize` is the source page's viewport, which holds the canvas.
     init(videoFrame: CGRect, visibleFrame: CGRect, maximumSize: CGSize? = nil) {
         let aspect = videoFrame.width/videoFrame.height
-        self.aspect = aspect; self.visibleFrame = visibleFrame
         let available = visibleFrame.insetBy(dx: FloatingVideoMotion.edgeInset, dy: FloatingVideoMotion.edgeInset)
         let viewport = maximumSize.map { min($0.width, $0.height*aspect) } ?? .infinity
-        maximumWidth = max(1, min(760, available.width*0.65, available.height*0.70*aspect, viewport))
-        minimumWidth = min(180, maximumWidth)
-        width = videoFrame.width; initialWidth = width; target = width
+        let limit = max(1, min(760, available.width*0.65, available.height*0.70*aspect, viewport))
+        self.init(frame: videoFrame, visibleFrame: visibleFrame, minimumWidth: min(180, limit), maximumWidth: limit, rubberBand: true)
+    }
+
+    /// A document window can freely change shape at its edges. Pinching uses
+    /// the shape at finger-down and honours the native window's two-axis limits.
+    init(windowFrame: CGRect, visibleFrame: CGRect, minimumSize: CGSize, maximumSize: CGSize) {
+        let aspect = windowFrame.width/windowFrame.height
+        let available = visibleFrame.insetBy(dx: FloatingVideoMotion.edgeInset, dy: FloatingVideoMotion.edgeInset)
+        let lower = max(1, minimumSize.width, minimumSize.height*aspect)
+        let upper = min(maximumSize.width, maximumSize.height*aspect, available.width, available.height*aspect)
+        // An edge resize may already have left the window against the screen's edge.
+        // Begin at that size so the first pinch can pull it in without a jump.
+        let minimum = min(windowFrame.width, lower)
+        let maximum = max(windowFrame.width, upper)
+        self.init(frame: windowFrame, visibleFrame: visibleFrame, minimumWidth: minimum, maximumWidth: maximum, rubberBand: false)
+    }
+
+    private init(frame: CGRect, visibleFrame: CGRect, minimumWidth: CGFloat, maximumWidth: CGFloat, rubberBand: Bool) {
+        aspect = frame.width/frame.height; self.visibleFrame = visibleFrame
+        self.minimumWidth = minimumWidth; self.maximumWidth = maximumWidth; self.rubberBand = rubberBand
+        width = frame.width; initialWidth = width; target = width
         let boundary = min(maximumWidth, max(minimumWidth, width))
         let give = min(19.999, max(-19.999, width-boundary))
         // Invert the rubber band when grabbing an unfinished bounce, so the
         // first pinch event keeps the picture exactly where it already is.
         requestedWidth = boundary + give/(0.18*(1-abs(give)/20))
-        let x: CGFloat = abs(videoFrame.minX-available.minX) < 16 ? 0 : abs(videoFrame.maxX-available.maxX) < 16 ? 1 : 0.5
-        let y: CGFloat = abs(videoFrame.minY-available.minY) < 16 ? 0 : abs(videoFrame.maxY-available.maxY) < 16 ? 1 : 0.5
+        let available = visibleFrame.insetBy(dx: FloatingVideoMotion.edgeInset, dy: FloatingVideoMotion.edgeInset)
+        let x: CGFloat = abs(frame.minX-available.minX) < 16 ? 0 : abs(frame.maxX-available.maxX) < 16 ? 1 : 0.5
+        let y: CGFloat = abs(frame.minY-available.minY) < 16 ? 0 : abs(frame.maxY-available.maxY) < 16 ? 1 : 0.5
         anchorFraction = CGPoint(x: x, y: y)
-        anchor = CGPoint(x: videoFrame.minX+videoFrame.width*x, y: videoFrame.minY+videoFrame.height*y)
+        anchor = CGPoint(x: frame.minX+frame.width*x, y: frame.minY+frame.height*y)
     }
 
     var videoFrame: CGRect {
@@ -51,6 +71,7 @@ struct FloatingVideoResizeMotion {
         guard phase == .pinching, delta.isFinite else { return }
         requestedWidth = min(maximumWidth*100, max(-maximumWidth*100, requestedWidth+initialWidth*delta))
         let boundary = min(maximumWidth, max(minimumWidth, requestedWidth))
+        guard rubberBand else { width = boundary; requestedWidth = boundary; return }
         let overshoot = requestedWidth-boundary
         // Only 18% of motion crosses the boundary, with at most 20pt of give.
         width = boundary + overshoot*0.18/(1+abs(overshoot)*0.18/20)
