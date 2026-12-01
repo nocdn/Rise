@@ -812,7 +812,24 @@ private final class HeaderRecordingServer {
         browser.showPeek(url: url, animated: false)
         let web = try XCTUnwrap(browser.peekTab).web, card = try XCTUnwrap(browser.peekCard)
         let normal = card.frame
-        let normalControls = browser.peekControls.map(\.frame)
+        let bar = browser.peekBar
+        /// Close, expand and split are always at the end of the Peek's bar, after the copy button.
+        func checkBarControls() {
+            XCTAssertFalse(browser.root.subviews.contains { $0 is PeekControl }, "None float beside the card")
+            XCTAssertEqual(bar.trailingButtons.compactMap { ($0 as? PeekControl)?.glyph }, [.cross, .arrows, .split])
+            var previous = bar.copyButton.frame
+            for button in bar.trailingButtons {
+                XCTAssertTrue(button.superview === bar)
+                XCTAssertGreaterThan(button.frame.minX, previous.maxX)
+                XCTAssertTrue(bar.bounds.contains(button.frame))
+                XCTAssertEqual(button.frame.size, bar.copyButton.frame.size)
+                XCTAssertEqual(button.contentTintColor, bar.copyButton.contentTintColor)
+                XCTAssertFalse(button.isHidden); XCTAssertEqual(button.alphaValue, 1)
+                let centre = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+                XCTAssertTrue(button.isFrontmost(at: centre), "The \(button.accessibilityLabel() ?? "Peek") control can be clicked")
+                previous = button.frame
+            }
+        }
 
         func wait(_ description: String, until ready: () async throws -> Bool) async throws {
             for _ in 0..<200 {
@@ -826,41 +843,19 @@ private final class HeaderRecordingServer {
             guard web.url == url, !web.isLoading else { return false }
             return try await self.value(web, "String(player.readyState >= 2)") == "true"
         }
+        bar.layoutSubtreeIfNeeded()
+        checkBarControls()
         _ = try await web.evaluateJavaScript("player.requestFullscreen(); 0")
         let inset = normal.minY-browser.root.bounds.minY
         let target = browser.root.bounds.insetBy(dx: inset, dy: inset)
-        let bar = browser.peekBar
         if browser.peekMotionAllowed {
-            try await wait("the card and the new buttons are mid-transition") {
-                bar.trailingButtonProgress > 0 && bar.trailingButtonProgress < 1
-            }
-            XCTAssertGreaterThan(card.frame.width, normal.width)
-            XCTAssertLessThan(card.frame.width, target.width)
-            let floating = try XCTUnwrap(browser.peekControls.first)
-            let start = try XCTUnwrap(normalControls.first)
-            XCTAssertLessThan(try XCTUnwrap(browser.root.subviews.firstIndex(of: floating)),
-                              try XCTUnwrap(browser.root.subviews.firstIndex(of: card)))
-            XCTAssertGreaterThan(floating.frame.minX, start.minX)
-            XCTAssertLessThan(floating.frame.minX-start.minX, card.frame.maxX-normal.maxX)
-            XCTAssertEqual(bar.trailingButtons.map(\.alphaValue), Array(repeating: bar.trailingButtonProgress, count: 3))
+            try await wait("the card is mid-expansion") { card.frame.width > normal.width && card.frame.width < target.width }
+            XCTAssertTrue(bar.trailingButtons.allSatisfy { !$0.isHidden && $0.alphaValue == 1 }, "The bar's buttons stay as it widens")
         }
         try await wait("the sidebar collapses and Peek finishes expanding") { browser.sidebar.isHidden && card.frame == target }
         XCTAssertTrue(browser.pageFullscreen.isActive(in: web))
         XCTAssertGreaterThan(card.frame.width, normal.width)
-        XCTAssertTrue(browser.peekControls.allSatisfy(\.isHidden))
-        XCTAssertEqual(bar.trailingButtons.count, 3)
-        var previous = bar.copyButton.frame
-        for button in bar.trailingButtons {
-            XCTAssertTrue(button.superview === bar)
-            XCTAssertGreaterThan(button.frame.minX, previous.maxX)
-            XCTAssertTrue(bar.bounds.contains(button.frame))
-            XCTAssertEqual(button.frame.size, bar.copyButton.frame.size)
-            XCTAssertEqual(button.contentTintColor, bar.copyButton.contentTintColor)
-            XCTAssertEqual(button.alphaValue, 1)
-            let centre = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
-            XCTAssertTrue(button.isFrontmost(at: centre), "The \(button.accessibilityLabel() ?? "Peek") control can be clicked")
-            previous = button.frame
-        }
+        checkBarControls()
 
         window.setContentSize(NSSize(width: 930, height: 620))
         XCTAssertEqual(card.frame, browser.root.bounds.insetBy(dx: inset, dy: inset))
@@ -872,21 +867,12 @@ private final class HeaderRecordingServer {
         window.setContentSize(size)
         _ = try await web.evaluateJavaScript("document.exitFullscreen(); 0")
         try await wait("the regular Peek and sidebar return") { browser.sidebarVisible && card.frame == normal }
-        XCTAssertEqual(browser.peekControls.map(\.frame), normalControls)
-        XCTAssertTrue(browser.peekControls.allSatisfy { !$0.isHidden })
-        XCTAssertTrue(bar.trailingButtons.allSatisfy(\.isHidden))
+        checkBarControls()
 
         window.setContentSize(window.minSize)
-        let floating = try XCTUnwrap(browser.peekControls.first)
-        let narrowStart = floating.frame.minX
         _ = try await web.evaluateJavaScript("player.requestFullscreen(); 0")
-        if browser.peekMotionAllowed {
-            try await wait("the floating button moves even in a narrow window") {
-                bar.trailingButtonProgress > 0 && bar.trailingButtonProgress < 1 && floating.frame.minX > narrowStart
-            }
-        }
-        try await wait("the narrow Peek finishes expanding") { bar.trailingButtonProgress == 1 }
-        XCTAssertTrue(browser.peekControls.allSatisfy(\.isHidden))
+        try await wait("the narrow Peek finishes expanding") { card.frame == browser.root.bounds.insetBy(dx: inset, dy: inset) }
+        checkBarControls()
         let close = try XCTUnwrap(bar.trailingButtons.first)
         close.performClick(nil)
         XCTAssertNil(browser.peekTab)

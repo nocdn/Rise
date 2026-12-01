@@ -258,7 +258,6 @@ import RiseCore
     var isSelectingTab = false
     var peekBackdrop: Surface?
     var peekCard: Surface?
-    var peekControls: [PeekControl] = []
     /// ⌘Z puts a Peek that became a tab or a split back, for a short while.
     var peekUndo: PeekUndo?
     /// ⌘Z takes back a split just made, for as long as a Peek's (`SplitUndo`).

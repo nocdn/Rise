@@ -206,7 +206,13 @@ import RiseCore
         let barShown = showsPeekBar
         if let clip = card.subviews.first {
             bar.isHidden = false
-            if barShown { bar.setColor(peekBar.color, animated: false); clip.addSubview(bar, positioned: .above, relativeTo: peekBar); peekBar.removeFromSuperview() }
+            if barShown {
+                bar.setColor(peekBar.color, animated: false); clip.addSubview(bar, positioned: .above, relativeTo: peekBar)
+                bar.frame = peekBar.frame
+                // The split's bar has none of the Peek's own buttons; a still of them fades from its end.
+                let buttons = peekBarButtonsStill(); peekBar.removeFromSuperview()
+                if let buttons { fadeAway(buttons, over: bar) }
+            }
             else { clip.addSubview(bar) }
         }
         if let page = tab.page as? ChromiumPage {
@@ -220,8 +226,6 @@ import RiseCore
         if let backdrop = peekBackdrop {
             NSAnimationContext.runAnimationGroup { $0.duration = spring.perceptualDuration*0.7; backdrop.animator().alphaValue = 0 }
         }
-        let controls = peekControls; peekControls = []
-        tuckPeekControls(controls, animated: true)
         recedePage(false, along: spring)
         // The card takes on the page's corners and tight shadow as it becomes one.
         let radiusFrom = card.layer?.cornerRadius ?? 8, clip = card.subviews.first

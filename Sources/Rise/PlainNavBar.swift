@@ -283,7 +283,7 @@ import RiseCore
             needsLayout = true
         }
     }
-    // Make room early so the new buttons fade through most of the expansion.
+    // Room comes early and goes late, so the buttons fade in it through most of a motion.
     private var trailingRoom: CGFloat { Metrics.extensionStride*CGFloat(trailingButtons.count)*min(1, trailingButtonProgress*2.5) }
 
     func installTrailingButtons(_ buttons: [ChromeButton]) {
@@ -476,7 +476,8 @@ import RiseCore
         guard url != nil else { return [] }
         let leading = (showsPermission ? [permissionButton] : []) + [settingsButton]
         let optional = (showsZoom ? [zoomButton] : []) + (showsCurrency ? [currencyButton] : [])
-        return trailingButtonProgress > 0 ? leading + optional + [copyButton] : leading + [copyButton] + optional
+        // A bar with buttons of its own after the copy button keeps it beside them.
+        return trailingButtons.isEmpty ? leading + [copyButton] + optional : leading + optional + [copyButton]
     }
 
     override func layout() {

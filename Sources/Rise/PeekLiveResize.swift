@@ -62,9 +62,9 @@ import QuartzCore
     private func beginPeekFullscreenExpansion() {
         guard peekMotionAllowed, let card = peekCard, card.alphaValue == 1,
               !isPromotingPeek, peekLiveMotion?.isRunning != true,
-              peekFullscreenExpansion == nil, peekBar.trailingButtonProgress == 0 else { return }
-        // Capture the card before the sidebar starts collapsing. Its live page and both
-        // sets of controls follow the same progress while the sidebar animates separately.
+              peekFullscreenExpansion == nil, card.frame != peekCardFrame else { return }
+        // Capture the card before the sidebar starts collapsing. Its live page follows the
+        // progress while the sidebar animates separately.
         peekFullscreenExpansion = (card.frame, 0, nil)
         let spring = CASpringAnimation(perceptualDuration: 0.28, bounce: 0)
         let motion = PeekLiveMotion(on: card, spring: spring, step: { [weak self] progress in
@@ -109,8 +109,6 @@ import QuartzCore
         if let backdrop = peekBackdrop {
             NSAnimationContext.runAnimationGroup { $0.duration = spring.perceptualDuration*0.7; backdrop.animator().alphaValue = 0 }
         }
-        let controls = peekControls; peekControls = []
-        tuckPeekControls(controls, animated: true)
         recedePage(false, along: spring)
         fadeLiveCardShadow(card, to: 0, duration: spring.perceptualDuration)
         // It bounces a little past the page on the sidebar's side only, never past the window's edges.
@@ -118,6 +116,8 @@ import QuartzCore
         peekLiveMotion = PeekLiveMotion(on: card, spring: spring, step: { [weak self, weak card, weak tab] progress in
             guard let self, let card, let tab else { return }
             self.placeLivePeek(card, web: tab.page.view, at: from.interpolated(to: target, by: progress).limited(to: target, edges: edges))
+            // The Peek's own buttons fade early, its bar becoming the tab's, which has none.
+            self.fadePeekBarButtons(to: 1-progress*2.5)
         }, completion: { [weak self, weak tab] in
             guard let self else { return }
             self.peekLiveMotion = nil; self.isPromotingPeek = false
@@ -135,14 +135,14 @@ import QuartzCore
         NSAnimationContext.runAnimationGroup { context in
             context.duration = spring.perceptualDuration*0.7; peekBackdrop?.animator().alphaValue = 1
         }
-        for (index, control) in peekControls.enumerated() {
-            control.slideOut(after: spring.perceptualDuration*Self.peekControlsLead+Double(index)*Self.peekControlStagger)
-        }
+        fadePeekBarButtons(to: 0)
         peekLiveMotion = PeekLiveMotion(on: card, spring: spring, step: { [weak self, weak card, weak web] progress in
             guard let self, let card, let web else { return }
             self.placeLivePeek(card, web: web, at: start.interpolated(to: target, by: progress))
+            // The Peek's own buttons come back late, as the page becomes a Peek again.
+            self.fadePeekBarButtons(to: 1-(1-progress)*2.5)
         }, completion: { [weak self] in
-            self?.peekLiveMotion = nil; self?.layoutPeek()
+            self?.peekLiveMotion = nil; self?.fadePeekBarButtons(to: 1); self?.layoutPeek()
         })
     }
     /// Ends a live resize still under way, as if it had run its course, before another starts.

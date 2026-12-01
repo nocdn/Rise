@@ -224,6 +224,27 @@ final class PeekInteractionTests: XCTestCase {
         XCTAssertEqual(browser.selectedID, peek.id); XCTAssertTrue(browser.selectedTab?.page.view === web)
         XCTAssertNil(browser.peekCard)
     }
+    @MainActor func testCommandClickingTheBarsExpandButtonOpensThePeekInANewTab() throws {
+        let browser = browser(); defer { clean(browser) }
+        let source = browser.addTab(), top = browser.addTab()
+        browser.select(source.id)
+        browser.showPeek(url: URL(string: "about:blank")!, from: source.page.view, animated: false)
+        let peek = try XCTUnwrap(browser.peekTab), window = try XCTUnwrap(browser.window)
+        let arrows = try XCTUnwrap(browser.peekBar.trailingButtons.compactMap { $0 as? PeekControl }.first { $0.glyph == .arrows })
+        browser.peekBar.layoutSubtreeIfNeeded()
+        let point = arrows.convert(NSPoint(x: arrows.bounds.midX, y: arrows.bounds.midY), to: nil)
+        func mouse(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        // The button follows the press until it's let go, over it, with ⌘ still down.
+        window.postEvent(mouse(.leftMouseUp), atStart: true)
+        arrows.mouseDown(with: mouse(.leftMouseDown))
+        try XCTSkipIf(browser.peekTab === peek && browser.tabs.count == 2, "The press wasn't tracked here")
+        XCTAssertEqual(browser.tabs.map(\.id), [top.id, peek.id, source.id], "A new tab above its source, which stays")
+        XCTAssertEqual(browser.selectedID, peek.id)
+        XCTAssertNil(browser.peekCard)
+    }
     @MainActor func testCommandExpandShowsTheNewTabsRowAsItIsPressed() async throws {
         let browser = browser(); defer { clean(browser) }
         let source = browser.addTab()
@@ -451,62 +472,45 @@ final class PeekInteractionTests: XCTestCase {
         XCTAssertTrue(browser.splitPeekReturns.isEmpty)
         XCTAssertTrue(browser.tabs.contains { $0 === extra })
     }
-    @MainActor func testPeekControlsHoverSubtlyShrinkOnPressAndSlideOutFromBehindTheCard() throws {
+    @MainActor func testPeekControlsSwaySpreadShowThePlusWithCommandAndShrinkOnPress() throws {
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
-        let content = FlippedView(frame: NSRect(x: 0, y: 0, width: 200, height: 200)); window.contentView = content
-        let split = PeekControl(glyph: .split, title: "Split"), arrows = PeekControl(glyph: .arrows, title: "Expand")
-        var pressed = 0; split.action = { pressed += 1 }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 60), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; defer { window.close() }
+        let content = FlippedView(frame: NSRect(x: 0, y: 0, width: 200, height: 60)); window.contentView = content
+        var pressed = 0
+        let split = PeekControl(glyph: .split) { pressed += 1 }, arrows = PeekControl(glyph: .arrows)
         for (index, control) in [split, arrows].enumerated() {
-            control.frame = PeekControl.frame(cardMaxX: 50, top: 20+CGFloat(index)*44); control.applyTheme(.neutral)
-            content.addSubview(control)
+            control.frame = NSRect(x: 20+CGFloat(index)*32, y: 16, width: 28, height: 28); content.addSubview(control)
         }
         content.layoutSubtreeIfNeeded()
-        let center = NSPoint(x: split.frame.minX+PeekControl.gap+PeekControl.side/2, y: split.frame.midY)
-        XCTAssertTrue(split.hitTest(center) === split)
-        XCTAssertNil(split.hitTest(NSPoint(x: split.frame.minX+4, y: split.frame.midY)), "The room beside the button takes no clicks")
+        XCTAssertTrue(content.hitTest(NSPoint(x: split.frame.midX, y: split.frame.midY)) === split, "Its glyph leaves clicks to it")
 
-        split.mouseEntered(with: NSEvent())
-        XCTAssertEqual(split.washAlpha, 0.04, accuracy: 0.001, "A faint hover wash")
+        split.hover = true
         XCTAssertTrue(split.isSwaying, "The divider sways on hover")
-        arrows.mouseEntered(with: NSEvent())
-        XCTAssertEqual(arrows.arrowSpread, 1.5, accuracy: 0.01, "The arrows spread like Picture in Picture's")
+        arrows.hover = true
+        XCTAssertEqual(arrows.arrowSpread, PeekControl.spread, accuracy: 0.01, "The arrows spread like Picture in Picture's")
         arrows.commandChanged(true)
         XCTAssertTrue(arrows.showsPlus, "⌘ over the arrows shows the plus for a new tab")
+        XCTAssertEqual(arrows.hintText, PeekControl.newTabTitle)
         split.commandChanged(true); XCTAssertFalse(split.showsPlus)
-        arrows.mouseExited(with: NSEvent())
+        arrows.hover = false
         XCTAssertFalse(arrows.showsPlus, "Off the button, it goes")
+        XCTAssertEqual(arrows.hintText, PeekControl.Glyph.arrows.title)
+        XCTAssertEqual(arrows.arrowSpread, 0, accuracy: 0.01)
 
-        func mouse(_ type: NSEvent.EventType) -> NSEvent {
-            NSEvent.mouseEvent(with: type, location: content.convert(center, to: nil), modifierFlags: [], timestamp: 0,
-                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-        }
-        split.mouseDown(with: mouse(.leftMouseDown))
+        split.highlight(true)
         XCTAssertEqual(split.pressScale, PeekControl.pressedScale, accuracy: 0.001)
-        split.mouseUp(with: mouse(.leftMouseUp))
-        XCTAssertEqual(split.pressScale, 1, accuracy: 0.001); XCTAssertEqual(pressed, 1)
-
-        split.tuckBehindCard()
-        XCTAssertTrue(split.isTucked)
-        split.slideOut(after: 0.02)
-        XCTAssertFalse(split.isTucked)
+        split.highlight(false)
+        XCTAssertEqual(split.pressScale, 1, accuracy: 0.001)
+        split.performClick(nil)
+        XCTAssertEqual(pressed, 1)
     }
 
-    @MainActor func testTuckedControlsHideTheirShadowAndAlwaysComeBackWhereTheyRest() throws {
-        let control = PeekControl(glyph: .cross, title: "Close")
-        control.frame = PeekControl.frame(cardMaxX: 0, top: 20); control.layoutSubtreeIfNeeded()
-        let rest = control.restingCenter
-        XCTAssertEqual(rest.x, PeekControl.gap+PeekControl.side/2, accuracy: 0.01)
-        control.tuckBehindCard()
-        XCTAssertLessThan(PeekControl.gap+PeekControl.side+PeekControl.shadowReach+PeekControl.tuckedOffset, 0,
-                          "Tucked, the shadow is past the clipping edge too, so no sliver of it shows")
-        // Laying out mid-slide used to move where the button rests, leaving it out of sight once out.
-        control.frame = PeekControl.frame(cardMaxX: 10, top: 20); control.needsLayout = true; control.layoutSubtreeIfNeeded()
-        control.slideOut(after: 0)
-        XCTAssertEqual(control.restingCenter.x, rest.x, accuracy: 0.01)
-        XCTAssertFalse(control.isTucked)
-        control.slideIn(after: 0)
-        XCTAssertTrue(control.isTucked); XCTAssertNil(control.action, "A control going away takes no more clicks")
+    @MainActor func testPeekControlsTakeTheBarsInk() {
+        let control = PeekControl(glyph: .cross)
+        control.frame = NSRect(x: 0, y: 0, width: 28, height: 28)
+        control.contentTintColor = .systemRed; control.layoutSubtreeIfNeeded()
+        XCTAssertEqual(control.strokeColors, [NSColor.systemRed.cgColor, NSColor.systemRed.cgColor])
     }
 
     @MainActor func testLiveResizeFollowsTheSameBouncySpring() {

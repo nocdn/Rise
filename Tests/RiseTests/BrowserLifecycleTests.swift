@@ -229,7 +229,10 @@ final class BrowserLifecycleTests: XCTestCase {
         XCTAssertNotNil(browser.peekCard)
         XCTAssertEqual(browser.peekCard?.layer?.cornerCurve, .continuous, "Smoothed corners, as the page's")
         XCTAssertEqual(browser.peekCard?.subviews.first?.layer?.cornerCurve, .continuous)
-        XCTAssertEqual(browser.peekControls.count, 3)
+        let controls = browser.peekBar.trailingButtons.compactMap { $0 as? PeekControl }
+        XCTAssertEqual(controls.map(\.glyph), [.cross, .arrows, .split], "Close, expand and split are in the Peek's bar")
+        XCTAssertTrue(controls.allSatisfy { !$0.isHidden && $0.alphaValue == 1 && $0.superview === browser.peekBar })
+        XCTAssertFalse(browser.root.subviews.contains { $0 is PeekControl }, "None float beside the card")
         browser.closePeek()
         XCTAssertNil(browser.peekTab)
         XCTAssertNil(browser.peekCard)

@@ -143,11 +143,6 @@ import RiseCore
         card.addSubview(clip); clip.addSubview(tab.page.view)
         attachPeekBar(to: clip, above: tab.page.view)
         root.addSubview(card, positioned: .below, relativeTo: dismissArea); peekCard = card
-        for glyph in PeekControl.Glyph.allCases {
-            let button = PeekControl(glyph: glyph, title: glyph.title)
-            button.action = { [weak self] in self?.performPeekControl(glyph) }; button.applyTheme(theme)
-            root.addSubview(button, positioned: .below, relativeTo: card); peekControls.append(button)
-        }
         layoutPeek(); if standby == nil, existing == nil { tab.load(url) }; window?.makeFirstResponder(tab.page.view)
         updatePeekCovers()
         revealPeek(reveal)
@@ -182,23 +177,6 @@ import RiseCore
             recedePage(true, along: nil)
         }
         (peekCard as? PageSurface)?.refreshOutline()
-        peekBar.trailingButtonProgress = progress
-        var controlsX = peekCard.frame.maxX
-        if let expansion {
-            let distance = target.maxX-expansion.start.maxX
-            let buttonReach = PeekControl.gap+PeekControl.side+PeekControl.shadowReach
-            let travel = min(distance*0.35, max(distance*0.12, distance-buttonReach))
-            controlsX = expansion.start.maxX+travel*progress
-        }
-        for (index, button) in peekControls.enumerated() {
-            button.frame = PeekControl.frame(cardMaxX: controlsX, top: 20+CGFloat(index)*44)
-            // At narrow window sizes a sliver can still be outside the card near the end.
-            button.alphaValue = min(1, (1-progress)*8)
-            if button.isHidden != (progress == 1) {
-                button.isHidden = progress == 1
-                button.refreshHover()
-            }
-        }
         layoutPeekContents(peekCard, web: peekTab.page.view)
         layoutPeekFindBar()
         if peekSwipePull > 0 { applyPeekSwipeTransform() }
@@ -246,8 +224,7 @@ import RiseCore
                 playPeekClose(card: card, backdrop: backdrop, page: still, live: nil, origin: origin, bar: bar, token: token)
             }
             else if card.alphaValue == 1, let web {
-                let hold = peekControls.contains { !$0.isHidden } ? Self.peekCloseHold : 0
-                dismissPeek(card: card, backdrop: backdrop, page: web, origin: origin, bar: bar, hold: hold)
+                dismissPeek(card: card, backdrop: backdrop, page: web, origin: origin, bar: bar)
             }
             else { backdrop?.removeFromSuperview(); card.removeFromSuperview() }
         } else {
@@ -258,8 +235,6 @@ import RiseCore
             } else { backdrop?.removeFromSuperview() }
             if !replacing, !peekGhosts.contains(where: { $0.phase == .closing }) { recedePage(false, along: nil) }
         }
-        let controls = peekControls; peekControls = []
-        tuckPeekControls(controls, animated: motion && card != nil)
         window?.makeFirstResponder(selectedTab?.page.view)
         updatePeekCovers(); update()
         if interrupted { layoutChrome() }
