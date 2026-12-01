@@ -153,16 +153,6 @@ extension NSView {
     return r.width >= 1 && r.height >= 1 ? [r.left, r.top, r.width, r.height] : null;
     """
 
-    /// The controls start sliding out this far into the card's opening spring.
-    static let peekControlsLead = 0.7
-    static let peekControlStagger = 0.02
-    /// Sends the controls back behind the closing card, the bottom one first, then removes them.
-    func tuckPeekControls(_ controls: [PeekControl], animated: Bool) {
-        guard animated, peekMotionAllowed else { controls.forEach { $0.removeFromSuperview() }; return }
-        for (index, control) in controls.reversed().enumerated() { control.slideIn(after: Double(index)*Self.peekControlStagger) }
-        let done = Double(controls.count)*Self.peekControlStagger+PeekControl.tuckDuration+0.02
-        DispatchQueue.main.asyncAfter(deadline: .now()+done) { controls.forEach { $0.removeFromSuperview() } }
-    }
     /// Arc insets the page behind a Peek by about 9 points per side.
     static let peekPageScale: CGFloat = 0.982
     var peekMotionAllowed: Bool { window?.isVisible == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
@@ -284,8 +274,6 @@ extension NSView {
     func revealPeek(_ token: UUID?) {
         guard let token, token == peekMotionToken, let card = peekCard else { return }
         [peekBackdrop, card].forEach { $0?.alphaValue = 0 }
-        // The controls wait behind the card's edge and slide out as it lands.
-        peekControls.forEach { $0.tuckBehindCard() }
         // A slow page must not hold the Peek back; open from the center instead.
         DispatchQueue.main.asyncAfter(deadline: .now()+0.15) { [weak self] in self?.playPeekOpen(nil, token: token) }
     }
@@ -315,10 +303,6 @@ extension NSView {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = spring.perceptualDuration*0.7; peekBackdrop?.animator().alphaValue = 1
         }
-        // Once the card has all but landed, each control follows 20 ms after the one above it.
-        for (index, control) in peekControls.enumerated() {
-            control.slideOut(after: spring.perceptualDuration*Self.peekControlsLead+Double(index)*Self.peekControlStagger)
-        }
         DispatchQueue.main.asyncAfter(deadline: .now()+spring.settlingDuration) { [weak self, weak ghost] in
             guard let self, let ghost, ghost.phase == .opening, ghost.superview != nil else { return }
             ghost.removeFromSuperview()
@@ -328,13 +312,11 @@ extension NSView {
     }
 
     /// Snapshots the closing Peek, then shrinks it back into the link it came from.
-    /// `hold` gives the controls a head start going back in before the card moves away.
-    func dismissPeek(card: Surface, backdrop: Surface?, page web: WebPage, origin: PeekOrigin?, bar: PeekBarStill? = nil, hold: TimeInterval = 0) {
+    func dismissPeek(card: Surface, backdrop: Surface?, page web: WebPage, origin: PeekOrigin?, bar: PeekBarStill? = nil) {
         peekLeftovers = [backdrop, card].compactMap { $0 }
         let token = UUID(); peekMotionToken = token
-        let earliest = CACurrentMediaTime()+hold
         // Closing should feel immediate; never wait long for the snapshots.
-        DispatchQueue.main.asyncAfter(deadline: .now()+max(0.08, hold)) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now()+0.08) { [weak self] in
             self?.playPeekClose(card: card, backdrop: backdrop, page: nil, live: web, origin: origin, bar: bar, token: token)
         }
         Task { @MainActor [weak self] in
@@ -344,13 +326,9 @@ extension NSView {
             // The source may have scrolled since opening; find the link again.
             async let link = origin?.page.asyncFlatMap { await self.peekLink(in: $0, locate: false) }
             let (image, found) = await (page, link)
-            let wait = earliest-CACurrentMediaTime()
-            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
             self.playPeekClose(card: card, backdrop: backdrop, page: image, live: web, origin: found ?? origin, bar: bar, token: token)
         }
     }
-    /// How long a closing card waits for its controls to start going back in.
-    static let peekCloseHold: TimeInterval = 0.05
     func playPeekClose(card: Surface, backdrop: Surface?, page: NSImage?, live: WebPage?, origin: PeekOrigin?, bar: PeekBarStill? = nil, token: UUID) {
         guard token == peekMotionToken else { return }
         peekMotionToken = nil; peekLeftovers = []

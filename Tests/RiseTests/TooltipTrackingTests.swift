@@ -9,7 +9,7 @@ final class TooltipTrackingTests: XCTestCase {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; defer { window.close() }
-        let control = PeekControl(glyph: .split, title: "Split"), button = ChromeButton(symbol: "xmark", title: "Close", action: {})
+        let control = SplitHandle(), button = ChromeButton(symbol: "xmark", title: "Close", action: {})
         for view in [control, button] as [NSView] {
             view.frame = NSRect(x: 20, y: 20, width: 60, height: 60); window.contentView?.addSubview(view)
         }

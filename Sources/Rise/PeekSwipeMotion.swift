@@ -10,7 +10,7 @@ import AppKit
     }
 
     private var peekSwipeViews: [NSView] {
-        [peekCard].compactMap { $0 } + peekControls + peekGhosts.filter { $0.phase == .opening }
+        [peekCard].compactMap { $0 } + peekGhosts.filter { $0.phase == .opening }
     }
 
     /// The incoming pull already tapers smoothly beyond the threshold. Use it

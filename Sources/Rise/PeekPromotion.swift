@@ -162,17 +162,17 @@ struct PeekUndo {
     }
 
     /// Ends the Peek but leaves its views on screen, for the caller to animate away.
-    private func takePeekViews() -> (card: Surface?, backdrop: Surface?, controls: [PeekControl]) {
+    private func takePeekViews() -> (card: Surface?, backdrop: Surface?) {
         if let peek = peekTab {
             historySwipe.cancel(for: peek.page); permissionCoordinator.cancel(for: peek.page.view)
             suspendFindBar(for: peek)
             if hoveredWebView === peek.page.view { hideLinkStatus() }
         }
-        let views = (card: peekCard, backdrop: peekBackdrop, controls: peekControls)
+        let views = (card: peekCard, backdrop: peekBackdrop)
         stopPeekFullscreenExpansion()
         finishPeekMotion(); finishPeekPromotion()
         peekSourceTabID = nil; peekOpensNewTab = false; peekSwipePull = 0; peekOrigin = nil
-        peekTab = nil; peekCard = nil; peekBackdrop = nil; peekControls = []
+        peekTab = nil; peekCard = nil; peekBackdrop = nil
         swapFindBar(from: nil)
         updatePeekCovers()
         return views
@@ -197,12 +197,11 @@ struct PeekUndo {
         return ghost
     }
 
-    private func growPeek(_ views: (card: Surface?, backdrop: Surface?, controls: [PeekControl]), ghost: PeekGhost?,
+    private func growPeek(_ views: (card: Surface?, backdrop: Surface?), ghost: PeekGhost?,
                           into page: NSView, cover: NSView?) {
         let motion = peekMotionAllowed && ghost != nil
         let spring = Self.peekPromoteSpring
         views.card?.removeFromSuperview()
-        tuckPeekControls(views.controls, animated: motion)
         recedePage(false, along: motion ? spring : nil)
         if let backdrop = views.backdrop {
             if motion {
