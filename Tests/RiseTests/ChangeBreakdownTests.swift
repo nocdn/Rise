@@ -33,7 +33,86 @@ private final class ForgeProtocol: URLProtocol {
     override func stopLoading() {}
 }
 
+/// A request whose commits move on as `head` does: GitLab's merge request and its file list, and
+/// GitHub's diff, tagged by its head so an unchanged one only gets a 304.
+private final class PushProtocol: URLProtocol {
+    nonisolated(unsafe) static var head = "a1", added = 4, paths: [String] = []
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!
+        Self.paths.append(url.path)
+        var status = 200, headers = ["Content-Type": "application/json"], data = Data()
+        if url.path.hasSuffix(".diff") {
+            let tag = "W/\"\(Self.head)\""
+            headers = ["Content-Type": "text/plain", "ETag": tag]
+            if request.value(forHTTPHeaderField: "If-None-Match") == tag { status = 304 }
+            else {
+                data = Data(("diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n"
+                    + String(repeating: "+added\n", count: Self.added) + "-removed\n").utf8)
+            }
+        } else {
+            let body: Any = url.path.hasSuffix("/merge_requests/3")
+                ? ["title": "Push", "state": "opened", "sha": Self.head, "diff_refs": ["base_sha": "b0"]] as [String: Any]
+                : url.path.hasSuffix("/diffs_metadata.json")
+                ? ["diff_files": [["new_path": "src/app.ts", "added_lines": Self.added, "removed_lines": 1]]] : [:]
+            data = try! JSONSerialization.data(withJSONObject: body)
+        }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
 final class ChangeBreakdownTests: XCTestCase {
+    @MainActor func testFilesAndLinesChangedAreCountedAgainOnlyOnceCommitsArePushed() async throws {
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [PushProtocol.self]
+        let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
+        PushProtocol.head = "a1"; PushProtocol.added = 4; PushProtocol.paths = []
+
+        let pull = try XCTUnwrap(PullRequest(url: URL(string: "https://github.com/rise/app/pull/7")))
+        let first = try await GitHubAPI.counts(pull, etag: nil, session: session)
+        XCTAssertEqual(first.counts, PullRequestCounts(files: 1, additions: 4, deletions: 1, breakdown: ChangeBreakdown(code: .init(additions: 4, deletions: 1))))
+        let same = try await GitHubAPI.counts(pull, etag: first.etag, session: session)
+        XCTAssertNil(same.counts, "An unchanged diff only gets GitHub's 304"); XCTAssertEqual(same.etag, first.etag)
+        PushProtocol.head = "a2"; PushProtocol.added = 9
+        let pushed = try await GitHubAPI.counts(pull, etag: first.etag, session: session)
+        XCTAssertEqual(pushed.counts?.additions, 9, "A push is counted"); XCTAssertNotEqual(pushed.etag, first.etag)
+
+        let merge = try XCTUnwrap(PullRequest(url: URL(string: "https://gitlab.com/rise/app/-/merge_requests/3")))
+        let fetch = GitLabAPI.fetch(session)
+        let read = try await GitLabAPI.refresh(merge, fetch: fetch, version: nil, counting: true)
+        XCTAssertEqual(read.status.title, "Push"); XCTAssertEqual(read.counts?.additions, 9); XCTAssertEqual(read.version, "a2…b0")
+        PushProtocol.paths = []
+        let again = try await GitLabAPI.refresh(merge, fetch: fetch, version: read.version, counting: true)
+        XCTAssertNil(again.counts); XCTAssertEqual(again.version, read.version)
+        XCTAssertFalse(PushProtocol.paths.contains { $0.hasSuffix("diffs_metadata.json") }, "Nothing is counted while its head stays")
+        PushProtocol.head = "a3"; PushProtocol.added = 12
+        let moved = try await GitLabAPI.refresh(merge, fetch: fetch, version: read.version, counting: true)
+        XCTAssertEqual(moved.counts?.additions, 12); XCTAssertEqual(moved.version, "a3…b0")
+        let status = try await GitLabAPI.refresh(merge, fetch: fetch, version: nil, counting: false)
+        XCTAssertNil(status.counts, "Only a card's own counts are kept up to date"); XCTAssertNil(status.version)
+
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("pr-counts-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        var shown = PullRequestDetails(title: "Push", state: .open, commits: 1, changedFiles: 1, additions: 4, deletions: 1)
+        shown.breakdown = ChangeBreakdown(code: .init(additions: 4, deletions: 1))
+        let details = try JSONSerialization.jsonObject(with: JSONEncoder().encode(shown))
+        try JSONSerialization.data(withJSONObject: [merge.key: ["details": details, "summary": "Pushes."]]).write(to: file)
+        let summaries = PullRequestSummaries(storageURL: file)
+        var changes = 0
+        summaries.onChange = { _ in changes += 1 }
+        summaries.apply(PullRequestCounts(files: 1, additions: 4, deletions: 1, breakdown: nil), to: merge.key)
+        XCTAssertEqual(changes, 0, "The same counts change nothing")
+        XCTAssertNotNil(summaries.entry(for: merge).details?.breakdown, "and keep a split that still adds up")
+        summaries.apply(PullRequestCounts(files: 2, additions: 12, deletions: 3, breakdown: nil), to: merge.key)
+        let now = try XCTUnwrap(summaries.entry(for: merge).details)
+        XCTAssertEqual([now.changedFiles, now.additions, now.deletions], [2, 12, 3]); XCTAssertEqual(changes, 1)
+        XCTAssertNil(now.breakdown, "A split that no longer adds up goes, to be read again")
+        XCTAssertEqual(now.title, "Push")
+    }
+
     func testFilesSortByTheirPathsAsT3CodeDoes() {
         let kinds: [(String, ChangeBreakdown.Kind)] = [
             ("src/app.ts", .code), ("Sources/Rise/Latest.swift", .code), ("src/app.test.ts", .tests), ("pkg/api_test.go", .tests),

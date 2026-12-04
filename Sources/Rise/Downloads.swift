@@ -34,8 +34,10 @@ private final class DownloadsListView: NSView {
     private(set) var usesKeyboard = false
     /// The popover it's shown in, whose size follows its rows.
     weak var popover: NSPopover?
-    /// Shift turns finished rows' X into a bin that deletes the file.
-    private var shiftHeld = false { didSet { if shiftHeld != oldValue { rows.forEach { $0.deletesFromDisk = shiftHeld } } } }
+    /// Shift turns finished rows' X into a bin that deletes the file, and their eye into Finder's face.
+    private var shiftHeld = false {
+        didSet { if shiftHeld != oldValue { rows.forEach { $0.deletesFromDisk = shiftHeld; $0.revealsInFinder = shiftHeld } } }
+    }
     /// Where the pointer was when the keyboard took over, so only a real move hands back.
     private var keyboardPointer = NSPoint.zero
     var open: ((URL) -> Void)?, preview: ((URL) -> Void)?, dismiss: (() -> Void)?
@@ -56,7 +58,7 @@ private final class DownloadsListView: NSView {
     func popoverDidClose(_ notification: Notification) {
         if let closed = notification.object as? NSPopover, closed === errorPopover {
             errorPopover = nil
-            rows.forEach { $0.holdsControls = false; $0.deletesFromDisk = shiftHeld }
+            rows.forEach { $0.holdsControls = false; $0.deletesFromDisk = shiftHeld; $0.revealsInFinder = shiftHeld }
             return
         }
         let completion = afterClose
@@ -117,7 +119,7 @@ private final class DownloadsListView: NSView {
             }
             row.deleteFromDisk = { [weak self] in self?.remove($0, fromDisk: true) }
             row.pointer = { [weak self] in self?.pointer($0, $1) }
-            row.deletesFromDisk = shiftHeld
+            row.deletesFromDisk = shiftHeld; row.revealsInFinder = shiftHeld
             return row
         }
         rows.forEach(stack.addSubview)

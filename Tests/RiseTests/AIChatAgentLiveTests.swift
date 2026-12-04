@@ -127,8 +127,8 @@ import AppKit
 
     func testItSearchesTheWebAndReadsAResultForCurrentFacts() async throws {
         tools.search = { _ in
-            ([AIChatPageReader.Result(title: "Announcing Rust 1.99.0 | Rust Blog", url: "https://blog.rust-lang.org/2026/11/06/Rust-1.99.0/", snippet: "The Rust team is happy to announce a new version, 1.99.0."),
-              AIChatPageReader.Result(title: "Rust Versions", url: "https://releases.rs/", snippet: "Stable: 1.99.0. Beta: 1.100.0.")], "")
+            [.init(title: "Announcing Rust 1.99.0 | Rust Blog", url: "https://blog.rust-lang.org/2026/11/06/Rust-1.99.0/", highlights: ["The Rust team is happy to announce a new version, 1.99.0."]),
+             .init(title: "Rust Versions", url: "https://releases.rs/", highlights: ["Stable: 1.99.0. Beta: 1.100.0."])]
         }
         pages[URL(string: "https://blog.rust-lang.org/2026/11/06/Rust-1.99.0/")!] = "Announcing Rust 1.99.0. Released 6 November 2026. Highlights: async closures in traits."
         let run = try await ask("What's the latest stable version of Rust, and when did it come out?")

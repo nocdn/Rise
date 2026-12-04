@@ -101,6 +101,12 @@ extension BrowserViewController {
             UIAction(title: "Show in Files", image: UIImage(systemName: "folder")) { _ in
                 Self.showInFiles(url.deletingLastPathComponent())
             },
+            // The file itself, as Files' Copy puts it, to paste into Files, Messages, Mail or Notes.
+            UIAction(title: "Copy File", image: UIImage(systemName: "doc.on.doc")) { _ in
+                guard let provider = NSItemProvider(contentsOf: url) else { return }
+                provider.suggestedName = url.lastPathComponent
+                UIPasteboard.general.setItemProviders([provider], localOnly: false, expirationDate: nil)
+            },
             UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { [weak self, weak button] _ in
                 guard let self else { return }
                 let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)

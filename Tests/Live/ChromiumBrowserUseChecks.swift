@@ -226,7 +226,7 @@ import RiseChromium
         browser.window?.setFrame(NSRect(x: 40, y: 40, width: 1280, height: 860), display: true)
         browser.window?.orderFront(nil)
         tools = AIChatBrowserTools(browser: browser)
-        browser.aiChat.tools = tools
+        browser.aiChat.activeTools.append(tools)
         defer { tools.reader.close() }
         tools.driver.confirmUpload = { [unowned self] files, host, _ in
             self.asked.append((files.map(\.lastPathComponent), host))

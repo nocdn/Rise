@@ -104,7 +104,7 @@ extension BrowserController: NSMenuItemValidation {
             return origin != nil
         case #selector(toggleLinkPreloading): item.state = linkPreloader.enabled ? .on : .off; return true
         case #selector(toggleYouTubeAutoplay): item.state = youTubeAutoplay.isEnabled ? .on : .off; return true
-        case #selector(toggleAIChat): item.title = aiChat.isOpen ? "Hide Chat" : "Show Chat"; return true
+        case #selector(toggleAIChat): item.title = aiChat.isOpen ? "Hide Chat" : "Show Chat"; return selectedTab != nil
         case #selector(toggleDevTools):
             item.title = devTools.shows(.elements, in: tab?.id) ? "Hide Developer Tools" : "Inspect Elements"
             return tab?.page is ChromiumPage

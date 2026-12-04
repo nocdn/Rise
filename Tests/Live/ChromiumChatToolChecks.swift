@@ -1,9 +1,8 @@
 // Run: python3 scripts/test-chromium-live.py Tests/Live/ChromiumChatToolChecks.swift
 //
 // The chat's browser tools on the engine itself, out of sight: its window is never shown and
-// the check isn't in the Dock, so it takes no focus. Pages come from a local site: a results page
-// marked up as Google's and Kagi's are, an article written by its script, a PDF, and a page for a
-// tab that hasn't loaded. With RISE_AI_LIVE=1 it also asks the real model to read a page.
+// the check isn't in the Dock, so it takes no focus. Pages come from a local site, and
+// web_search calls Exa's hosted endpoint. With RISE_AI_LIVE=1 it also asks the real model to read a page.
 import AppKit
 import PDFKit
 import RiseChromium
@@ -50,21 +49,6 @@ import RiseChromium
         defer { browser.saveWork?.cancel(); browser.tabs.forEach { $0.cancelLoad() }; browser.window?.orderOut(nil) }
         let tools = AIChatBrowserTools(browser: browser)
         defer { tools.reader.close() }
-
-        // Results picked out of a page marked up as Google's, and as Kagi's.
-        let google = try await tools.reader.search(URL(string: site+"/google.html?q=otters")!)
-        check(google.results.map(\.url) == ["https://otters.example/hands", "https://en.wikipedia.org/wiki/Sea_otter"],
-              "Google's results, through its redirect links and without its own: \(google.results.map(\.url))")
-        check(google.results.first?.title == "Why sea otters hold hands", "Each result's title")
-        check(google.results.first?.snippet.contains("hold hands while they sleep") == true, "Each result's snippet: \(google.results.first?.snippet ?? "")")
-        check(google.results.first?.snippet.contains("Wikipedia") == false, "A snippet holds no other result")
-        let kagi = try await tools.reader.search(URL(string: site+"/kagi.html?q=otters")!)
-        check(kagi.results.map(\.title) == ["Sea otter - Wikipedia", "Otters | WWF"], "Kagi's results: \(kagi.results.map(\.title))")
-        let duck = try await tools.reader.search(URL(string: site+"/duckduckgo.html?q=otters")!)
-        check(duck.results.map(\.url) == ["https://otters.example/hands", "https://www.worldwildlife.org/species/sea-otter"], "DuckDuckGo's results, through its redirect links: \(duck.results.map(\.url))")
-        check(duck.results.first?.snippet == "Sea otters hold hands while they sleep.", "And their snippets: \(duck.results.first?.snippet ?? "")")
-        let consent = try await tools.reader.search(URL(string: site+"/consent.html")!)
-        check(consent.results.isEmpty && consent.text.contains("Before you continue"), "A page without results gives its text instead")
 
         // A page read out of sight, after its script has written it.
         let article = try await tools.reader.read(URL(string: site+"/article.html")!)
@@ -118,12 +102,14 @@ import RiseChromium
         check(thirdOfTab.output.contains("screen 3 of 4"), "A tab's screen further down: \(thirdOfTab.output)")
         try (unseenPicture).write(to: folder.appendingPathComponent("view-page.jpg"))
 
-        // The real search engine, out of sight: whatever it shows a fresh profile.
-        let web = try await tools.reader.search(browser.searchProvider.searchURL("sea otter")!)
-        print("INFO \(browser.searchProvider.title) gave \(web.results.count) results: \(web.results.prefix(3).map(\.title)); text \(web.text.prefix(120))")
+        // Search goes to Exa without opening a Chromium page.
+        let tabIDs = browser.tabs.map(\.id)
         let webSearch = try XCTUnwrapTool(tools, "web_search")
-        let searched = try await webSearch.run(["query": "sea otter"], webSearch.step(["query": "sea otter"]))
-        check(searched.output.hasPrefix("Results from"), "Searching the web gives results, from DuckDuckGo if the engine shows none: \(searched.output.prefix(200))")
+        let arguments = ["query": "Monterey Bay Aquarium sea otter"]
+        let searched = try await webSearch.run(arguments, webSearch.step(arguments))
+        check(searched.output.hasPrefix("Results from Exa") && searched.output.contains("https://"),
+              "Exa gives results with links: \(searched.output.prefix(200))")
+        check(browser.tabs.map(\.id) == tabIDs && searched.step?.target == nil, "Search leaves the tabs alone")
 
         if ProcessInfo.processInfo.environment["RISE_AI_LIVE"] == "1" {
             var messages = AIChatPrompt.messages(history: [], current: AIChatTurn(question: "Read \(site)/article.html and tell me the secret word.", pages: []))
@@ -174,31 +160,6 @@ import RiseChromium
 
     func fixtures(site: String) throws {
         func write(_ name: String, _ html: String) throws { try html.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8) }
-        try write("google.html", """
-        <!doctype html><meta charset="utf-8"><title>otters - Google Search</title><body>
-        <div id="nav"><a href="/search?q=otters&tbm=isch"><h3>Images</h3></a></div>
-        <div id="search">
-          <div class="g"><div><a href="/url?q=https://otters.example/hands&sa=U&ved=1"><h3>Why sea otters hold hands</h3><cite>otters.example › hands</cite></a></div>
-            <div class="VwiC3b">Sea otters hold hands while they sleep, so they don't drift apart.</div></div>
-          <div class="g"><div><a href="https://en.wikipedia.org/wiki/Sea_otter"><h3>Sea otter</h3><cite>Wikipedia</cite></a></div>
-            <div class="VwiC3b">The sea otter is a marine mammal native to the coasts of the northern Pacific.</div></div>
-        </div>
-        """)
-        try write("kagi.html", """
-        <!doctype html><title>otters - Kagi Search</title><body>
-        <div class="search-result"><h3 class="__sri-title"><a class="__sri_title_link" href="https://en.wikipedia.org/wiki/Sea_otter">Sea otter - Wikipedia</a></h3>
-          <div class="__sri-desc">The sea otter is a marine mammal.</div></div>
-        <div class="search-result"><h3 class="__sri-title"><a class="__sri_title_link" href="https://www.worldwildlife.org/species/sea-otter">Otters | WWF</a></h3>
-          <div class="__sri-desc">Sea otters are a keystone species.</div></div>
-        """)
-        try write("duckduckgo.html", """
-        <!doctype html><meta charset="utf-8"><title>otters at DuckDuckGo</title><body>
-        <div class="result"><h2 class="result__title"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fotters.example%2Fhands&rut=1">Why sea otters hold hands</a></h2>
-          <a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fotters.example%2Fhands">Sea otters hold hands while they sleep.</a></div>
-        <div class="result"><h2 class="result__title"><a class="result__a" href="https://www.worldwildlife.org/species/sea-otter">Otters | WWF</a></h2>
-          <a class="result__snippet" href="https://www.worldwildlife.org/species/sea-otter">A keystone species.</a></div>
-        """)
-        try write("consent.html", "<!doctype html><title>Before you continue to Google</title><h1>Before you continue to Google</h1><button>Accept all</button>")
         try write("article.html", """
         <!doctype html><title>Otter facts</title><body><main id="main">Loading…</main>
         <script>setTimeout(() => { document.getElementById('main').innerHTML = '<h1>Otter facts</h1><p>Otters hold hands. The secret word is marmalade.</p>'; }, 150)</script>

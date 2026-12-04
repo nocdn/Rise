@@ -61,7 +61,9 @@ struct PullRequest: Equatable {
 struct PullRequestDetails: Equatable, Codable {
     enum State: String, Codable { case open, draft, merged, closed }
     var title: String, state: State
-    let commits: Int, changedFiles: Int, additions: Int, deletions: Int
+    let commits: Int
+    /// What the card's diff size shows, counted again as commits are pushed (`PullRequestCounts`).
+    var changedFiles: Int, additions: Int, deletions: Int
     /// A GitLab merge request's latest pipeline, and whether it can be merged.
     var pipeline: Pipeline?, mergeCheck: MergeCheck?
     /// Only for writing the description; never saved.
@@ -83,6 +85,13 @@ extension PullRequestDetails {
                   mergeCheck: try container.decodeIfPresent(MergeCheck.self, forKey: .mergeCheck))
         breakdown = (try? container.decodeIfPresent(ChangeBreakdown.self, forKey: .breakdown)) ?? nil
     }
+}
+
+/// A request's files and lines changed, and their split by kind of file when every file was
+/// counted, read again in the background as commits are pushed to it.
+struct PullRequestCounts: Equatable {
+    let files: Int, additions: Int, deletions: Int
+    let breakdown: ChangeBreakdown?
 }
 
 /// Whether an open merge request can be merged, and if not, what's in the way.
@@ -218,11 +227,37 @@ enum GitHubAPI {
         let ((data, response), diff) = try await (card, whole)
         guard (response as? HTTPURLResponse)?.statusCode == 200, diff.utf8.count < wholeDiffLimit,
               let shown = hovercard(String(decoding: data, as: UTF8.self)) else { throw URLError(.badServerResponse) }
+        let counts = counts(diff: diff)
+        return PullRequestDetails(title: shown.title, state: shown.state, commits: 0, changedFiles: counts.files,
+                                  additions: counts.additions, deletions: counts.deletions,
+                                  body: shown.body, diff: String(diff.prefix(PullRequestAPI.diffLimit)), breakdown: counts.breakdown)
+    }
+    /// The files and lines a whole diff changes, and their split.
+    static func counts(diff: String) -> PullRequestCounts {
         let read = ChangeBreakdown.read(diff: diff)
         let files = diff.split(separator: "\n").reduce(0) { $0 + ($1.hasPrefix("diff --git ") ? 1 : 0) }
-        return PullRequestDetails(title: shown.title, state: shown.state, commits: 0, changedFiles: files,
-                                  additions: read.lines.additions, deletions: read.lines.deletions,
-                                  body: shown.body, diff: String(diff.prefix(PullRequestAPI.diffLimit)), breakdown: read.breakdown)
+        return PullRequestCounts(files: files, additions: read.lines.additions, deletions: read.lines.deletions, breakdown: read.breakdown)
+    }
+    /// The files and lines changed now, from the whole diff on github.com, which doesn't count
+    /// against the API's hourly limit. GitHub tags the diff, so while it's as it was at `etag`
+    /// only a 304 comes back and the counts are nil; they're nil too for a diff too big to read whole.
+    static func counts(_ pr: PullRequest, etag: String?, session: URLSession = .shared) async throws -> (counts: PullRequestCounts?, etag: String?) {
+        var call = URLRequest(url: URL(string: "https://github.com/\(pr.project)/pull/\(pr.number).diff")!)
+        call.setValue("Rise", forHTTPHeaderField: "User-Agent"); call.timeoutInterval = 15
+        // Asked of GitHub each time; a cached copy would hide a push.
+        call.cachePolicy = .reloadIgnoringLocalCacheData
+        if let etag { call.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+        let (bytes, response) = try await session.bytes(for: call)
+        guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if response.statusCode == 304 { return (nil, etag) }
+        guard response.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let tag = response.value(forHTTPHeaderField: "ETag")
+        var data = Data()
+        for try await byte in bytes {
+            data.append(byte)
+            if data.count >= wholeDiffLimit { return (nil, tag) }
+        }
+        return (counts(diff: String(decoding: data, as: UTF8.self)), tag)
     }
     private static func hovercardRequest(_ pr: PullRequest) -> URLRequest {
         var call = URLRequest(url: URL(string: "https://github.com/\(pr.project)/pull/\(pr.number)/hovercard")!)
@@ -349,11 +384,27 @@ enum GitLabAPI {
         try await status(pr, fetch: fetch(session))
     }
     static func status(_ pr: PullRequest, fetch: Fetch) async throws -> Status {
+        try await refresh(pr, fetch: fetch, version: nil, counting: false).status
+    }
+    /// The status now and, while `counting`, the files and lines changed once its commits have moved
+    /// on from `version`: its head and the base its diff is taken from, which give the version back.
+    /// The version stays where it was when they couldn't be counted, to count them next time.
+    static func refresh(_ pr: PullRequest, fetch: Fetch, version: String?, counting: Bool) async throws
+        -> (status: Status, version: String?, counts: PullRequestCounts?) {
         guard let object = try await json(pr, path: "", fetch: fetch) as? [String: Any], let title = object["title"] as? String else {
             throw URLError(.badServerResponse)
         }
         let checks = await status(pr, object: object, fetch: fetch)
-        return (title, state(object), checks.pipeline, checks.mergeCheck)
+        let status: Status = (title, state(object), checks.pipeline, checks.mergeCheck)
+        guard counting, let now = Self.version(object), now != version, let counted = await counts(pr, object: object, fetch: fetch) else {
+            return (status, version, nil)
+        }
+        return (status, now, counted.counts)
+    }
+    /// The commits its diff runs between.
+    static func version(_ object: [String: Any]) -> String? {
+        guard let head = object["sha"] as? String else { return nil }
+        return head+"…"+((object["diff_refs"] as? [String: Any])?["base_sha"] as? String ?? "")
     }
     private static func state(_ object: [String: Any]) -> PullRequestDetails.State {
         switch object["state"] as? String {
@@ -374,10 +425,26 @@ enum GitLabAPI {
         guard let object, let title = object["title"] as? String else { throw URLError(.badServerResponse) }
         let status = await status(pr, object: object, fetch: fetch)
         let state = state(object)
+        let listed = Int((object["changes_count"] as? String ?? "").filter(\.isNumber)) ?? 0
+        let counted = await counts(pr, object: object, fetch: fetch, diff: true)
+            ?? (PullRequestCounts(files: listed, additions: 0, deletions: 0, breakdown: listed == 0 ? ChangeBreakdown() : nil), "")
+        return PullRequestDetails(title: title, state: state, commits: 0, changedFiles: counted.counts.files,
+                                  additions: counted.counts.additions, deletions: counted.counts.deletions,
+                                  pipeline: status.pipeline, mergeCheck: status.mergeCheck,
+                                  body: object["description"] as? String ?? "", diff: counted.diff, breakdown: counted.counts.breakdown)
+    }
+    /// The files and lines changed, and their split when every file was counted; with `diff`, the
+    /// start of the diff as well, to describe it from. Nil when nothing could be counted.
+    static func counts(_ pr: PullRequest, object: [String: Any], fetch: Fetch, diff wantsDiff: Bool = false) async
+        -> (counts: PullRequestCounts, diff: String)? {
+        // The API leaves out the text of a file too large to show at once, as a long test, so its
+        // lines can't be counted from it. The page's own file list counts every file's lines.
+        let listed = try? await lineCounts(pr, fetch: fetch)
         // The merge request itself has no line counts; they come from its changed files.
-        var files = 0, additions = 0, deletions = 0, diff = "", breakdown = ChangeBreakdown()
-        for page in 1...maximumFilePages {
+        var files = 0, additions = 0, deletions = 0, diff = "", breakdown = ChangeBreakdown(), read = false
+        for page in 1...maximumFilePages where listed == nil || wantsDiff {
             guard let changes = try? await json(pr, path: "/diffs?per_page=100&page=\(page)", fetch: fetch) as? [[String: Any]] else { break }
+            read = true
             for change in changes {
                 files += 1
                 let text = change["diff"] as? String ?? ""
@@ -393,18 +460,14 @@ enum GitLabAPI {
             }
             if changes.count < 100 { break }
         }
-        var changed = Int((object["changes_count"] as? String ?? "").filter(\.isNumber)) ?? files
-        // The API leaves out the text of a file too large to show at once, as a long test, so its
-        // lines can't be counted from it. The page's own file list counts every file's lines.
-        if let counted = try? await lineCounts(pr, fetch: fetch) {
-            (files, additions, deletions, breakdown) = (counted.files, counted.additions, counted.deletions, counted.breakdown)
-            changed = counted.files
+        diff = String(diff.prefix(PullRequestAPI.diffLimit))
+        if let listed {
+            return (PullRequestCounts(files: listed.files, additions: listed.additions, deletions: listed.deletions, breakdown: listed.breakdown), diff)
         }
-        return PullRequestDetails(title: title, state: state, commits: 0, changedFiles: max(changed, files),
-                                  additions: additions, deletions: deletions, pipeline: status.pipeline, mergeCheck: status.mergeCheck,
-                                  body: object["description"] as? String ?? "", diff: String(diff.prefix(PullRequestAPI.diffLimit)),
-                                  // Only when every file was read, so the split adds up to the whole.
-                                  breakdown: files >= changed ? breakdown : nil)
+        guard read else { return nil }
+        let changed = max(Int((object["changes_count"] as? String ?? "").filter(\.isNumber)) ?? files, files)
+        // Only when every file was read, so the split adds up to the whole.
+        return (PullRequestCounts(files: changed, additions: additions, deletions: deletions, breakdown: files >= changed ? breakdown : nil), diff)
     }
     /// Every changed file's added and removed lines, from what the merge request's Changes page
     /// lists them from (`diffs_metadata.json`), which counts them from the whole diff.
@@ -497,6 +560,9 @@ enum PullRequestSummarizer {
     private var breakdownFailures: [String: Date] = [:]
     static let breakdownRetry: TimeInterval = 5*60
     private var statusChecks: [String: Date] = [:]
+    /// Where each request's files and lines were last counted: the ETag of a pull request's diff on
+    /// GitHub, a merge request's head and base on GitLab. Counted again once that moves on.
+    private var countVersions: [String: String] = [:]
     /// When GitHub's API turned Rise away for its hourly limit, it's back then; until then
     /// details come from GitHub's pages.
     private var gitHubLimitedUntil = Date.distantPast
@@ -662,7 +728,8 @@ enum PullRequestSummarizer {
         load(pr, title: title, page: page)
         changed(key)
     }
-    /// Its title, state, pipeline and merge checks move on after it's opened, unlike the rest; they're
+    /// Its title, state, pipeline and merge checks move on after it's opened, as do its files and lines
+    /// changed as commits are pushed, unlike the rest; they're
     /// checked again each time its card shows and, in the background, each time its own page loads,
     /// as when it's reloaded to see it now. A merged one won't change again; a closed one is only
     /// checked as its page loads, which is how one reopened would be seen. One whose card was never
@@ -673,25 +740,36 @@ enum PullRequestSummarizer {
         guard tasks[key] == nil, state(of: pr).map({ Self.checksAgain($0, pageLoaded: pageLoaded) }) ?? pageLoaded,
               Date().timeIntervalSince(statusChecks[key] ?? .distantPast) > interval ?? (pageLoaded ? Self.pageRefresh : Self.statusRefresh) else { return }
         statusChecks[key] = Date()
+        // Only a card that shows its diff's size has counts to keep up to date.
+        let counting = entries[key]?.details ?? saved[key]?.details != nil
         Task { [weak self] in
             guard let self else { return }
-            var status: GitLabAPI.Status?
+            var status: GitLabAPI.Status?, counts: PullRequestCounts?
             switch pr.forge {
             case .gitlab(let host):
-                status = try? await GitLabAPI.status(pr, fetch: await self.gitLabFetch(pr))
+                var read = try? await GitLabAPI.refresh(pr, fetch: await self.gitLabFetch(pr), version: self.countVersions[key], counting: counting)
                 // A private server: through an open page signed in to it, as its card would be.
-                if status == nil, !self.signedInHosts.contains(host), let page = self.openSignedInPage(host),
-                   let read = try? await GitLabAPI.status(pr, fetch: GitLabAPI.fetch(through: page)) {
-                    self.signedInHosts.insert(host); status = read
+                if read == nil, !self.signedInHosts.contains(host), let page = self.openSignedInPage(host) {
+                    read = try? await GitLabAPI.refresh(pr, fetch: GitLabAPI.fetch(through: page), version: self.countVersions[key], counting: counting)
+                    if read != nil { self.signedInHosts.insert(host) }
                 }
+                status = read?.status; counts = read?.counts
+                if let version = read?.version { self.countVersions[key] = version }
             case .github:
+                // The diff's tag is asked alongside the hover card; it only comes back whole after a push.
+                let etag = self.countVersions[key]
+                async let tagged = counting ? try? GitHubAPI.counts(pr, etag: etag) : nil
                 var read = try? await GitHubAPI.status(pr)
                 // A private repository's hover card only answers someone signed in.
                 if read == nil, let page = self.openSignedInPage("github.com") { read = try? await GitHubAPI.status(pr, through: page) }
                 status = read.map { ($0.title, $0.state, nil, nil) }
+                if let diff = await tagged {
+                    counts = diff.counts
+                    if let etag = diff.etag { self.countVersions[key] = etag }
+                }
             }
-            guard let status else { return }
-            self.apply(status, to: key, checks: pr.forge != .github)
+            if let status { self.apply(status, to: key, checks: pr.forge != .github) }
+            if let counts { self.apply(counts, to: key) }
         }
     }
     /// Tabs' requests move on while their pages stay open, as when one is merged or closed from
@@ -724,6 +802,26 @@ enum PullRequestSummarizer {
             saved[key]?.details = applied(old); save(); changed(key)
         } else if saved[key]?.state != status.state {
             saved[key, default: Saved()].state = status.state; save(); changed(key)
+        }
+    }
+    /// The files and lines counted again taken into the details shown and saved. A split that no
+    /// longer adds up to them goes, to be read again; one that still does stays.
+    func apply(_ counts: PullRequestCounts, to key: String) {
+        func applied(_ old: PullRequestDetails) -> PullRequestDetails {
+            var details = old
+            (details.changedFiles, details.additions, details.deletions) = (counts.files, counts.additions, counts.deletions)
+            if let split = counts.breakdown { details.breakdown = split }
+            else if (old.changedFiles, old.additions, old.deletions) != (counts.files, counts.additions, counts.deletions) { details.breakdown = nil }
+            return details
+        }
+        if let shown = entries[key]?.details {
+            let details = applied(shown)
+            guard details != shown else { return }
+            update(key) { $0.details = details }
+            saved[key, default: Saved()].details = details; save()
+        } else if let old = saved[key]?.details {
+            guard applied(old) != old else { return }
+            saved[key]?.details = applied(old); save(); changed(key)
         }
     }
     /// Through a signed-in page for a server that needs one; otherwise by itself.
