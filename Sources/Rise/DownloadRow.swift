@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 /// One download: the file's thumbnail or icon beside its name, with its size (or progress) below.
 /// Clicking a finished download opens it in its default app. While highlighted (by the
 /// pointer or the arrow keys), an eye previews it in Quick Look, for files Quick Look can
-/// show, and an X clears it from the list; with Shift held, a bin deletes its file instead.
+/// show, and an X clears it from the list; with Shift held, Finder's face reveals the file
+/// in Finder instead of the eye, for any file, and a bin deletes it instead of the X.
 /// Dragging a finished download carries its file out, to a page or another app (`DownloadDragging`).
 final class DownloadRow: NSView {
     enum Pointer { case entered, exited, pressed }
@@ -36,17 +37,25 @@ final class DownloadRow: NSView {
     var pointer: ((DownloadRow, Pointer) -> Void)?
     /// Shift is held: a finished download's X is a bin, which deletes its file.
     var deletesFromDisk = false { didSet { if deletesFromDisk != oldValue { updateRemoveButton() } } }
+    /// Shift is held: a finished download's eye is Finder's face, which reveals its file.
+    var revealsInFinder = false { didSet { if revealsInFinder != oldValue { updatePreviewButton(); restyle() } } }
     /// Its controls stay out, as while highlighted, for a message coming out of one.
     var holdsControls = false { didSet { if holdsControls != oldValue { restyle() } } }
     private var removeGlyph: NSImage?
     private lazy var binGlyph = TablerIcon.image(TablerIcon.bin, size: 20, strokeWidth: 1.5, description: "Delete from disk")
+    private var previewGlyph: NSImage?
+    private lazy var finderGlyph = TablerIcon.image(TablerIcon.finder, size: 17, strokeWidth: 1.5, description: "Reveal in Finder")
     static let height: CGFloat = 44, buttonSize: CGFloat = 28
 
     init(item: DownloadList.Item) {
         self.item = item
         super.init(frame: .zero)
-        previewButton = ChromeButton(symbol: "eye", title: "Quick Look") { [weak self] in self?.performPreview() }
+        previewButton = ChromeButton(symbol: "eye", title: "Quick Look") { [weak self] in
+            guard let self else { return }
+            if revealsInFinder { performReveal() } else { performPreview() }
+        }
         previewButton.image = TablerIcon.image(TablerIcon.eye, size: 18, description: "Quick Look")
+        previewGlyph = previewButton.image
         pauseButton.pointSize = 13; pauseButton.weight = .regular
         pauseButton.action = { [weak self] in self?.performPause() }
         removeButton = ChromeButton(symbol: "xmark", size: 15, title: "Remove from List") { [weak self] in self?.performRemove() }
@@ -78,10 +87,18 @@ final class DownloadRow: NSView {
         let documents = ["org.openxmlformats.wordprocessingml.document", "com.microsoft.word.doc", "com.apple.iwork.pages.sffpages", "com.apple.pages.pages"]
         return previewable.contains { type.conforms(to: $0) } || documents.contains { UTType($0).map(type.conforms) ?? false }
     }
+    /// The eye, for a file Quick Look shows, or with Shift held Finder's face, for any finished file.
+    private var showsPreviewButton: Bool { isFinished && (revealsInFinder || canPreview) }
     func performPreview() { if canPreview { preview?(item.record.url) } }
     func performRemove() {
         if !isFinished { cancel?(item.record.id) } else if deletesFromDisk { performDeleteFromDisk() } else { remove?(item.record.id) }
     }
+    private func updatePreviewButton() {
+        let reveals = revealsInFinder && isFinished
+        if previewButton.image !== (reveals ? finderGlyph : previewGlyph) { previewButton.image = reveals ? finderGlyph : previewGlyph }
+        previewButton.setHoverHint(reveals ? "Reveal in Finder" : "Quick Look")
+    }
+    func performReveal() { reveal?(item.record.url) }
     private func updateRemoveButton() {
         let deletes = deletesFromDisk && isFinished
         if removeButton.image !== (deletes ? binGlyph : removeGlyph) { removeButton.image = deletes ? binGlyph : removeGlyph }
@@ -122,7 +139,7 @@ final class DownloadRow: NSView {
         pauseButton.toolTip = item.showsResume ? "Resume Download" : "Pause Download"
         pauseButton.setAccessibilityLabel(pauseButton.toolTip)
         pauseButton.isEnabled = item.canTogglePause
-        updateRemoveButton()
+        updateRemoveButton(); updatePreviewButton()
         removeButton.isEnabled = item.state != .cancelling
         setAccessibilityLabel("\(title.stringValue), \(detail.stringValue)")
         var actions: [NSAccessibilityCustomAction] = []
@@ -152,7 +169,7 @@ final class DownloadRow: NSView {
         progressRing.frame = icon.frame.insetBy(dx: 2, dy: 2)
         let side = Self.buttonSize, y = (bounds.height-side)/2
         removeButton.frame = NSRect(x: bounds.width-side-6, y: y, width: side, height: side)
-        previewButton.frame = NSRect(x: removeButton.frame.minX-(canPreview ? side : 0), y: y, width: side, height: side)
+        previewButton.frame = NSRect(x: removeButton.frame.minX-(showsPreviewButton ? side : 0), y: y, width: side, height: side)
         pauseButton.frame = NSRect(x: removeButton.frame.minX-side, y: y, width: side, height: side)
         let x: CGFloat = 45
         let firstControl: NSView = !pauseButton.isHidden ? pauseButton : previewButton.isHidden ? removeButton! : previewButton!
@@ -204,7 +221,7 @@ final class DownloadRow: NSView {
         pauseButton.hoverColor = buttonHover.flatMap(NSColor.init(cgColor:))
         let showsControls = isHighlighted || holdsControls || (!isFinished && item.showsResume)
         removeButton.isHidden = !showsControls
-        previewButton.isHidden = !isFinished || removeButton.isHidden || !canPreview
+        previewButton.isHidden = removeButton.isHidden || !showsPreviewButton
         pauseButton.isHidden = isFinished || !showsControls
         needsLayout = true
     }
@@ -216,6 +233,10 @@ final class DownloadRow: NSView {
         let menu = NSMenu()
         let reveal = NSMenuItem(title: "Reveal in Finder", action: #selector(revealFile), keyEquivalent: "")
         reveal.target = self; menu.addItem(reveal)
+        if isFinished, FileManager.default.fileExists(atPath: item.record.url.path) {
+            let copy = NSMenuItem(title: "Copy File", action: #selector(copyFile), keyEquivalent: "")
+            copy.target = self; menu.addItem(copy)
+        }
         if isFinished {
             let delete = NSMenuItem(title: "Delete from disk", action: #selector(deleteFile), keyEquivalent: "")
             delete.target = self; menu.addItem(delete)
@@ -233,7 +254,12 @@ final class DownloadRow: NSView {
     }
     /// Kept while its Share item can still be chosen.
     private var sharingPicker: NSSharingServicePicker?
-    @objc private func revealFile() { reveal?(item.record.url) }
+    @objc private func revealFile() { performReveal() }
+    /// The file itself on the clipboard, as Finder's Copy puts it, to paste into Finder or another app.
+    @objc private func copyFile() { Self.copy(item.record.url) }
+    static func copy(_ url: URL, to pasteboard: NSPasteboard = .general) {
+        pasteboard.clearContents(); pasteboard.writeObjects([url as NSURL])
+    }
     @objc private func deleteFile() { performDeleteFromDisk() }
     @objc private func smartRename() { titleShimmer.startSmartRename() }
 }

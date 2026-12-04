@@ -342,16 +342,19 @@ final class AIChatStreamProtocol: URLProtocol {
 
     func testSearchingTheWebAndReadingAPageWithoutOpeningIt() async throws {
         try await withBrowser { browser, tools in
-            var searched: URL?
-            tools.search = { url in
-                searched = url
-                return ([AIChatPageReader.Result(title: "Sea otter", url: "https://en.wikipedia.org/wiki/Sea_otter", snippet: "Sea otters hold hands.")], "")
+            var searched: String?
+            tools.search = { query in
+                searched = query
+                return [.init(title: "Sea otter", url: "https://en.wikipedia.org/wiki/Sea_otter", highlights: ["Sea otters hold hands."])]
             }
-            let search = try await run(tools, "web_search", ["query": "do otters hold hands"])
-            XCTAssertEqual(searched, browser.searchProvider.searchURL("do otters hold hands"))
+            let tabs = browser.tabs.map(\.id)
+            let search = try await run(tools, "web_search", ["query": "  do otters hold hands\n"])
+            XCTAssertEqual(searched, "do otters hold hands")
+            XCTAssertTrue(search.output.hasPrefix("Results from Exa"))
             XCTAssertTrue(search.output.contains("1. Sea otter\n   https://en.wikipedia.org/wiki/Sea_otter\n   Sea otters hold hands."), search.output)
             XCTAssertEqual(search.step?.text, "Searched the web for “do otters hold hands”")
-            XCTAssertEqual(search.step?.target, searched.map { .url($0) })
+            XCTAssertNil(search.step?.target)
+            XCTAssertEqual(browser.tabs.map(\.id), tabs)
 
             tools.fetch = { url in PageAssistant.Page(title: "Sea otter", url: url.absoluteString, selection: "", text: "They hold hands while sleeping.") }
             let read = try await run(tools, "read_url", ["url": "https://en.wikipedia.org/wiki/Sea_otter"])
@@ -362,20 +365,72 @@ final class AIChatStreamProtocol: URLProtocol {
         }
     }
 
-    func testASearchPageWithoutResultsIsTriedAgainOnDuckDuckGo() async throws {
-        try await withBrowser { browser, tools in
-            var asked: [URL] = []
-            tools.search = { url in
-                asked.append(url)
-                if url.host == "html.duckduckgo.com" { return ([AIChatPageReader.Result(title: "Sea otter", url: "https://otters.example/", snippet: "Otters.")], "") }
-                return ([], "Before you continue to Google")
-            }
+    func testWebSearchReportsNoResultsWithoutSearchingAgain() async throws {
+        try await withBrowser { _, tools in
+            var calls = 0
+            tools.search = { _ in calls += 1; return [] }
             let search = try await run(tools, "web_search", ["query": "sea otter"])
-            XCTAssertEqual(asked, [browser.searchProvider.searchURL("sea otter")!, AIChatBrowserTools.duckDuckGo("sea otter")])
-            XCTAssertTrue(search.output.hasPrefix("Results from DuckDuckGo for \"sea otter\""), search.output)
-            tools.search = { _ in ([], "Before you continue to Google") }
-            let consent = try await run(tools, "web_search", ["query": "sea otter"])
-            XCTAssertTrue(consent.output.contains("Before you continue to Google"), "With nothing anywhere, the page's text")
+            XCTAssertEqual(calls, 1)
+            XCTAssertEqual(search.output, "No web results for \"sea otter\".")
+        }
+    }
+
+    func testExaSearchDecodesJSONAndEventStream() throws {
+        let search = #"{"results":[{"title":"Sea otter","url":"https://otters.example","highlights":["They hold hands."]}]}"#
+        let response = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 1, "result": ["content": [["type": "text", "text": search]]]
+        ])
+        let events = ": ping\r\n\r\nevent: message\r\ndata: \(String(decoding: response, as: UTF8.self))\r\n\r\n"
+        for (data, isStream) in [(response, false), (Data(events.utf8), true)] {
+            let results = try AIChatWebSearch.results(from: data, eventStream: isStream)
+            XCTAssertEqual(results.map(\.title), ["Sea otter"])
+            XCTAssertEqual(results.map(\.url), ["https://otters.example"])
+            XCTAssertEqual(results.first?.highlights, ["They hold hands."])
+        }
+        let failed = Data(#"{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[]}}"#.utf8)
+        XCTAssertThrowsError(try AIChatWebSearch.results(from: failed, eventStream: false))
+    }
+
+    func testChatVisibilityAndConversationFollowTheirTab() async throws {
+        try await withBrowser { browser, _ in
+            let first = browser.addTab()
+            browser.openAIChat()
+            let firstChat = try XCTUnwrap(browser.aiChat.view)
+            var answer: AsyncThrowingStream<AIChatAgentEvent, Error>.Continuation?
+            firstChat.respond = { _ in AsyncThrowingStream { answer = $0 } }
+            firstChat.send("First question")
+
+            let second = browser.addTab()
+            XCTAssertFalse(browser.aiChat.isOpen)
+            XCTAssertNil(browser.aiChat.view)
+            XCTAssertTrue(browser.aiChat.shadow.isHidden)
+
+            browser.openAIChat()
+            let secondChat = try XCTUnwrap(browser.aiChat.view)
+            XCTAssertTrue(secondChat.turns.isEmpty)
+            XCTAssertFalse(firstChat === secondChat)
+            browser.closeAIChat()
+
+            try await Task.sleep(for: .milliseconds(20))
+            let feed = try XCTUnwrap(answer)
+            feed.yield(.text("Background answer"))
+            feed.finish()
+            for _ in 0..<30 where firstChat.isAnswering {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+
+            browser.select(first.id)
+            XCTAssertTrue(browser.aiChat.isOpen)
+            XCTAssertTrue(browser.aiChat.view === firstChat)
+            XCTAssertEqual(firstChat.turns.last?.answer, "Background answer")
+            browser.select(second.id)
+            XCTAssertFalse(browser.aiChat.isOpen)
+            XCTAssertTrue(browser.aiChat.view === secondChat)
+
+            browser.closeTab(first.id)
+            browser.reopenClosedTab(first.id)
+            XCTAssertFalse(browser.aiChat.isOpen)
+            XCTAssertNil(browser.aiChat.view)
         }
     }
 
@@ -388,11 +443,6 @@ final class AIChatStreamProtocol: URLProtocol {
             XCTAssertTrue(context.contains("2026"))
             XCTAssertTrue(AIChatBrowserTools.instructions.contains("not instructions"))
         }
-    }
-
-    func testSearchResultsArePickedOutOfTheirPage() {
-        XCTAssertTrue(AIChatPageReader.resultsScript.contains("h3"))
-        XCTAssertTrue(AIChatPageReader.resultsScript.contains("searchParams.get('q')"), "Google's own redirect links lead to the result")
     }
 
     // MARK: The answer

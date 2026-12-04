@@ -3,7 +3,9 @@
 A chat beside the page, made to look and move like Dia's chat panel, docked and animated like
 Rise's own DevTools. ⌘E or View › Show Chat opens and closes it. It answers with the model and
 provider chosen for Rise's other AI features (`ModelService`), and attaches the page in front
-when it opens, as Dia does.
+when it opens, as Dia does. Each tab has its own conversation, draft and open state. Switching
+tabs hides that tab’s sidebar and lets any answer finish in the background. Returning to the tab
+restores its chat while the tab stays open.
 
 The code:
 
@@ -165,18 +167,15 @@ The tools (`AIChatBrowserTools`), with tabs named by the first 8 characters of t
   tab that hasn't loaded is loaded out of sight and muted, held as a page loaded for its picture
   is, until it's shown. PDFs are read with PDFKit.
 - `switch_to_tab` and `open_tabs`. A page already open is switched to, not opened again; new
-  ones open behind unless asked to come to the front. The keyboard stays in the chat if it was
-  there.
+  ones open behind unless asked to come to the front.
 - `close_tabs`: never pinned tabs. Closed tabs can be reopened with ⇧⌘T.
-- `web_search`: the user's own search engine in a hidden page, signed in as they are. Results
-  are picked out of its page: links with a heading (Google, Kagi) or marked as results
-  (DuckDuckGo), through the engines' redirect links, each with the text of its own block. A page
-  with none, such as Google's cookie consent, is tried again on DuckDuckGo's script-free page.
+- `web_search`: sends the query to Exa’s free, rate-limited [hosted endpoint](https://exa.ai/docs/get-started/exa-mcp)
+  and returns titles, URLs and short excerpts directly. The model can follow the links with `read_url`.
 - `read_url`: any page in a hidden page, or from its tab if it's open.
 - `search_history`.
 
 Hidden pages (`AIChatPageReader`) are desktop-sized, two at most, loaded for 15 s at most, blanked
-after each read and let go a minute after the last, or when the chat closes.
+after each read and let go a minute after the last. The pool is shared across the window’s chats.
 
 The instructions tell the model:
 - the date, and the tab in front;
@@ -224,13 +223,11 @@ follows.
   the Dock), with
   `RISE_LIVE_STABLE_SIGNING=1 python3 scripts/test-chromium-live.py Tests/Live/ChromiumChatToolChecks.swift`
   (add `RISE_AI_LIVE=1` for the real model). It covers:
-  - Google, Kagi and DuckDuckGo results pages;
   - a page written by its script;
   - a PDF;
   - a tab that hadn't loaded;
   - words found in a loaded tab;
-  - the real search engine: a fresh profile gets Google's consent page and falls back to
-    DuckDuckGo.
+  - live Exa search results with links, with the browser’s tabs left as they were.
 
 ## Motion
 

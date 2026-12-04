@@ -103,6 +103,9 @@ import RiseChromium
         }
         let page = await tools.loadedPage(of: tab)
         try Task.checkCancellation()
+        if browser.aiChat.activeTools.contains(where: { $0 !== tools && $0.driver.drivenPages.contains(where: { $0 === page }) }) {
+            throw AIChatToolFailure(message: "Another chat is using that tab. Try again after it finishes.")
+        }
         if !allowingDialog, let dialog = dialogs[ObjectIdentifier(page)] {
             throw AIChatToolFailure(message: "The page is waiting on \(dialog.describe). Answer it with handle_dialog first.")
         }

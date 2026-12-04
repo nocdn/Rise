@@ -173,7 +173,7 @@ import RiseCore
     let sidebarFloat = SidebarFloat()
     let devTools = DevToolsPanel()
     /// The AI chat docked at the window's right (`AIChatPanel.swift`).
-    let aiChat = AIChatPanel()
+    lazy var aiChat = AIChatPanel(host: { [weak self] in self?.root })
     lazy var tabHoverCards: TabHoverCards = {
         let hover = TabHoverCards(storageURL: sessionURL.deletingLastPathComponent().appendingPathComponent("pr-summaries.json"))
         hover.summaries.onChange = { [weak self] key in self?.pullRequestSummaryChanged(key) }
@@ -823,7 +823,7 @@ import RiseCore
     }
     func windowDidResize(_ notification: Notification) { layoutChrome(); watchPlainBarColor(for: 0.5) }
     func windowDidChangeOcclusionState(_ notification: Notification) { if window?.occlusionState.contains(.visible) == true { watchPlainBarColor(for: 0.5) } }
-    func windowWillClose(_ notification: Notification) { annotations.close(); smartTabSearch.tearDown(); cancelTabScroll(); githubLinkStatus.hover(nil); timeReplacement.cancelHold(); githubStarrer.tearDown(); signedInPages.tearDown(); linkPullRequests.summaries.tearDown(); tabHoverCards.pullRequestClock?.invalidate(); tabHoverCards.pullRequestClock = nil; plainBarTimer?.invalidate(); plainBarTimer = nil; plainBarMonitor.map(NSEvent.removeMonitor); plainBarMonitor = nil; tabPressed(); gmailInbox.tearDown(); protonMailInbox.tearDown(); chatInbox.tearDown(); calendarAgenda.tearDown(); calendarAgenda.clock?.invalidate(); calendarAgenda.clock = nil; hidePersonCalendar(fades: false); personCalendars.tearDown(); settleSidebarFloat(docking: false); pictureInPicture.tearDown(); googleSearchSuggestions.cancel(); exchangeRateObserver.map(NotificationCenter.default.removeObserver); exchangeRateObserver = nil; quickLookDownloadID = nil; developerMotion.cancel(); sidebar.cancelTabInteractions(); historySwipe.cancel(); siteInfoPopover.close(); siteControlsPopover.close(); permissionCoordinator.cancel(); cancelTabSwitch(); syncedTabMetadata?.cancel(); stopTabSleep(); saveNow() }
+    func windowWillClose(_ notification: Notification) { aiChat.discardAll(); annotations.close(); smartTabSearch.tearDown(); cancelTabScroll(); githubLinkStatus.hover(nil); timeReplacement.cancelHold(); githubStarrer.tearDown(); signedInPages.tearDown(); linkPullRequests.summaries.tearDown(); tabHoverCards.pullRequestClock?.invalidate(); tabHoverCards.pullRequestClock = nil; plainBarTimer?.invalidate(); plainBarTimer = nil; plainBarMonitor.map(NSEvent.removeMonitor); plainBarMonitor = nil; tabPressed(); gmailInbox.tearDown(); protonMailInbox.tearDown(); chatInbox.tearDown(); calendarAgenda.tearDown(); calendarAgenda.clock?.invalidate(); calendarAgenda.clock = nil; hidePersonCalendar(fades: false); personCalendars.tearDown(); settleSidebarFloat(docking: false); pictureInPicture.tearDown(); googleSearchSuggestions.cancel(); exchangeRateObserver.map(NotificationCenter.default.removeObserver); exchangeRateObserver = nil; quickLookDownloadID = nil; developerMotion.cancel(); sidebar.cancelTabInteractions(); historySwipe.cancel(); siteInfoPopover.close(); siteControlsPopover.close(); permissionCoordinator.cancel(); cancelTabSwitch(); syncedTabMetadata?.cancel(); stopTabSleep(); saveNow() }
     func windowDidResignKey(_ notification: Notification) {
         cancelTabScroll()
         timeReplacement.cancelHold()
@@ -896,7 +896,7 @@ import RiseCore
             chromium.onDialog = { [weak self, weak chromium] dialog, finish in
                 guard let self, let chromium else { finish(false, nil); return nil }
                 // A page the chat's model is using asks it, not the person.
-                if self.aiChat.tools?.driver.take(dialog, from: chromium, finish: finish) == true { return nil }
+                if self.aiChat.activeTools.contains(where: { $0.driver.take(dialog, from: chromium, finish: finish) }) { return nil }
                 return self.showDialog(dialog, from: chromium, finish: finish)
             }
             chromium.onPageUsedKey = { [weak self] code in self?.pageUsedKey(code: code) }
@@ -912,7 +912,7 @@ import RiseCore
             chromium.onChooseFiles = { [weak self, weak chromium] mode, path, finish in
                 guard let self else { finish(nil); return }
                 // One the chat's model opened, using the page: its to answer, with upload_file.
-                if let chromium, self.aiChat.tools?.driver.takeChooser(mode, from: chromium, finish: finish) == true { return }
+                if let chromium, self.aiChat.activeTools.contains(where: { $0.driver.takeChooser(mode, from: chromium, finish: finish) }) { return }
                 self.chooseFiles(mode, defaultPath: path, finish: finish)
             }
             chromium.onPopup = { [weak self, weak chromium] popup, url in

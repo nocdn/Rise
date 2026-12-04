@@ -89,6 +89,7 @@ private final class PassthroughView: FlippedView {
     private var lastScroll: CGFloat = 0
     /// Over the composer, so what lifts off it isn't drawn under its card.
     private let flightLayer = PassthroughView()
+    private var scrollObservers: [NSObjectProtocol] = []
     private var answerTask: Task<Void, Never>?
     var isAnswering: Bool { answerTask != nil }
 
@@ -135,19 +136,20 @@ private final class PassthroughView: FlippedView {
         scroll.documentView = stack
         scroll.contentView.postsBoundsChangedNotifications = true
         // At once, rather than queued, to tell the user's scrolls from the conversation's own.
-        NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: nil) { [weak self] _ in
+        let boundsChanged = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: nil) { [weak self] _ in
             MainActor.assumeIsolated { self?.scrolled() }
         }
-        NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: scroll, queue: nil) { [weak self] _ in
+        let startedScrolling = NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: scroll, queue: nil) { [weak self] _ in
             MainActor.assumeIsolated { self?.liveScrolling = true }
         }
-        NotificationCenter.default.addObserver(forName: NSScrollView.didEndLiveScrollNotification, object: scroll, queue: nil) { [weak self] _ in
+        let finishedScrolling = NotificationCenter.default.addObserver(forName: NSScrollView.didEndLiveScrollNotification, object: scroll, queue: nil) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.liveScrolling = false
                 if self.followsAnswer { self.animate() }
             }
         }
+        scrollObservers = [boundsChanged, startedScrolling, finishedScrolling]
         newChatButton.actionBlock = { [weak self] in self?.newChat() }
         closeButton.actionBlock = { [weak self] in self?.onClose?() }
         newChatButton.image = AIChatComposer.symbol("square.and.pencil", size: 16, weight: .regular)
@@ -171,6 +173,18 @@ private final class PassthroughView: FlippedView {
         updateHeader()
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { scrollObservers.forEach(NotificationCenter.default.removeObserver) }
+
+    func putAway() {
+        composer.cancelDictation()
+        mentionMenu.hide()
+    }
+
+    func discard() {
+        putAway()
+        cancelAnswer()
+        settle()
+    }
 
     func applyColors(_ colors: AIChatColors) {
         guard colors != applied else { return }
@@ -632,21 +646,73 @@ private final class PassthroughView: FlippedView {
     var lastTick: CFTimeInterval?
     let shadow = PageSurface(color: NSColor(hex: 0xFAFAFA), radius: PageAppearance.radius)
     let clip = PageSurface(color: NSColor(hex: 0xFAFAFA), radius: PageAppearance.radius)
-    let view = AIChatView()
-    /// What the model can do in the browser.
-    var tools: AIChatBrowserTools?
+    private struct Chat {
+        let view: AIChatView
+        var isOpen = false
+    }
+    private var chats: [UUID: Chat] = [:]
+    private var tabID: UUID?
+    var view: AIChatView? { tabID.flatMap { chats[$0]?.view } }
+    var isOpen: Bool { tabID.flatMap { chats[$0]?.isOpen } ?? false }
+    /// In-flight answers keep their own page driver. Background page reads share one pool.
+    var activeTools: [AIChatBrowserTools] = []
+    let reader: AIChatPageReader
     /// In the gap between the page and the chat: dragged, it resizes them.
     let handle = SplitHandle()
     var chosenWidth: CGFloat?
     private var theme: RiseTheme?
-    var isOpen: Bool { slide.target > 0 }
     var progress: CGFloat { CGFloat(slide.value) }
-    init() {
+    init(host: @escaping () -> NSView? = { nil }) {
+        reader = AIChatPageReader(host: host)
         shadow.layer?.cornerCurve = .continuous; clip.layer?.cornerCurve = .continuous
         clip.layer?.masksToBounds = true; clip.clipsToBounds = true
-        clip.addSubview(view); shadow.addSubview(clip)
+        shadow.addSubview(clip)
         shadow.isHidden = true; handle.isHidden = true
         handle.toolTip = "Drag to resize the chat"; handle.setAccessibilityLabel("Chat divider")
+    }
+    /// Switch both the conversation and its visibility as the window switches pages.
+    func select(_ id: UUID?) {
+        guard id != tabID else { return }
+        if let view {
+            view.putAway()
+            view.removeFromSuperview()
+            view.settle()
+        }
+        tabID = id
+        if let view { mount(view) }
+        link?.invalidate(); link = nil
+        slide.target = isOpen ? 1 : 0
+        slide.settle()
+    }
+
+    func createView(_ view: AIChatView, for id: UUID) {
+        chats[id] = Chat(view: view)
+        mount(view)
+    }
+
+    private func mount(_ view: AIChatView) {
+        if let theme { view.applyColors(AIChatColors(theme)) }
+        view.frame = clip.bounds
+        clip.addSubview(view)
+    }
+
+    func setOpen(_ open: Bool) {
+        guard let tabID else { return }
+        chats[tabID]?.isOpen = open
+        slide.target = open ? 1 : 0
+    }
+
+    func discardClosedTabs(_ tabs: [BrowserTab]) {
+        for id in chats.keys where !tabs.contains(where: { $0.id == id }) {
+            chats.removeValue(forKey: id)?.view.discard()
+        }
+    }
+
+    func discardAll() {
+        select(nil)
+        chats.values.forEach { $0.view.discard() }
+        chats.removeAll()
+        reader.close()
     }
     /// Dia's 480 pt, or as dragged, never under its 320 pt nor leaving the page less than DevTools do.
     func width(room: CGFloat) -> CGFloat {
@@ -660,7 +726,7 @@ private final class PassthroughView: FlippedView {
         shadow.fill = colors.panel; clip.fill = colors.panel
         shadow.keroShadows = theme == .dark ? .dark : .light
         handle.applyTheme(theme)
-        view.applyColors(colors)
+        view?.applyColors(colors)
     }
     /// The docked sidebar's springs, which DevTools open and close on too.
     func configureOpen() { slide.configure(response: 0.185, bounce: 0.2) }
@@ -669,28 +735,34 @@ private final class PassthroughView: FlippedView {
 
 @MainActor extension BrowserController {
     func installAIChat() {
-        let panel = aiChat, view = panel.view
+        let panel = aiChat
         root.addSubview(panel.shadow, positioned: .above, relativeTo: pageShadow)
         root.addSubview(panel.handle, positioned: .above, relativeTo: panel.shadow)
         if let width = preferences.object(forKey: AIChatStyle.widthKey) as? Double { panel.chosenWidth = CGFloat(width) }
         panel.applyTheme(theme)
         var start: CGFloat?
-        panel.handle.onDrag = { [weak self] distance in
-            guard let self else { return }
+        panel.handle.onDrag = { [weak self, weak panel] distance in
+            guard let self, let panel else { return }
             let from = start ?? panel.shadow.frame.width; start = from
             panel.chosenWidth = max(AIChatStyle.minimumWidth, from-distance)
             self.layoutAIChatMotion()
         }
-        panel.handle.onDragEnd = { [weak self] in
+        panel.handle.onDragEnd = { [weak self, weak panel] in
             start = nil
+            guard let panel else { return }
             panel.chosenWidth = panel.shadow.frame.width
             self?.preferences.set(Double(panel.shadow.frame.width), forKey: AIChatStyle.widthKey)
         }
-        panel.handle.onReset = { [weak self] in
+        panel.handle.onReset = { [weak self, weak panel] in
+            guard let panel else { return }
             panel.chosenWidth = nil
             self?.preferences.removeObject(forKey: AIChatStyle.widthKey)
             self?.layoutAIChatMotion()
         }
+    }
+
+    private func makeAIChatView(for tabID: UUID) -> AIChatView {
+        let view = AIChatView()
         view.onClose = { [weak self] in self?.closeAIChat() }
         view.onLeave = { [weak self] in
             guard let self, let page = self.selectedTab?.page.view else { return }
@@ -700,21 +772,27 @@ private final class PassthroughView: FlippedView {
             guard let id = page.tabID, let tab = self?.tabs.first(where: { $0.id == id }) else { return nil }
             return try? await PageAssistant.snapshot(of: tab.page)
         }
-        let tools = AIChatBrowserTools(browser: self)
-        panel.tools = tools
         view.respond = { [weak self] messages in
-            let choice = self?.modelChoice ?? .openRouter
             return AsyncThrowingStream { continuation in
                 let task = Task { @MainActor in
+                    guard let choice = self?.modelChoice, let panel = self?.aiChat,
+                          let tools = self.map(AIChatBrowserTools.init(browser:)) else {
+                        continuation.finish()
+                        return
+                    }
+                    panel.activeTools.append(tools)
+                    defer {
+                        tools.driver.releaseAll()
+                        panel.activeTools.removeAll { $0 === tools }
+                    }
                     do {
+                        try Task.checkCancellation()
                         var messages = messages
                         // Told about the tools, and the browser as it is now, where the model has them.
                         if AIChatModels.hasTools(choice), let system = messages.first?["content"] as? String {
-                            messages[0]["content"] = system+"\n\n"+AIChatBrowserTools.instructions+"\n\n"+tools.context()
+                            messages[0]["content"] = system+"\n\n"+AIChatBrowserTools.instructions+"\n\n"+tools.context(chatTabID: tabID)
                         }
                         let model = AIChatModels.model(for: choice, messages: messages)
-                        // Pages the model used go back as they were once it has answered.
-                        defer { tools.driver.releaseAll() }
                         try await AIChatAgent.run(model, tools: tools.tools) { event in continuation.yield(event) }
                         continuation.finish()
                     } catch { continuation.finish(throwing: error) }
@@ -735,6 +813,7 @@ private final class PassthroughView: FlippedView {
             guard let choice = self?.modelChoice else { return "" }
             return choice.modelName+(choice.provider == .openCode ? " via OpenCode" : " via \(choice.provider.title)")
         }
+        return view
     }
     /// A tab the chat can read: a web page or a file.
     func aiChatAttachment(_ tab: BrowserTab) -> AIChatAttachment? {
@@ -748,30 +827,34 @@ private final class PassthroughView: FlippedView {
         case .url(let url): if let open = openTab(for: url) { select(open.id) } else { addTab(url: url) }
         }
     }
-    /// The page in front is the one a new question is about, as in Dia.
+    /// The selected tab keeps its own chat, including its draft and open state.
     func refreshAIChatPage() {
-        guard aiChat.isOpen else { return }
-        aiChat.view.setCurrentPage(selectedTab.flatMap(aiChatAttachment))
+        aiChat.select(selectedID)
+        aiChat.discardClosedTabs(tabs)
+        if aiChat.isOpen { aiChat.view?.setCurrentPage(selectedTab.flatMap(aiChatAttachment)) }
     }
 
     /// ⌘E: opens the chat beside the page, with the page attached, or closes it.
     @objc func toggleAIChat() { if aiChat.isOpen { closeAIChat() } else { openAIChat() } }
     func openAIChat() {
+        guard let tab = selectedTab else { return }
         let panel = aiChat
+        panel.select(tab.id)
         panel.applyTheme(theme)
-        panel.view.setCurrentPage(selectedTab.flatMap(aiChatAttachment))
-        panel.configureOpen(); panel.slide.target = 1
+        if panel.view == nil { panel.createView(makeAIChatView(for: tab.id), for: tab.id) }
+        panel.view?.setCurrentPage(aiChatAttachment(tab))
+        panel.configureOpen(); panel.setOpen(true)
         animateAIChat()
-        panel.view.composer.focus()
+        panel.view?.composer.focus()
     }
     func closeAIChat() {
         let panel = aiChat
-        guard panel.isOpen else { return }
+        guard panel.isOpen, let view = panel.view else { return }
         // Put away, it stops listening, and lets go of the pages it read out of sight.
-        panel.view.composer.cancelDictation()
-        panel.tools?.reader.close()
-        panel.configureCollapse(); panel.slide.target = 0
-        if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: panel.view), let page = selectedTab?.page.view {
+        view.putAway()
+        panel.reader.close()
+        panel.configureCollapse(); panel.setOpen(false)
+        if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: view), let page = selectedTab?.page.view {
             window?.makeFirstResponder(page)
         }
         animateAIChat()
@@ -788,7 +871,7 @@ private final class PassthroughView: FlippedView {
         panel.shadow.frame = docked.offsetBy(dx: room*(1-progress), dy: 0)
         panel.shadow.refreshOutline()
         panel.clip.frame = panel.shadow.bounds
-        panel.view.frame = panel.clip.bounds
+        panel.view?.frame = panel.clip.bounds
         panel.handle.frame = NSRect(x: panel.shadow.frame.minX-inset, y: panel.shadow.frame.minY, width: inset, height: panel.shadow.frame.height)
         if panel.handle.isHidden { panel.handle.isHidden = false; panel.handle.refreshHover() }
         return max(0, room*progress)

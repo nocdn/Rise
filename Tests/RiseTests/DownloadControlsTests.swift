@@ -56,15 +56,23 @@ final class DownloadControlsTests: XCTestCase {
             controller.view.flagsChanged(with: NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
                                                                 context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56)!)
         }
-        let row = try XCTUnwrap(controller.rows.first), x = row.removeButton.image
+        let row = try XCTUnwrap(controller.rows.first), x = row.removeButton.image, eye = row.previewButton.image
         XCTAssertEqual(row.removeButton.hoverHint?.text, "Remove from List")
         XCTAssertEqual(row.previewButton.hoverHint?.text, "Quick Look")
         flags(.shift)
         XCTAssertFalse(row.removeButton.image === x, "Shift shows the bin")
         XCTAssertEqual(row.removeButton.hoverHint?.text, "Delete from disk")
+        XCTAssertFalse(row.previewButton.image === eye, "and Finder's face for the eye")
+        XCTAssertEqual(row.previewButton.hoverHint?.text, "Reveal in Finder")
+        var revealed: URL?
+        row.reveal = { revealed = $0 }
+        row.previewButton.performClick(nil)
+        XCTAssertEqual(revealed, file, "It reveals the file rather than previewing it")
         flags([])
         XCTAssertTrue(row.removeButton.image === x)
         XCTAssertEqual(row.removeButton.hoverHint?.text, "Remove from List")
+        XCTAssertTrue(row.previewButton.image === eye)
+        XCTAssertEqual(row.previewButton.hoverHint?.text, "Quick Look")
         flags(.shift); row.removeButton.performClick(nil)
         XCTAssertTrue(controller.rows.isEmpty, "The row goes at once, as the X's does")
         try await wait { !FileManager.default.fileExists(atPath: file.path) }
@@ -115,18 +123,23 @@ final class DownloadControlsTests: XCTestCase {
         list.deleteFromDisk(id); XCTAssertEqual(list.items.count, 1); XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
         list.finish(id); row.update()
         let finished = try XCTUnwrap(row.menu(for: event)?.items)
-        XCTAssertEqual(finished.prefix(3).map(\.title), ["Reveal in Finder", "Delete from disk", "Smart Rename"])
+        XCTAssertEqual(finished.prefix(4).map(\.title), ["Reveal in Finder", "Copy File", "Delete from disk", "Smart Rename"])
         // Share, after a divider, so the items without icons aren't indented beside its icon.
-        XCTAssertTrue(finished[3].isSeparatorItem)
-        XCTAssertTrue(finished[4].title.hasPrefix("Share"), "Share follows them: \(finished[4].title)")
+        XCTAssertTrue(finished[4].isSeparatorItem)
+        XCTAssertTrue(finished[5].title.hasPrefix("Share"), "Share follows them: \(finished[5].title)")
         // AirDrop, right under Share, where the Mac can send the file with it.
         let airDrop = NSSharingService(named: .sendViaAirDrop)?.canPerform(withItems: [file]) == true
-        XCTAssertEqual(finished.dropFirst(5).map(\.title), airDrop ? ["AirDrop"] : [])
+        XCTAssertEqual(finished.dropFirst(6).map(\.title), airDrop ? ["AirDrop"] : [])
+        // Copy File puts the file itself on the clipboard, as Finder's Copy does (on a pasteboard of
+        // the test's own, leaving the clipboard alone).
+        let pasteboard = NSPasteboard(name: .init("Rise-download-copy-\(UUID().uuidString)")); defer { pasteboard.releaseGlobally() }
+        DownloadRow.copy(file, to: pasteboard)
+        XCTAssertEqual(pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], [file])
         var revealed: URL?
         row.reveal = { revealed = $0 }
         let menu = try XCTUnwrap(row.menu(for: event)); menu.performActionForItem(at: 0)
         XCTAssertEqual(revealed, file)
-        menu.performActionForItem(at: 2)
+        menu.performActionForItem(at: 3)
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "Smart Rename is deliberately inert")
         list.deleteFromDisk(id)
         XCTAssertTrue(list.visible.isEmpty)
