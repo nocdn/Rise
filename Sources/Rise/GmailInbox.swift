@@ -97,8 +97,9 @@ protocol MailReaderFailure: Error { var message: String { get } }
 extension MailPageReader {
     /// A window keeps the mail site's list rendering normally; the companion stays offscreen,
     /// and its container keeps the page out of the window's accessibility tree.
-    static func makeCompanion(in host: NSView) -> WebPage {
-        let web = BrowserTab.makePage()
+    /// Of the source tab's profile, so a private window's card reads its own private session.
+    static func makeCompanion(in host: NSView, like source: WebPage) -> WebPage {
+        let web = BrowserTab.makePage(isPrivate: (source as? ChromiumPage)?.isPrivate ?? false)
         let container = HiddenAccessibilityView(frame: NSRect(x: -20000, y: 0, width: 1100, height: 800))
         web.view.frame = container.bounds
         container.addSubview(web.view)
@@ -241,7 +242,7 @@ extension MailInbox where Reader == GmailPageReader {
     private var firstID: String?
     init() {}
     func prepare(source: WebPage, host: NSView) {
-        if companion == nil { companion = Self.makeCompanion(in: host) }
+        if companion == nil { companion = Self.makeCompanion(in: host, like: source) }
     }
     /// Runs one of the scripts below, in Rise's own world.
     private func run(_ script: String, in web: WebPage) async throws -> Any? {

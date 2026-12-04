@@ -724,7 +724,7 @@ private final class PassthroughView: FlippedView {
         self.theme = theme
         let colors = AIChatColors(theme)
         shadow.fill = colors.panel; clip.fill = colors.panel
-        shadow.keroShadows = theme == .dark ? .dark : .light
+        shadow.keroShadows = theme.isDark ? .dark : .light
         handle.applyTheme(theme)
         view?.applyColors(colors)
     }

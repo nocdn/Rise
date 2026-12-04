@@ -32,7 +32,7 @@ final class TabScrollArrow: FlippedView {
     func apply(_ theme: RiseTheme) {
         guard theme != self.theme else { return }
         self.theme = theme
-        let dark = theme == .dark
+        let dark = theme.isDark
         CATransaction.begin(); CATransaction.setDisableActions(true)
         base.fillColor = theme.background.cgColor
         fill.fillColor = PlainTabBackground.chosen(dark: dark).cgColor

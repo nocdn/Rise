@@ -23,7 +23,7 @@ final class PeekStandbyView: FlippedView {
     /// The standby page uses the hovered page's engine, as the Peek it becomes does.
     func renderPeekStandby(_ url: URL) {
         discardPeekStandby()
-        let tab = configure(BrowserTab())
+        let tab = configure(BrowserTab(isPrivate: isPrivate))
         // It renders invisibly behind the page, so it mustn't take hover until it's shown.
         setCovered(true, tab)
         peekStandbyView.alphaValue = 0; peekStandbyView.addSubview(tab.page.view)

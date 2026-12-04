@@ -14,7 +14,7 @@ import RiseCore
     @objc func duplicateIntoSplit() {
         guard let current = selectedTab, let url = current.url, duplicateMotion == nil else { return }
         let previous = splitGroups
-        let copy = configure(BrowserTab())
+        let copy = configure(BrowserTab(isPrivate: isPrivate))
         copy.load(url)
         let join = { [weak self] in
             guard let self else { return }

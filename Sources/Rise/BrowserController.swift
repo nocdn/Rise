@@ -7,7 +7,9 @@ import RiseCore
     /// under 82% of Kero's grey.
     let plainMaterial = NSVisualEffectView(), plainTint = Surface()
     /// Stars repositories as the person signed in to GitHub, from a link's menu.
-    private(set) lazy var githubStarrer: GitHubStarrer = { let starrer = GitHubStarrer(); starrer.host = root; return starrer }()
+    private(set) lazy var githubStarrer: GitHubStarrer = {
+        let starrer = GitHubStarrer(); starrer.host = root; starrer.isPrivate = isPrivate; return starrer
+    }()
     /// Dark puts Kero's lit edge around the page.
     let pageEdge = PageEdge()
     /// The bar over the page, as Dia's.
@@ -84,6 +86,8 @@ import RiseCore
     let tablessFindBar = FindBar()
     var sidebar: SidebarView!
     let toolbarHost = NativeTitlebarControls()
+    /// A private window's "Private" beside the traffic lights (`PrivateWindows.swift`).
+    lazy var privateBadge = PrivateBadge()
     let toolbarAccessory = NSTitlebarAccessoryViewController()
     var toolbarButtons: [ChromeButton] = []
     var devButtons: [ChromeButton] = []
@@ -159,7 +163,11 @@ import RiseCore
     let sidebarPeek = SidebarPeek()
     /// Bookmarks (`Bookmarks.swift`): kept beside the session, shown in a bar under the page's bar
     /// (`BookmarksBar.swift`) or in the sidebar in the tabs' place (`SidebarBookmarks.swift`).
-    lazy var bookmarks = BookmarkStore(storageURL: sessionURL.deletingLastPathComponent().appendingPathComponent("bookmarks.json"))
+    /// A private window's are the main window's, as Chrome's incognito windows share them.
+    lazy var bookmarks: BookmarkStore = {
+        if isPrivate, let shared = AppDelegate.shared?.browser?.bookmarks { return shared }
+        return BookmarkStore(storageURL: sessionURL.deletingLastPathComponent().appendingPathComponent("bookmarks.json"))
+    }()
     let bookmarksBar = BookmarksBar()
     let bookmarksBarHover = BookmarksBarHover(frame: .zero)
     let sidebarBookmarks = SidebarBookmarksState()
@@ -173,7 +181,9 @@ import RiseCore
     let sidebarFloat = SidebarFloat()
     let devTools = DevToolsPanel()
     /// The AI chat docked at the window's right (`AIChatPanel.swift`).
-    lazy var aiChat = AIChatPanel(host: { [weak self] in self?.root })
+    lazy var aiChat: AIChatPanel = {
+        let chat = AIChatPanel(host: { [weak self] in self?.root }); chat.reader.isPrivate = isPrivate; return chat
+    }()
     lazy var tabHoverCards: TabHoverCards = {
         let hover = TabHoverCards(storageURL: sessionURL.deletingLastPathComponent().appendingPathComponent("pr-summaries.json"))
         hover.summaries.onChange = { [weak self] key in self?.pullRequestSummaryChanged(key) }
@@ -327,6 +337,10 @@ import RiseCore
     var saveWork: DispatchWorkItem?
     let sessionURL: URL
     let preferences: UserDefaults
+    /// A private window (`PrivateWindows.swift`): its pages are of Chrome's incognito profile, and
+    /// everything Rise keeps for it, from its history to its downloads list, is in a folder of its
+    /// own that goes when it closes.
+    let isPrivate: Bool
     let aiKeys = AIKeys()
     /// Shows a page's menu at a point in its view; replaced in tests, as the menu tracks modally.
     var presentContextMenu: (NSMenu, NSPoint, NSView) -> Void = { menu, point, view in
@@ -369,19 +383,25 @@ import RiseCore
     var tabsAskedToSleep: Set<UUID> = []
     var pendingMiddleTabID: UUID?
 
-    init(sessionURL: URL? = nil, restore: Bool = true, preferences: UserDefaults = .standard, searchSuggestions: GoogleSearchSuggestions? = nil) {
-        let syncTabs = sessionURL == nil && restore && Bundle.main.bundleIdentifier == "dev.bartosz.Rise"
+    init(sessionURL: URL? = nil, restore: Bool = true, preferences: UserDefaults = .standard, searchSuggestions: GoogleSearchSuggestions? = nil,
+         isPrivate: Bool = false) {
+        // A private window keeps what Rise keeps for it in a folder of its own, gone when it closes,
+        // and restores and syncs nothing.
+        self.isPrivate = isPrivate
+        let requestedSession = isPrivate ? PrivateWindows.makeFolder().appendingPathComponent("session.json") : sessionURL
+        let restore = restore && !isPrivate
+        let syncTabs = !isPrivate && sessionURL == nil && restore && Bundle.main.bundleIdentifier == "dev.bartosz.Rise"
         self.preferences = preferences
         googleSearchSuggestions = searchSuggestions ?? GoogleSearchSuggestions()
-        sitePermissions = SitePermissions(preferences: preferences)
-        sitePermissions.shareChoices()
+        sitePermissions = SitePermissions(preferences: preferences, remembers: !isPrivate)
+        if !isPrivate { sitePermissions.shareChoices() }
         cookieConsent = CookieConsent(preferences: preferences)
         adBlocker = AdBlocker(preferences: preferences)
         linkPreloader = LinkPreloader(preferences: preferences)
         openTabLinks = OpenTabLinks(preferences: preferences)
         pageFullscreen = PageFullscreen(preferences: preferences)
         youTubeAutoplay = YouTubeAutoplay(preferences: preferences)
-        let sessionURL = sessionURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Rise/session.json")
+        let sessionURL = requestedSession ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Rise/session.json")
         self.sessionURL = sessionURL
         historyPreload = BrowsingHistory.Preload(storageURL: sessionURL.deletingLastPathComponent().appendingPathComponent("history.json"))
         paletteCommandUsage = PaletteCommandUsage(storageURL: sessionURL.deletingLastPathComponent().appendingPathComponent("command-usage.json"))
@@ -390,7 +410,8 @@ import RiseCore
         tabPictures = TabPictureStore(folder: sessionURL.deletingLastPathComponent().appendingPathComponent("Tab Pictures"))
         let window = BrowserWindow(contentRect: NSRect(x: 0, y: 0, width: 1496, height: 944), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         super.init(window: window)
-        if ChromiumEngine.isRunning {
+        signedInPages.isPrivate = isPrivate; linkPullRequests.summaries.isPrivate = isPrivate
+        if ChromiumEngine.isRunning, !isPrivate {
             syncedTabMetadata = SyncedTabMetadata(icons: suggestionFavicons)
             syncedTabMetadata?.onChange = { [weak self] in self?.update() }
         }
@@ -416,7 +437,7 @@ import RiseCore
                 if dark { tab.darkFavicon = image }
                 else { tab.iconTask?.cancel(); tab.iconTask = nil; tab.iconOrigin = origin; tab.favicon = image }
             }
-            if let icon = self.suggestionFavicons.image(for: URL(string: origin), fetch: false, dark: self.theme == .dark) {
+            if let icon = self.suggestionFavicons.image(for: URL(string: origin), fetch: false, dark: self.theme.isDark) {
                 self.palette.updateFavicon(icon, origin: origin)
             }
             self.update()
@@ -466,7 +487,7 @@ import RiseCore
         tabSwitcher.hover = { [weak self] id in self?.pickTabSwitchCard(id) }
         linkPreloader.loadPage = { url, page, done in
             guard page is ChromiumPage else { return nil }
-            let preload = ChromiumPreload(url, size: page.view.bounds.size, done: done)
+            let preload = ChromiumPreload(url, size: page.view.bounds.size, isPrivate: (page as? ChromiumPage)?.isPrivate ?? false, done: done)
             return { preload.cancel() }
         }
         openTabLinks.openLinks = { [weak self] page in self?.linksOpenElsewhere(than: page) ?? OpenTabLinks.Open() }
@@ -479,11 +500,14 @@ import RiseCore
         linkPreloader.onHoverBounds = { [weak self] page, url, rects in
             self?.recordLinkBounds(rects, for: url, in: page)
         }
-        window.title = "Rise"; window.titleVisibility = .hidden; window.titlebarAppearsTransparent = true
+        window.title = isPrivate ? "Private Browsing" : "Rise"; window.titleVisibility = .hidden; window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = false; window.minSize = NSSize(width: 720, height: 480)
         window.appearance = NSAppearance(named: .aqua); window.delegate = self
-        window.contentView = root; window.setFrameAutosaveName("RiseBrowser")
-        if !window.setFrameUsingName("RiseBrowser") { window.center() }
+        window.contentView = root
+        // A private window opens over the window it came from, a step down and across, and keeps
+        // no frame of its own.
+        if isPrivate { PrivateWindows.place(window) }
+        else { window.setFrameAutosaveName("RiseBrowser"); if !window.setFrameUsingName("RiseBrowser") { window.center() } }
         // Escape belongs to the find bar while open, including key up and repeated key down.
         var swallowingEscape = false
         window.escapeEvent = { [weak self] event in
@@ -537,6 +561,8 @@ import RiseCore
             restorePeeks(saved.peeks)
             selectedID = saved.selectedID.flatMap { id in tabs.contains { $0.id == id } ? id : nil } ?? tabs.first?.id
         }
+        // Dark, with a trace of purple, whatever the other windows' theme.
+        if isPrivate { automaticTheme = false; theme = .privateDark }
         if let selectedID { select(selectedID) } else { update(); layoutChrome() }
         // Tab sync, and the archive it checks, read 8 MB between them: after the window's first frame.
         if syncTabs { DispatchQueue.main.asyncAfter(deadline: .now()+0.25) { [weak self] in self?.startTabSync() } }
@@ -546,7 +572,8 @@ import RiseCore
         DispatchQueue.main.asyncAfter(deadline: .now()+2) { [weak self] in self?.loadPinnedTabs() }
         // History made ready to type against once launch has settled, not at the first keystroke.
         DispatchQueue.main.asyncAfter(deadline: .now()+3) { [weak self] in self?.browsingHistory.prepareForTyping() }
-        if Self.hoverPreloadDelay > 0 {
+        // A private window shows no one's inbox or calendar: those are read signed in, as Rise's own.
+        if Self.hoverPreloadDelay > 0, !isPrivate {
             // Pinned tabs' cards straight away, after the window's first frame; the rest later.
             for delay in [1, Self.hoverPreloadDelay+0.1] {
                 DispatchQueue.main.asyncAfter(deadline: .now()+delay) { [weak self] in
@@ -667,7 +694,7 @@ import RiseCore
         siteSearchLearner.onLearn = { [weak self] in self?.scheduleSave() }
         palette.siteFavicon = { [weak self] url in
             guard let self else { return nil }
-            return self.suggestionFavicons.image(for: url, dark: self.theme == .dark)
+            return self.suggestionFavicons.image(for: url, dark: self.theme.isDark)
         }
         palette.switchToTab = { [weak self] id in
             guard let self, self.tabs.contains(where: { $0.id == id }) else { return }
@@ -724,8 +751,8 @@ import RiseCore
         pageShadow.frame.size.width = max(0, pageShadow.frame.width-devToolsRoom-chatRoom)
         // The page is lifted as Kero lifts its cards: in Light, a soft pair of shadows for its
         // edge; in Dark, a lit edge over three tight shadows.
-        let keroCard = theme == .dark
-        pageShadow.keroShadows = theme == .dark ? .dark : .light
+        let keroCard = theme.isDark
+        pageShadow.keroShadows = theme.isDark ? .dark : .light
         pageShadow.refreshOutline()
         pageClip.frame = pageShadow.bounds
         pageEdge.isHidden = !keroCard
@@ -823,7 +850,7 @@ import RiseCore
     }
     func windowDidResize(_ notification: Notification) { layoutChrome(); watchPlainBarColor(for: 0.5) }
     func windowDidChangeOcclusionState(_ notification: Notification) { if window?.occlusionState.contains(.visible) == true { watchPlainBarColor(for: 0.5) } }
-    func windowWillClose(_ notification: Notification) { aiChat.discardAll(); annotations.close(); smartTabSearch.tearDown(); cancelTabScroll(); githubLinkStatus.hover(nil); timeReplacement.cancelHold(); githubStarrer.tearDown(); signedInPages.tearDown(); linkPullRequests.summaries.tearDown(); tabHoverCards.pullRequestClock?.invalidate(); tabHoverCards.pullRequestClock = nil; plainBarTimer?.invalidate(); plainBarTimer = nil; plainBarMonitor.map(NSEvent.removeMonitor); plainBarMonitor = nil; tabPressed(); gmailInbox.tearDown(); protonMailInbox.tearDown(); chatInbox.tearDown(); calendarAgenda.tearDown(); calendarAgenda.clock?.invalidate(); calendarAgenda.clock = nil; hidePersonCalendar(fades: false); personCalendars.tearDown(); settleSidebarFloat(docking: false); pictureInPicture.tearDown(); googleSearchSuggestions.cancel(); exchangeRateObserver.map(NotificationCenter.default.removeObserver); exchangeRateObserver = nil; quickLookDownloadID = nil; developerMotion.cancel(); sidebar.cancelTabInteractions(); historySwipe.cancel(); siteInfoPopover.close(); siteControlsPopover.close(); permissionCoordinator.cancel(); cancelTabSwitch(); syncedTabMetadata?.cancel(); stopTabSleep(); saveNow() }
+    func windowWillClose(_ notification: Notification) { aiChat.discardAll(); annotations.close(); smartTabSearch.tearDown(); cancelTabScroll(); githubLinkStatus.hover(nil); timeReplacement.cancelHold(); githubStarrer.tearDown(); signedInPages.tearDown(); linkPullRequests.summaries.tearDown(); tabHoverCards.pullRequestClock?.invalidate(); tabHoverCards.pullRequestClock = nil; plainBarTimer?.invalidate(); plainBarTimer = nil; plainBarMonitor.map(NSEvent.removeMonitor); plainBarMonitor = nil; tabPressed(); gmailInbox.tearDown(); protonMailInbox.tearDown(); chatInbox.tearDown(); calendarAgenda.tearDown(); calendarAgenda.clock?.invalidate(); calendarAgenda.clock = nil; hidePersonCalendar(fades: false); personCalendars.tearDown(); settleSidebarFloat(docking: false); pictureInPicture.tearDown(); googleSearchSuggestions.cancel(); exchangeRateObserver.map(NotificationCenter.default.removeObserver); exchangeRateObserver = nil; quickLookDownloadID = nil; developerMotion.cancel(); sidebar.cancelTabInteractions(); historySwipe.cancel(); siteInfoPopover.close(); siteControlsPopover.close(); permissionCoordinator.cancel(); cancelTabSwitch(); syncedTabMetadata?.cancel(); stopTabSleep(); saveNow(); closePrivateWindow() }
     func windowDidResignKey(_ notification: Notification) {
         cancelTabScroll()
         timeReplacement.cancelHold()
@@ -922,7 +949,7 @@ import RiseCore
                 // in the popup itself, in a Peek.
                 if GmailAccount.isPopout(url), self.tabHoverCards.popoutSource === chromium.view || self.shouldPeek(modifiers: NSEvent.modifierFlags) {
                     self.tabHoverCards.popoutSource = nil; self.discardPeekUndo()
-                    self.showPeek(url: url, existing: self.configure(BrowserTab(page: popup)))
+                    self.showPeek(url: url, existing: self.configure(BrowserTab(page: popup, isPrivate: self.isPrivate)))
                     return true
                 }
                 // A site taking the user to a new tab: Back from there comes home again.
@@ -993,7 +1020,7 @@ import RiseCore
     /// A background tab loads in the list without taking over the page, as ⌘-clicked links do.
     /// Given an `opener`, it goes right above that tab (or its split pair), so the two stay together.
     @discardableResult func addTab(url: URL? = nil, background: Bool = false, opener: UUID? = nil, page: WebPage? = nil) -> BrowserTab {
-        let tab = configure(BrowserTab(page: page))
+        let tab = configure(BrowserTab(page: page, isPrivate: isPrivate))
         tab.openedFrom = opener
         tabs.insert(tab, at: newTabIndex(opener: opener))
         if background { update() } else { select(tab.id) }
@@ -1062,7 +1089,9 @@ import RiseCore
         refreshTabScroll()
         nowPlaying.setNeedsRefresh()
         refreshTabHoverCard(); refreshPersonCalendar(); refreshPullRequestTabs(); preloadGmailInbox(); preloadProtonMailInbox(); preloadChatInbox(); preloadCalendarAgenda()
-        window?.title = (selectedTab?.title).map { "\($0) — Rise" } ?? "Rise"
+        // The Window menu, Mission Control and the Dock's list tell a private window apart.
+        let name = isPrivate ? "Private Browsing" : "Rise"
+        window?.title = (selectedTab?.title).map { "\($0) — \(name)" } ?? name
         updateNavigationButtons()
         refreshAIChatPage()
         developerAddress.updateURL(selectedTab?.url?.absoluteString ?? "")
@@ -1199,7 +1228,7 @@ import RiseCore
         var use = saved.use ?? TabUse(lastUsed: Date())
         use.record(at: Date())
         saved.use = use
-        return configure(BrowserTab(saved: saved))
+        return configure(BrowserTab(saved: saved, isPrivate: isPrivate))
     }
     @objc func goBack() { navigateHistory(.back) }
     @objc func goForward() { navigateHistory(.forward) }
@@ -1366,6 +1395,8 @@ import RiseCore
     /// cache is, so a page's load bar and Reload button don't stall while they're written.
     private func save(waiting: Bool) {
         saveWork?.cancel(); saveWork = nil
+        // A private window's tabs are never saved.
+        guard !isPrivate else { return }
         // Quitting keeps each page exactly as it is, scrolled where it is.
         if waiting { for tab in tabs { (tab.page as? ChromiumPage)?.forgetSavedState() } }
         let saved = tabs.map(\.saved)

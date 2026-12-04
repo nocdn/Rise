@@ -46,16 +46,16 @@ enum AddressAppearance {
         chromeShadow(opacity: tuning.shadowOpacity ?? defaultShadowOpacity(theme), blur: tuning.shadowBlur, offset: -tuning.shadowOffset,
                      color: tuning.color(.shadow) ?? themeColor(.shadow, theme))
     }
-    static func defaultShadowOpacity(_ theme: RiseTheme) -> CGFloat { theme == .dark ? 0.4 : 0.22 }
+    static func defaultShadowOpacity(_ theme: RiseTheme) -> CGFloat { theme.isDark ? 0.4 : 0.22 }
     /// Each colour as the theme has it.
     static func themeColor(_ role: AddressTuning.ColorRole, _ theme: RiseTheme) -> NSColor {
         switch role {
-        case .background: NSColor(hex: theme == .dark ? 0x2D2D2D : 0xF8F8F8)
+        case .background: NSColor(hex: theme.isPrivate ? 0x2E2937 : theme.isDark ? 0x2D2D2D : 0xF8F8F8)
         case .border: theme.border
-        case .text: theme == .dark ? NSColor(hex: 0xFFFFFF) : theme.text
+        case .text: theme.isDark ? NSColor(hex: 0xFFFFFF) : theme.text
         case .secondary, .icon: theme.muted
-        case .rowSelection: NSColor(hex: theme == .dark ? 0x4B4B4A : 0xE5E5E5)
-        case .textSelection: NSColor(hex: theme == .dark ? 0x4B4B4A : 0xDCDCDC)
+        case .rowSelection: NSColor(hex: theme.isDark ? 0x4B4B4A : 0xE5E5E5)
+        case .textSelection: NSColor(hex: theme.isDark ? 0x4B4B4A : 0xDCDCDC)
         case .shadow: .black
         }
     }

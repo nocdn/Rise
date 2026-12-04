@@ -21,7 +21,7 @@ enum PinnedLayout {
     /// Each tile's wash of its favicon's colour (a grey without one), at rest, under the pointer
     /// and chosen; Dark needs twice as much to show.
     static func tint(_ accent: NSColor?, theme: RiseTheme, selected: Bool, hovered: Bool) -> NSColor {
-        let dark = theme == .dark
+        let dark = theme.isDark
         let amount: CGFloat = selected ? 0.14 : hovered ? 0.1 : 0.06
         guard let accent else { return (dark ? NSColor.white : .black).withAlphaComponent(amount*(dark ? 0.6 : 0.5)) }
         return accent.withAlphaComponent(amount*(dark ? 1.7 : 1))
@@ -30,8 +30,8 @@ enum PinnedLayout {
     static let sideInset: CGFloat = 10
     /// A tile's edge in its favicon's colour: faint at rest, full chosen (a grey without one).
     static func edge(_ accent: NSColor?, theme: RiseTheme) -> NSColor {
-        guard let accent else { return (theme == .dark ? NSColor.white : .black).withAlphaComponent(theme == .dark ? 0.08 : 0.06) }
-        return accent.withAlphaComponent(theme == .dark ? 0.22 : 0.15)
+        guard let accent else { return (theme.isDark ? NSColor.white : .black).withAlphaComponent(theme.isDark ? 0.08 : 0.06) }
+        return accent.withAlphaComponent(theme.isDark ? 0.22 : 0.15)
     }
     static let restingBorder: CGFloat = 1
     /// `fill` laid flat on the sidebar's colour, so a tile in a drag hides the tiles it crosses, as
@@ -363,8 +363,8 @@ enum PinnedLayout {
     /// The favicon's colour, a little lighter, or a grey for a favicon without one.
     var borderColor: NSColor { borderColor(for: accent) }
     private func borderColor(for accent: NSColor?) -> NSColor {
-        guard let accent else { return NSColor(white: theme == .dark ? 0.5 : 0.72, alpha: 1) }
-        return theme == .dark ? accent : accent.blended(withFraction: 0.35, of: .white) ?? accent
+        guard let accent else { return NSColor(white: theme.isDark ? 0.5 : 0.72, alpha: 1) }
+        return theme.isDark ? accent : accent.blended(withFraction: 0.35, of: .white) ?? accent
     }
     private func style() {
         let r = shape

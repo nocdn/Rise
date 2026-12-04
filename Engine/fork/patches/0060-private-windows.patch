@@ -1,0 +1,371 @@
+diff --git a/chrome/browser/rise/RiseChromium.h b/chrome/browser/rise/RiseChromium.h
+--- a/chrome/browser/rise/RiseChromium.h
++++ b/chrome/browser/rise/RiseChromium.h
+@@ -331,7 +331,13 @@ RC_EXPORT @interface RCContextMenu : NSObject
+ /// A page drawn by Chromium, filling this view. Rise lays it out, clips and animates it like
+ /// any other view.
+ RC_EXPORT @interface RCBrowserView : NSView
+-- (instancetype)initWithFrame:(NSRect)frame URL:(nullable NSURL *)url NS_DESIGNATED_INITIALIZER;
++- (instancetype)initWithFrame:(NSRect)frame URL:(nullable NSURL *)url;
++/// A private window's page when `offTheRecord`: of Chrome's incognito profile, which keeps its
++/// cookies, cache and storage apart from Rise's and in memory, and loses them once the last
++/// private window and page have closed. A page it opens is private too.
++- (instancetype)initWithFrame:(NSRect)frame URL:(nullable NSURL *)url offTheRecord:(BOOL)offTheRecord NS_DESIGNATED_INITIALIZER;
++/// Whether it's a private window's page.
++@property (nonatomic, readonly) BOOL offTheRecord;
+ - (instancetype)initWithFrame:(NSRect)frameRect NS_UNAVAILABLE;
+ - (nullable instancetype)initWithCoder:(NSCoder *)coder NS_UNAVAILABLE;
+ @property (nonatomic, weak, nullable) id<RCBrowserViewDelegate> delegate;
+@@ -516,7 +522,12 @@ RC_EXPORT @interface RCBrowserView : NSView
+ /// A Rise window as Chrome extensions see it: a browser window holding its tabs, which the tabs
+ /// and windows APIs list and act on.
+ RC_EXPORT @interface RCTabStrip : NSObject
+-- (instancetype)initWithDelegate:(id<RCTabStripDelegate>)delegate NS_DESIGNATED_INITIALIZER;
++- (instancetype)initWithDelegate:(id<RCTabStripDelegate>)delegate;
++/// A private window's when `offTheRecord`, whose tabs are only its private pages. Once the last
++/// private window has closed, and its pages with it, Chrome forgets everything they kept.
++- (instancetype)initWithDelegate:(id<RCTabStripDelegate>)delegate offTheRecord:(BOOL)offTheRecord NS_DESIGNATED_INITIALIZER;
++/// Whether it's a private window's.
++@property (nonatomic, readonly) BOOL offTheRecord;
+ - (instancetype)init NS_UNAVAILABLE;
+ /// The window's id, as extensions see it.
+ @property (nonatomic, readonly) NSInteger windowID;
+diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
+--- a/chrome/browser/rise/rise_bridge.mm
++++ b/chrome/browser/rise/rise_bridge.mm
+@@ -189,6 +189,8 @@
+ @interface RCTabStrip ()
+ // Chrome is closing the window's Browser itself, to quit.
+ - (void)browserClosing:(BrowserWindowInterface*)browser;
++// Rise has closed the window.
++@property(nonatomic, readonly) BOOL isClosed;
+ @end
+ 
+ namespace {
+@@ -208,15 +210,29 @@ - (void)browserClosing:(BrowserWindowInterface*)browser;
+   return g_started ? ProfileManager::GetLastUsedProfile() : nullptr;
+ }
+ 
++// Rise's private windows' profile when `off_the_record`: Chrome's incognito
++// one, made the first time a private window or page asks for it, and destroyed
++// once the last has closed (EndPrivateBrowsingIfDone), taking its cookies,
++// cache and storage with it.
++Profile* RiseProfile(bool off_the_record) {
++  Profile* profile = RiseProfile();
++  if (!profile || !off_the_record) {
++    return profile;
++  }
++  return profile->GetPrimaryOTRProfile(/*create_if_needed=*/true);
++}
++
+ // A Browser whose window is Rise's: Chrome makes the Browser, and no window of
+ // its own. `delegate` answers for the Rise window; null for the one holding
+-// pages that aren't tabs.
+-BrowserWindowInterface* MakeBrowser(RiseBrowserWindow::Delegate* delegate) {
++// pages that aren't tabs. A private window's is the incognito profile's.
++BrowserWindowInterface* MakeBrowser(RiseBrowserWindow::Delegate* delegate,
++                                    bool off_the_record = false) {
+   // None once Chrome is closing its windows to quit.
+   if (!RiseProfile() || browser_shutdown::IsTryingToQuit()) {
+     return nullptr;
+   }
+-  BrowserWindowCreateParams params(RiseProfile(), /*from_user_gesture=*/false);
++  BrowserWindowCreateParams params(RiseProfile(off_the_record),
++                                   /*from_user_gesture=*/false);
+   auto* window = new RiseBrowserWindow();
+   window->set_delegate(delegate);
+   params.window = window;
+@@ -229,11 +245,21 @@ - (void)browserClosing:(BrowserWindowInterface*)browser;
+ // Where Rise's pages wait while they aren't any window's tabs: new pages until
+ // their window takes them, and a Peek, its standby page, DevTools and the like.
+ BrowserWindowInterface* g_waiting_browser = nullptr;
+-BrowserWindowInterface* WaitingBrowser() {
+-  if (!g_waiting_browser) {
+-    g_waiting_browser = MakeBrowser(nullptr);
++// Private pages wait apart, in a Browser of the incognito profile: a tab's
++// profile is always its Browser's.
++BrowserWindowInterface* g_waiting_private_browser = nullptr;
++BrowserWindowInterface* WaitingBrowser(bool off_the_record = false) {
++  BrowserWindowInterface*& waiting =
++      off_the_record ? g_waiting_private_browser : g_waiting_browser;
++  if (!waiting) {
++    waiting = MakeBrowser(nullptr, off_the_record);
+   }
+-  return g_waiting_browser;
++  return waiting;
++}
++// The waiting Browser of `contents`' profile.
++BrowserWindowInterface* WaitingBrowserFor(content::WebContents* contents) {
++  return WaitingBrowser(contents &&
++                        contents->GetBrowserContext()->IsOffTheRecord());
+ }
+ 
+ // Rise saves what it has before Chrome closes its pages to quit, as when
+@@ -579,6 +605,32 @@ void CloseContents(content::WebContents* source) override {
+ // A page's view has its page now, so its window can take it as a tab.
+ NSString* const kPageMadeNotification = @"RisePageMade";
+ 
++// Once the last private window has closed, and the private pages with it, the
++// private waiting Browser closes too. With no Browser left for it, Chrome
++// destroys the incognito profile, and with it everything the private windows
++// kept: cookies, cache, storage and the rest. The next private window starts
++// with a new one. Checked on the next turn, after the page or window that
++// closed has gone.
++void EndPrivateBrowsingIfDone() {
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce([] {
++        BrowserWindowInterface* waiting = g_waiting_private_browser;
++        if (!waiting || browser_shutdown::IsTryingToQuit()) {
++          return;
++        }
++        for (RCTabStrip* strip in Strips()) {
++          if (strip.offTheRecord && !strip.isClosed) {
++            return;
++          }
++        }
++        if (!waiting->GetTabStripModel()->empty()) {
++          return;
++        }
++        g_waiting_private_browser = nullptr;
++        UnloadController::From(waiting)->OnWindowClosing();
++      }));
++}
++
+ RCBrowserView* ViewOf(content::WebContents* contents) {
+   return contents ? [Views() objectForKey:[NSValue valueWithPointer:contents]]
+                   : nil;
+@@ -1879,6 +1931,9 @@ - (void)run {
+         if (browser == g_waiting_browser) {
+           g_waiting_browser = nullptr;
+         }
++        if (browser == g_waiting_private_browser) {
++          g_waiting_private_browser = nullptr;
++        }
+         UnloadController::From(browser)->OnWindowClosing();
+       }));
+   // Chrome's dialogs for a page go over it, and Chrome's windows over Rise's
+@@ -2107,6 +2162,8 @@ - (void)layoutSublayers {
+ 
+ @implementation RCBrowserView {
+   raw_ptr<content::WebContents> _contents;
++  // A private window's page, of the incognito profile.
++  BOOL _offTheRecord;
+   std::unique_ptr<TabObserver> _observer;
+   std::unique_ptr<PageKeyWatcher> _keyWatcher;
+   NSURL* _pendingURL;
+@@ -2226,9 +2283,16 @@ - (void)parkTrackingAreasIn:(NSView*)view {
+ @synthesize prefersDark = _prefersDark;
+ 
+ - (instancetype)initWithFrame:(NSRect)frame URL:(NSURL*)url {
++  return [self initWithFrame:frame URL:url offTheRecord:NO];
++}
++
++- (instancetype)initWithFrame:(NSRect)frame
++                          URL:(NSURL*)url
++                 offTheRecord:(BOOL)offTheRecord {
+   if (!(self = [super initWithFrame:frame])) {
+     return nil;
+   }
++  _offTheRecord = offTheRecord;
+   _pendingURL = url;
+   _scripts = [NSMutableArray array];
+   _handlers = [NSMutableDictionary dictionary];
+@@ -2322,8 +2386,12 @@ - (void)viewDidMoveToWindow {
+   }
+ }
+ 
++- (BOOL)offTheRecord {
++  return _offTheRecord;
++}
++
+ - (void)browserStarted {
+-  BrowserWindowInterface* browser = WaitingBrowser();
++  BrowserWindowInterface* browser = WaitingBrowser(_offTheRecord);
+   if (_closed || _contents || !browser) {
+     return;
+   }
+@@ -2370,7 +2438,9 @@ - (instancetype)initWithFrame:(NSRect)frame
+ // Takes `contents` as its page, a tab of the waiting Browser until its window
+ // takes it.
+ - (void)adopt:(std::unique_ptr<content::WebContents>)contents {
+-  BrowserWindowInterface* browser = WaitingBrowser();
++  // A page a private page opened is private too, as its profile says.
++  _offTheRecord = contents && contents->GetBrowserContext()->IsOffTheRecord();
++  BrowserWindowInterface* browser = WaitingBrowserFor(contents.get());
+   if (!browser) {
+     return;
+   }
+@@ -2392,6 +2462,7 @@ - (instancetype)initWithFrame:(NSRect)frame
+     return nil;
+   }
+   _contents = contents;
++  _offTheRecord = contents && contents->GetBrowserContext()->IsOffTheRecord();
+   EmbedderTabHooks::Attach(_contents, std::make_unique<RiseTabHooks>(self));
+   [self tookContents];
+   return self;
+@@ -2457,6 +2528,9 @@ - (void)contentsGone {
+   _observer.reset();
+   [Views() removeObjectForKey:[NSValue valueWithPointer:_contents]];
+   _contents = nullptr;
++  if (_offTheRecord) {
++    EndPrivateBrowsingIfDone();
++  }
+   // Chrome closing everything to quit leaves Rise's tabs as they were saved.
+   if (_closed || browser_shutdown::IsTryingToQuit()) {
+     return;
+@@ -3207,10 +3281,12 @@ ScopedDictPrefUpdate preferences(profile->GetPrefs(),
+     preferences->Set("panel-selectedTab", "\"elements\"");
+     preferences->Set("currentDockState", "\"undocked\"");
+   }
++  // Of the inspected page's profile, as Chrome's DevTools window is.
+   RCBrowserView* frontend = [[RCBrowserView alloc]
+       initWithFrame:NSZeroRect
+                 URL:[NSURL URLWithString:@"devtools://devtools/bundled/"
+-                                         @"devtools_app.html?can_dock=true"]];
++                                         @"devtools_app.html?can_dock=true"]
++       offTheRecord:_offTheRecord];
+   frontend->_inspected = self;
+   _devToolsFrontend = frontend;
+   _devToolsLoaded = NO;
+@@ -3443,19 +3519,22 @@ - (void)close {
+   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+       FROM_HERE,
+       base::BindOnce(
+-          [](base::WeakPtr<content::WebContents> contents) {
++          [](base::WeakPtr<content::WebContents> contents,
++             bool off_the_record) {
+             BrowserWindowInterface* browser =
+                 contents ? BrowserOf(contents.get()) : nullptr;
+-            if (!browser) {
+-              return;
++            if (browser) {
++              TabStripModel* tabs = browser->GetTabStripModel();
++              int index = tabs->GetIndexOfWebContents(contents.get());
++              if (index != TabStripModel::kNoTab) {
++                tabs->DetachAndDeleteWebContentsAt(index);
++              }
+             }
+-            TabStripModel* tabs = browser->GetTabStripModel();
+-            int index = tabs->GetIndexOfWebContents(contents.get());
+-            if (index != TabStripModel::kNoTab) {
+-              tabs->DetachAndDeleteWebContentsAt(index);
++            if (off_the_record) {
++              EndPrivateBrowsingIfDone();
+             }
+           },
+-          contents->GetWeakPtr()));
++          contents->GetWeakPtr(), static_cast<bool>(_offTheRecord)));
+ }
+ 
+ @end
+@@ -4221,6 +4300,9 @@ void OnTabPinnedStateChanged(tabs::TabInterface* tab, int index) override {
+ @implementation RCTabStrip {
+   // Deleted when the window closes.
+   raw_ptr<BrowserWindowInterface> _browser;
++  // A private window's, of the incognito profile.
++  BOOL _offTheRecord;
++  BOOL _closed;
+   std::unique_ptr<StripWindow> _window;
+   std::unique_ptr<StripObserver> _observer;
+   NSArray<RCBrowserView*>* _tabs;
+@@ -4234,9 +4316,15 @@ @implementation RCTabStrip {
+ @synthesize delegate = _delegate;
+ 
+ - (instancetype)initWithDelegate:(id<RCTabStripDelegate>)delegate {
++  return [self initWithDelegate:delegate offTheRecord:NO];
++}
++
++- (instancetype)initWithDelegate:(id<RCTabStripDelegate>)delegate
++                    offTheRecord:(BOOL)offTheRecord {
+   if (!(self = [super init])) {
+     return nil;
+   }
++  _offTheRecord = offTheRecord;
+   _delegate = delegate;
+   _tabs = @[];
+   _activeIndex = -1;
+@@ -4283,6 +4371,14 @@ - (BOOL)isApplying {
+   return _applying;
+ }
+ 
++- (BOOL)offTheRecord {
++  return _offTheRecord;
++}
++
++- (BOOL)isClosed {
++  return _closed;
++}
++
+ - (NSWindow*)nativeWindow {
+   for (RCBrowserView* view in _tabs) {
+     if (view.window) {
+@@ -4295,7 +4391,7 @@ - (NSWindow*)nativeWindow {
+ // The window's Browser, made once Chrome has started.
+ - (BrowserWindowInterface*)browser {
+   if (!_browser && g_started) {
+-    _browser = MakeBrowser(_window.get());
++    _browser = MakeBrowser(_window.get(), _offTheRecord);
+     if (_browser) {
+       _browser->GetTabStripModel()->AddObserver(_observer.get());
+     }
+@@ -4331,7 +4427,9 @@ - (void)apply {
+   int index = 0, active = TabStripModel::kNoTab;
+   for (NSUInteger i = 0; i < _tabs.count; i++) {
+     content::WebContents* contents = [_tabs[i] contents];
+-    if (!contents) {
++    // A tab's profile must be its Browser's: a private page is only ever a
++    // private window's tab, and a regular page a regular window's.
++    if (!contents || contents->GetBrowserContext() != browser->GetProfile()) {
+       continue;
+     }
+     bool pinned = static_cast<NSInteger>(i) < _pinnedCount;
+@@ -4352,7 +4450,7 @@ - (void)apply {
+   }
+   while (model->count() > index) {
+     content::WebContents* contents = model->GetWebContentsAt(model->count() - 1);
+-    BrowserWindowInterface* waiting = WaitingBrowser();
++    BrowserWindowInterface* waiting = WaitingBrowser(_offTheRecord);
+     if (!waiting || MoveTab(contents, waiting, -1, /*pinned=*/false) ==
+                         TabStripModel::kNoTab) {
+       break;
+@@ -4393,23 +4491,27 @@ - (void)browserClosing:(BrowserWindowInterface*)browser {
+ }
+ 
+ - (void)close {
++  BOOL wasClosed = _closed;
++  _closed = YES;
+   BrowserWindowInterface* browser = _browser;
+   _browser = nullptr;
+-  if (!browser) {
+-    return;
+-  }
+-  TabStripModel* model = browser->GetTabStripModel();
+-  model->RemoveObserver(_observer.get());
+-  // Pages still open go back to waiting; Rise closes them.
+-  while (!model->empty()) {
+-    if (!WaitingBrowser() ||
+-        MoveTab(model->GetWebContentsAt(0), WaitingBrowser(), -1, false) ==
+-            TabStripModel::kNoTab) {
+-      break;
++  if (browser) {
++    TabStripModel* model = browser->GetTabStripModel();
++    model->RemoveObserver(_observer.get());
++    // Pages still open go back to waiting; Rise closes them.
++    BrowserWindowInterface* waiting = WaitingBrowser(_offTheRecord);
++    while (!model->empty()) {
++      if (!waiting || MoveTab(model->GetWebContentsAt(0), waiting, -1,
++                              false) == TabStripModel::kNoTab) {
++        break;
++      }
+     }
++    // Closed as Chrome's windows are: with no tabs, Chrome then deletes it.
++    UnloadController::From(browser)->OnWindowClosing();
++  }
++  if (_offTheRecord && !wasClosed) {
++    EndPrivateBrowsingIfDone();
+   }
+-  // Closed as Chrome's windows are: with no tabs, Chrome then deletes it.
+-  UnloadController::From(browser)->OnWindowClosing();
+ }
+ 
+ @end

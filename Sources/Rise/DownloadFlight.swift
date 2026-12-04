@@ -158,7 +158,7 @@ struct DownloadFlightPath {
             button.isGlyphHidden = true
             landing.backgroundColor = nil; landing.shadowOpacity = 0; landing.borderWidth = 0
         } else {
-            let dark = theme == .dark
+            let dark = theme.isDark
             // A little lighter than the sidebar, with a hairline edge to set it off the page.
             landing.backgroundColor = (theme.background.blended(withFraction: dark ? 0.13 : 0.7, of: .white) ?? theme.background).cgColor
             landing.cornerRadius = 10; landing.cornerCurve = .continuous
@@ -206,7 +206,7 @@ struct DownloadFlightPath {
     /// The download as its row in the downloads list shows it: the progress ring, the
     /// file's name and how much has come, on a card like the list's.
     static func card(for item: DownloadList.Item, theme: RiseTheme, scale: CGFloat) -> CALayer {
-        let size = DownloadFlightPath.cardSize, dark = theme == .dark
+        let size = DownloadFlightPath.cardSize, dark = theme.isDark
         let card = CALayer()
         card.bounds = CGRect(origin: .zero, size: size)
         card.backgroundColor = (dark ? NSColor(white: 0.17, alpha: 1) : NSColor.white).cgColor

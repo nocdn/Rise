@@ -5,6 +5,8 @@ import AppKit
 
     /// Picks a theme, or nil to follow macOS's light or dark appearance.
     func chooseTheme(_ choice: RiseTheme?) {
+        // A private window's colours are its own; the choice is the main window's.
+        if isPrivate { AppDelegate.shared?.browser?.chooseTheme(choice); return }
         automaticTheme = choice == nil
         theme = choice ?? systemTheme(); update()
     }
@@ -41,6 +43,7 @@ import AppKit
         }
         // Light's grey or Dark's near-black; the material follows the window's appearance.
         plainTint.fill = theme.background.withAlphaComponent(0.82)
+        if plainBarTabID == nil { navBar.setColor(theme.page, animated: false) }
         plainMaterial.frame = root.bounds; plainTint.frame = root.bounds
     }
 
@@ -48,14 +51,15 @@ import AppKit
         let appearance = theme.appearance
         // In Automatic, the app keeps macOS's appearance so it can see it change.
         let appAppearance = automaticTheme ? nil : appearance
-        if NSApp.appearance?.name != appAppearance?.name { NSApp.appearance = appAppearance }
+        // The app's appearance is the main window's; a private window's is only its own.
+        if !isPrivate, NSApp.appearance?.name != appAppearance?.name { NSApp.appearance = appAppearance }
         if window?.appearance?.name != appearance.name { window?.appearance = appearance }
         [pageShadow, pageClip, emptyPage, errorSurface].forEach { $0.fill = theme.page }
         errorTitle.textColor = theme.text; errorMessage.textColor = theme.muted
         developerBar.fill = theme.developerSurface; developerAddress.textColor = theme.text
         let allTabs = tabs + allPeekTabs
         for tab in allTabs { tab.page.setTheme(appearance, background: theme.page) }
-        if theme == .dark {
+        if theme.isDark {
             for tab in allTabs where tab.darkFavicon == nil {
                 if let icon = suggestionFavicons.darkImage(for: tab.url) { tab.darkFavicon = icon }
             }
@@ -66,7 +70,7 @@ import AppKit
             for suggestion in palette.suggestions {
                 guard let origin = SitePermissions.origin(suggestion.url),
                       let icon = tabs.first(where: { SitePermissions.origin($0.url) == origin })?.favicon(for: theme) ??
-                        suggestionFavicons.image(for: suggestion.url, fetch: false, dark: theme == .dark) else { continue }
+                        suggestionFavicons.image(for: suggestion.url, fetch: false, dark: theme.isDark) else { continue }
                 palette.updateFavicon(icon, origin: origin)
             }
             if !palette.isHidden { palette.render() }

@@ -40,8 +40,8 @@ enum FaviconColor {
         guard let rgb = color.usingColorSpace(.sRGB) else { return color }
         func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c/12.92 : pow((c+0.055)/1.055, 2.4) }
         let luminance = 0.2126*linear(rgb.redComponent)+0.7152*linear(rgb.greenComponent)+0.0722*linear(rgb.blueComponent)
-        if theme == .dark, luminance < 0.08 { return rgb.blended(withFraction: 0.45, of: .white) ?? rgb }
-        if theme != .dark, luminance > 0.55 { return rgb.blended(withFraction: 0.3, of: .black) ?? rgb }
+        if theme.isDark, luminance < 0.08 { return rgb.blended(withFraction: 0.45, of: .white) ?? rgb }
+        if !theme.isDark, luminance > 0.55 { return rgb.blended(withFraction: 0.3, of: .black) ?? rgb }
         return rgb
     }
 }

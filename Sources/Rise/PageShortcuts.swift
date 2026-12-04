@@ -19,7 +19,7 @@ struct PendingPageKey {
     static let pageShortcutAgainWindow: TimeInterval = 1.25
     /// What's the browser's alone, as Chrome keeps them from pages: a page can't stop you leaving it.
     static let browserOnlyCommands: Set<String> = [
-        "newTab", "closeCurrentTab", "performClose:", "reopenTab", "nextTab", "previousTab", "showSettings",
+        "newTab", "newPrivateWindow", "closeCurrentTab", "performClose:", "reopenTab", "nextTab", "previousTab", "showSettings",
         "terminate:", "hide:", "hideOtherApplications:", "performMiniaturize:", "toggleFullScreen:",
     ]
     /// The page's own editing: when it keeps these it has done them, and Rise has nothing to offer.

@@ -464,7 +464,8 @@ enum CalendarSchedule {
     static let world = "Rise.Calendar"
     func prepare(source: WebPage, host: NSView) {
         guard companion == nil else { return }
-        let web = BrowserTab.makePage()
+        // Of the source tab's profile, so a private window's card reads its own private session.
+        let web = BrowserTab.makePage(isPrivate: (source as? ChromiumPage)?.isPrivate ?? false)
         // Offscreen in a window, so Calendar lays its grid out; out of the accessibility tree.
         let container = HiddenAccessibilityView(frame: NSRect(x: -20000, y: 0, width: 1100, height: 800))
         web.view.frame = container.bounds

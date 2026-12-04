@@ -19,7 +19,7 @@ enum KeroLitEdge {
     }
     /// A card's edge: in Dark, the chosen tab's lit edge; in Light, the card's own thin border.
     @MainActor static func apply(to panel: Surface, theme: RiseTheme) {
-        let dark = theme == .dark
+        let dark = theme.isDark
         panel.layer?.borderColor = dark ? NSColor.clear.cgColor : theme.border.cgColor
         let edge = panel.subviews.compactMap { $0 as? KeroLitEdgeView }.first ?? {
             let edge = KeroLitEdgeView(frame: panel.bounds); edge.autoresizingMask = [.width, .height]

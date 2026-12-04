@@ -331,7 +331,13 @@ RC_EXPORT @interface RCContextMenu : NSObject
 /// A page drawn by Chromium, filling this view. Rise lays it out, clips and animates it like
 /// any other view.
 RC_EXPORT @interface RCBrowserView : NSView
-- (instancetype)initWithFrame:(NSRect)frame URL:(nullable NSURL *)url NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithFrame:(NSRect)frame URL:(nullable NSURL *)url;
+/// A private window's page when `offTheRecord`: of Chrome's incognito profile, which keeps its
+/// cookies, cache and storage apart from Rise's and in memory, and loses them once the last
+/// private window and page have closed. A page it opens is private too.
+- (instancetype)initWithFrame:(NSRect)frame URL:(nullable NSURL *)url offTheRecord:(BOOL)offTheRecord NS_DESIGNATED_INITIALIZER;
+/// Whether it's a private window's page.
+@property (nonatomic, readonly) BOOL offTheRecord;
 - (instancetype)initWithFrame:(NSRect)frameRect NS_UNAVAILABLE;
 - (nullable instancetype)initWithCoder:(NSCoder *)coder NS_UNAVAILABLE;
 @property (nonatomic, weak, nullable) id<RCBrowserViewDelegate> delegate;
@@ -516,7 +522,12 @@ RC_EXPORT @interface RCBrowserView : NSView
 /// A Rise window as Chrome extensions see it: a browser window holding its tabs, which the tabs
 /// and windows APIs list and act on.
 RC_EXPORT @interface RCTabStrip : NSObject
-- (instancetype)initWithDelegate:(id<RCTabStripDelegate>)delegate NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithDelegate:(id<RCTabStripDelegate>)delegate;
+/// A private window's when `offTheRecord`, whose tabs are only its private pages. Once the last
+/// private window has closed, and its pages with it, Chrome forgets everything they kept.
+- (instancetype)initWithDelegate:(id<RCTabStripDelegate>)delegate offTheRecord:(BOOL)offTheRecord NS_DESIGNATED_INITIALIZER;
+/// Whether it's a private window's.
+@property (nonatomic, readonly) BOOL offTheRecord;
 - (instancetype)init NS_UNAVAILABLE;
 /// The window's id, as extensions see it.
 @property (nonatomic, readonly) NSInteger windowID;

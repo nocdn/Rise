@@ -44,7 +44,7 @@ typealias ProtonMailInbox = MailInbox<ProtonMailPageReader>
     private var firstID: String?
     init() {}
     func prepare(source: WebPage, host: NSView) {
-        if companion == nil { companion = Self.makeCompanion(in: host) }
+        if companion == nil { companion = Self.makeCompanion(in: host, like: source) }
     }
     private func run(_ script: String, in web: WebPage) async throws -> Any? {
         try await web.evaluate("return " + script, arguments: [:], in: nil, world: .named(Self.world))

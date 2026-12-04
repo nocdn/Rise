@@ -47,7 +47,7 @@ import RiseCore
             if direction == .back, !tab.archivedBackEntries.isEmpty, var history = tab.navigationHistory, history.index > 0 {
                 history.index -= 1
                 guard let entry = history.current, let url = URL(string: entry.url) else { return false }
-                let replacement = configure(BrowserTab(saved: SavedTab(url: entry.url, title: entry.title ?? tab.title, navigationHistory: history)))
+                let replacement = configure(BrowserTab(saved: SavedTab(url: entry.url, title: entry.title ?? tab.title, navigationHistory: history), isPrivate: isPrivate))
                 releaseHeldPages(of: tab)
                 trade(tab, with: replacement)
                 release(replacement)

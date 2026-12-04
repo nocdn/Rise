@@ -273,7 +273,7 @@ enum DevToolsTool: String {
         tearDownDevTools()
         let frontend = page.browserView.makeDevTools()
         // DevTools follows Rise's light or dark, as pages do.
-        frontend.prefersDark = NSNumber(value: theme == .dark)
+        frontend.prefersDark = NSNumber(value: theme.isDark)
         frontend.pageBackgroundColor = theme.page
         // DevTools paint the page's size on it as it's resized, which Rise's slide does on every frame.
         frontend.addUserScript(DevToolsPanel.quietResizes, world: nil, mainFrameOnly: true, handlers: [])
@@ -322,7 +322,7 @@ enum DevToolsTool: String {
         let panel = devTools
         panel.toolbox?.delegate = nil; panel.toolbox?.close(); panel.toolbox?.removeFromSuperview()
         toolbox.delegate = panel.events
-        toolbox.prefersDark = NSNumber(value: theme == .dark)
+        toolbox.prefersDark = NSNumber(value: theme.isDark)
         toolbox.pageBackgroundColor = theme.page
         toolbox.isHidden = true
         panel.toolbox = toolbox; panel.inspectedBounds = nil
@@ -343,7 +343,7 @@ enum DevToolsTool: String {
             container.addSubview(toolbox, positioned: .below, relativeTo: page)
         }
         toolbox.frame = body; toolbox.isHidden = false
-        if toolbox.prefersDark?.boolValue != (theme == .dark) { toolbox.prefersDark = NSNumber(value: theme == .dark) }
+        if toolbox.prefersDark?.boolValue != (theme.isDark) { toolbox.prefersDark = NSNumber(value: theme.isDark) }
         guard panel.isInDeviceMode, let screen = panel.inspectedBounds else { return }
         page.frame = NSRect(x: body.minX+screen.minX, y: container.isFlipped ? body.minY+screen.minY : body.maxY-screen.maxY,
                             width: screen.width, height: screen.height)
@@ -378,8 +378,8 @@ enum DevToolsTool: String {
         let docked = NSRect(x: bounds.maxX-inset-width, y: bounds.minY+inset, width: width, height: max(0, bounds.height-2*inset))
         panel.shadow.frame = docked.offsetBy(dx: room*(1-progress), dy: 0)
         panel.shadow.fill = theme.page; panel.clip.fill = theme.page
-        if let frontend = panel.frontend as? RCBrowserView, frontend.prefersDark?.boolValue != (theme == .dark) {
-            frontend.prefersDark = NSNumber(value: theme == .dark)
+        if let frontend = panel.frontend as? RCBrowserView, frontend.prefersDark?.boolValue != (theme.isDark) {
+            frontend.prefersDark = NSNumber(value: theme.isDark)
         }
         panel.shadow.refreshOutline()
         panel.clip.frame = panel.shadow.bounds

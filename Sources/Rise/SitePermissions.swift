@@ -31,8 +31,11 @@ enum SitePermission: String, CaseIterable {
     static let notificationDefaultKey = "Rise.NotificationPermission"
     private let preferences: UserDefaults
     private var decisions: [String: [String: String]]
-    init(preferences: UserDefaults) {
-        self.preferences = preferences
+    /// A private window's go by what's been decided, but what's decided there lasts only while it's
+    /// open: it isn't saved, nor told to Chrome's own profile.
+    private let remembers: Bool
+    init(preferences: UserDefaults, remembers: Bool = true) {
+        self.preferences = preferences; self.remembers = remembers
         decisions = preferences.dictionary(forKey: Self.preferenceKey) as? [String: [String: String]] ?? [:]
     }
     nonisolated static func origin(_ url: URL?) -> String? {
@@ -54,6 +57,7 @@ enum SitePermission: String, CaseIterable {
     }
     func set(_ value: SitePermission, for capability: SiteCapability, origin: String) {
         decisions[origin, default: [:]][capability.rawValue] = value.rawValue
+        guard remembers else { return }
         preferences.set(decisions, forKey: Self.preferenceKey)
         ChromiumEngine.setPermission(value, for: capability, origin: origin)
     }
@@ -72,12 +76,12 @@ enum SitePermission: String, CaseIterable {
     /// Forgets what the site was allowed or refused, so it's asked again; its other settings stay.
     func reset(origin: String) {
         guard var site = decisions[origin] else { return }
-        for capability in SiteCapability.allCases where site[capability.rawValue] != nil {
+        for capability in SiteCapability.allCases where remembers && site[capability.rawValue] != nil {
             ChromiumEngine.setPermission(.ask, for: capability, origin: origin)
         }
         SiteCapability.allCases.forEach { site.removeValue(forKey: $0.rawValue) }
         decisions[origin] = site.isEmpty ? nil : site
-        preferences.set(decisions, forKey: Self.preferenceKey)
+        if remembers { preferences.set(decisions, forKey: Self.preferenceKey) }
     }
     /// Every site's decision for each capability, by site.
     var decidedSites: [(origin: String, capability: SiteCapability, permission: SitePermission)] {
@@ -96,6 +100,6 @@ enum SitePermission: String, CaseIterable {
     }
     func setAutomaticPictureInPicture(_ allowed: Bool, origin: String) {
         decisions[origin, default: [:]]["automaticPictureInPicture"] = allowed ? "allow" : "block"
-        preferences.set(decisions, forKey: Self.preferenceKey)
+        if remembers { preferences.set(decisions, forKey: Self.preferenceKey) }
     }
 }

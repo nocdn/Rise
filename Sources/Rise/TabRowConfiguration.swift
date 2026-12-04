@@ -67,7 +67,7 @@ import RiseCore
             configuration.subtitle = Subtitle(text: request.project,
                 color: TabAppearance.repositoryColor(request.project, theme: theme),
                 highlightRange: NSRange(location: start, length: repository.length - start),
-                icon: state.flatMap { PullRequestStateIcon.image($0, forge: request.forge, dark: theme == .dark) })
+                icon: state.flatMap { PullRequestStateIcon.image($0, forge: request.forge, dark: theme.isDark) })
             configuration.pullRequestState = state
         }
         return configuration

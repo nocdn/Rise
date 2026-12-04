@@ -28,6 +28,7 @@ import AppKit
         let y = close.convert(NSPoint(x: 0, y: close.bounds.midY), to: toolbarHost).y
         let frame = NSRect(x: (x-14).rounded(), y: (y-14).rounded(), width: 28, height: 28)
         if plus.frame != frame { plus.frame = frame }
+        placePrivateBadge(before: frame.minX)
     }
 }
 

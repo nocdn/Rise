@@ -28,7 +28,7 @@ final class CalendarEventChip: NSButton {
     /// The event's colour, or the theme's accent for one without: blended into the card's
     /// surface, the fill lighter than the border.
     static func colors(_ theme: RiseTheme, panel: NSColor, color: UInt32?, hovered: Bool = false) -> (fill: NSColor, border: NSColor, text: NSColor) {
-        let dark = theme == .dark, base: CGFloat = dark ? 0.32 : 0.2, tint = color.map(NSColor.init(hex:)) ?? theme.accent
+        let dark = theme.isDark, base: CGFloat = dark ? 0.32 : 0.2, tint = color.map(NSColor.init(hex:)) ?? theme.accent
         let fill = panel.blended(withFraction: base+(hovered ? 0.08 : 0), of: tint) ?? tint
         let border = panel.blended(withFraction: dark ? 0.48 : 0.38, of: tint) ?? tint
         return (fill, border, dark ? NSColor.white.withAlphaComponent(0.92) : theme.text)
@@ -109,14 +109,14 @@ final class CalendarTimeline: FlippedView {
     func raiseNow() { [now, dot].forEach { $0.removeFromSuperview(); addSubview($0) } }
     func layoutNow() {
         now.isHidden = !Calendar.current.isDateInToday(midnight); dot.isHidden = now.isHidden
-        let color = theme == .dark ? NSColor.white : theme.selectedText
+        let color = theme.isDark ? NSColor.white : theme.selectedText
         now.layer?.backgroundColor = color.cgColor; dot.layer?.backgroundColor = color.cgColor
         let y = y(Date()).rounded()
         now.frame = NSRect(x: Self.labelWidth-4, y: y-0.75, width: bounds.width-Self.labelWidth+4-Self.trailing, height: 1.5)
         dot.frame = NSRect(x: Self.labelWidth-8, y: y-4, width: 8, height: 8)
     }
     override func draw(_ dirtyRect: NSRect) {
-        let line = theme.text.withAlphaComponent(theme == .dark ? 0.14 : 0.1)
+        let line = theme.text.withAlphaComponent(theme.isDark ? 0.14 : 0.1)
         let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: theme.muted]
         for hour in 0..<24 {
             let y = CGFloat(hour)*Self.hourHeight
@@ -178,7 +178,7 @@ final class CalendarTimeline: FlippedView {
     /// How near the top a pinch takes its top: as far below the page's top as the card is from the page's left.
     private var pinchTopLimit: CGFloat = 8
     private var highestTop: CGFloat { pinchedHeight > 0 ? pinchTopLimit : 8 }
-    private var background: NSColor { theme == .dark ? theme.popup : TabAppearance.selectedFill(theme) }
+    private var background: NSColor { theme.isDark ? theme.popup : TabAppearance.selectedFill(theme) }
 
     init() {
         super.init(frame: .zero)
@@ -324,12 +324,12 @@ final class CalendarTimeline: FlippedView {
         appearance = theme.appearance
         panel.fill = background; dayBody.fill = background
         navigation.fill = background; dayLabel.textColor = theme.text; todayButton.contentTintColor = theme.text
-        todayButton.baseColor = theme.text.withAlphaComponent(theme == .dark ? 0.1 : 0.06)
-        todayButton.hoverColor = theme.text.withAlphaComponent(theme == .dark ? 0.17 : 0.1)
+        todayButton.baseColor = theme.text.withAlphaComponent(theme.isDark ? 0.1 : 0.06)
+        todayButton.hoverColor = theme.text.withAlphaComponent(theme.isDark ? 0.17 : 0.1)
         todayButton.refreshHoverState()
         KeroLitEdge.apply(to: panel, theme: theme)
         timeline.theme = theme
-        divider.fill = theme.text.withAlphaComponent(theme == .dark ? 0.14 : 0.1)
+        divider.fill = theme.text.withAlphaComponent(theme.isDark ? 0.14 : 0.1)
         if switching { events = []; (chips+allDayChips).forEach { $0.removeFromSuperview() }; chips = []; allDayChips = [] }
         update(agenda)
         if appearing { height.settle(); navigationSlide.settle(); if !glides { top.settle() }; render() }

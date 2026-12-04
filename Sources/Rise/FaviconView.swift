@@ -24,7 +24,7 @@ final class FaviconView: NSImageView {
     func showEmptyPlaceholder(theme: RiseTheme) {
         image = nil
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        emptyPlaceholder.backgroundColor = NSColor(hex: theme == .dark ? 0x666666 : 0xD5D5D5).cgColor
+        emptyPlaceholder.backgroundColor = NSColor(hex: theme.isDark ? 0x666666 : 0xD5D5D5).cgColor
         emptyPlaceholder.isHidden = false
         CATransaction.commit()
         needsLayout = true

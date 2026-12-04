@@ -51,6 +51,8 @@ import AppKit
 
     func samplePlainBarColor() {
         guard !plainBarSampling, window?.occlusionState.contains(.visible) == true else { return }
+        // A window with no tab yet, as a new private window opens, has the theme's page colour.
+        if plainBarTabID == nil { navBar.setColor(theme.page, animated: false) }
         var pages: [(bar: PlainNavBar, tab: BrowserTab)] = []
         for (bar, tab) in allPageBarTabs {
             if tab.url != nil, tab.page is ChromiumPage { pages.append((bar, tab)) } else { bar.setColor(theme.page, animated: true) }

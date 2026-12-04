@@ -4,6 +4,8 @@ import AppKit
 /// page is read in a page kept offscreen, with the person's sessions, and described by the find
 /// bar's model in one paragraph. Kept for the launch; one that failed is tried again next time.
 @MainActor final class LinkSummaries {
+    /// A private window's: its pages are private too, carrying nothing to or from Rise's profile.
+    var isPrivate = false
     struct Entry {
         var summary = ""
         var phase = PullRequestSummaries.Phase.idle
@@ -114,7 +116,7 @@ import AppKit
     }
     private func hiddenPage() -> WebPage? {
         let page = self.page ?? {
-            let web = BrowserTab.makePage()
+            let web = BrowserTab.makePage(isPrivate: isPrivate)
             // Desktop-sized, so pages lay out as they would in a tab.
             let container = HiddenAccessibilityView(frame: NSRect(x: -20000, y: 0, width: 1280, height: 900))
             web.view.frame = container.bounds; container.addSubview(web.view)

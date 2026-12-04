@@ -16,16 +16,16 @@ class PopoverActionButton: ChromeButton {
         super.init(symbol: symbol, size: size*scale, title: title, action: action)
         if symbol == Self.shareSymbol { image = image?.raised(by: shareLift*scale) }
         contentTintColor = theme.text
-        baseColor = theme == .dark ? NSColor(hex: 0x3D3D3D) : .white.withAlphaComponent(0.75)
+        baseColor = theme.isDark ? NSColor(hex: 0x3D3D3D) : .white.withAlphaComponent(0.75)
         layer?.backgroundColor = baseColor.cgColor
         layer?.cornerRadius = 8*scale; layer?.cornerCurve = .continuous
         layer?.borderWidth = 0.65*scale
-        layer?.borderColor = (theme == .dark ? NSColor.white : NSColor.black).withAlphaComponent(theme == .dark ? 0.17 : 0.20).cgColor
+        layer?.borderColor = (theme.isDark ? NSColor.white : NSColor.black).withAlphaComponent(theme.isDark ? 0.17 : 0.20).cgColor
         clipsToBounds = false; layer?.masksToBounds = false
         layer?.shadowColor = NSColor.black.cgColor; layer?.shadowOpacity = 0.14
         layer?.shadowRadius = 1.5*scale; layer?.shadowOffset = NSSize(width: 0, height: -0.5*scale)
         // A shade off the resting bezel, rather than the tab list's much darker hover.
-        hoverColor = theme == .dark ? NSColor(hex: 0x464646) : NSColor(hex: 0xF1F0EF)
+        hoverColor = theme.isDark ? NSColor(hex: 0x464646) : NSColor(hex: 0xF1F0EF)
     }
     /// The same button with a word on it in place of a symbol, such as the capture popover's.
     convenience init(label text: String, scale: CGFloat = 1, title: String, theme: RiseTheme, action: @escaping () -> Void) {
@@ -189,7 +189,7 @@ final class SiteSettingRow: NSButton {
         icon.image = image ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 15*scale, weight: .semibold))
         icon.imageScaling = .scaleNone
         icon.contentTintColor = .white; icon.wantsLayer = true; icon.layer?.cornerRadius = 16*scale
-        icon.layer?.backgroundColor = NSColor(hex: active ? 0x915439 : theme == .dark ? 0x685957 : 0xD9C5BF).cgColor
+        icon.layer?.backgroundColor = NSColor(hex: active ? 0x915439 : theme.isDark ? 0x685957 : 0xD9C5BF).cgColor
         if let checked { state = checked ? .on : .off }
         [icon, name, detail].forEach(addSubview)
         setAccessibilityLabel(title); setAccessibilityValue(subtitle)
@@ -371,7 +371,7 @@ final class SiteOptionRow: NSButton {
             let permission = browser.sitePermissions.permission(capability, origin: origin)
             row(capability.title, "Access for this site", capability.tablerIcon, .value(permission.subtitle)) { [weak browser] in browser?.permissionSettingMenu(capability) }
         }
-        layoutKey = [theme == .dark ? "dark" : "light"] + view.subviews.compactMap { ($0 as? NSButton)?.toolTip ?? ($0 as? SiteOptionRow)?.name.stringValue }
+        layoutKey = [theme.isDark ? "dark" : "light"] + view.subviews.compactMap { ($0 as? NSButton)?.toolTip ?? ($0 as? SiteOptionRow)?.name.stringValue }
             + rows.keys.sorted() + ["\(y)"]
         // Ending on the extensions' buttons, it leaves as much below them as beside them.
         let bottom = (view.subviews.last as? PopoverActionButton).map { ($0.frame.maxY+quickActions[0].frame.minX).rounded() }
@@ -451,7 +451,7 @@ extension SiteCapability {
     /// Its colour in the prompt, deeper on light and brighter on dark: the camera green and the
     /// microphone orange, as macOS's own recording lights are, location blue and notifications red.
     func accent(_ theme: RiseTheme) -> NSColor {
-        let dark = theme == .dark
+        let dark = theme.isDark
         switch self {
         case .camera: return NSColor(hex: dark ? 0x4CD173 : 0x1A9E4B)
         case .microphone: return NSColor(hex: dark ? 0xFFA23A : 0xE07800)

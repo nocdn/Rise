@@ -105,7 +105,7 @@ struct HistoryListEntry {
         self.theme = theme; applyTheme()
     }
     private func applyTheme() {
-        let dark = theme == .dark
+        let dark = theme.isDark
         CATransaction.begin(); CATransaction.setDisableActions(true)
         // The sidebar's own colour, a touch lifted in Dark so it stands off a dark page; in Light,
         // the thin border Rise's cards wear, so it holds its shape on a white page.

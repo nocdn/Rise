@@ -112,7 +112,7 @@ final class SidebarShadowView: NSView {
         // Docked, the sidebar is the window's wash; over the page, it's solid.
         sidebar.fill = lift == 0 ? .clear : theme.background
         sidebar.layer?.cornerCurve = .continuous; sidebar.cornerRadius = radius
-        let dark = theme == .dark
+        let dark = theme.isDark
         sidebar.layer?.borderWidth = lift > 0 ? 0.5 : 0
         sidebar.layer?.borderColor = (dark ? NSColor.white : NSColor.black).withAlphaComponent((dark ? 0.1 : 0.08)*lift).cgColor
         // Floating, it covers the page and takes the clicks there.
