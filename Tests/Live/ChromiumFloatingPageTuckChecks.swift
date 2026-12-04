@@ -195,6 +195,14 @@ import RiseCore
         }
         check(doubleClick(x: pinched.width-12, y: pinched.height-15).map { !resize.routeClick($0) } == true,
               "The close button keeps its own click")
+        // Right to left, 4 points in: close, back to tab and sound, 28 square and 2 apart; the
+        // site-info button on the left. The caption between them, up to the bar's edges, resets.
+        for (x, name) in [(pinched.width-42, "back to tab button"), (pinched.width-72, "sound button"), (pinched.width-90, "sound button's left edge"), (18, "site-info button")] {
+            check(!FloatingPageResize.isResetArea(NSPoint(x: x, y: pinched.height-15), in: window), "A double-click on the \(name) leaves the size alone")
+        }
+        check(FloatingPageResize.isResetArea(NSPoint(x: pinched.width/2, y: pinched.height-2), in: window)
+              && FloatingPageResize.isResetArea(NSPoint(x: pinched.width-100, y: pinched.height-15), in: window),
+              "The caption resets the size up to the bar's top edge and right beside the sound button")
         guard let click = doubleClick(x: pinched.width/2, y: pinched.height-15) else { return }
         NSApp.postEvent(click, atStart: false)
         if let up = NSEvent.mouseEvent(with: .leftMouseUp, location: click.locationInWindow, modifierFlags: [], timestamp: 0,

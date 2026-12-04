@@ -129,6 +129,9 @@ import RiseCore
             case .fullscreen: onFullscreenChange?()
             case .progress: report(true)
             case .navigation, .audio: report(false)
+            case .muted(let muted):
+                guard muted != isAudioMuted else { return }
+                isAudioMuted = muted; report(false)
             }
         }
     }

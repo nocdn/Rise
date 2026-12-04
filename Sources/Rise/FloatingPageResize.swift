@@ -106,18 +106,32 @@ import AppKit
         guard let window = event.window else { return false }
         stop(window)
         guard event.clickCount == 2, canResize(window),
-              Self.isResetArea(event.locationInWindow, size: window.frame.size),
+              Self.isResetArea(event.locationInWindow, in: window),
               let original = openingSizes.object(forKey: window)?.sizeValue else { return false }
         resetSize(of: window, to: original)
         swallowMouseUp = true
         return true
     }
 
-    static func isResetArea(_ point: NSPoint, size: NSSize) -> Bool {
-        // Leave Chromium's site-info button and the camera, return and close
-        // controls alone. The URL and the bar beside it are the draggable caption.
-        point.x >= 36 && point.x < size.width-96 && point.y >= size.height-FloatingPageGestures.barHeight && point.y < size.height
+    /// The bar's draggable background, as Chromium classifies it: not its site-info, camera,
+    /// sound, back to tab or close buttons, wherever they sit and however many show.
+    static func isResetArea(_ point: NSPoint, in window: NSWindow) -> Bool {
+        guard let content = window.contentView else { return false }
+        // Chromium's content view hit-tests to nothing over the caption, and to itself over a
+        // button, the page or the window's resize border.
+        return isResetArea(point, size: window.frame.size) { content.hitTest(content.superview?.convert($0, from: nil) ?? $0) == nil }
     }
+
+    /// Whether `point` is on the bar where `isCaption` says so. Over the resize border the
+    /// point is asked about just inside it, so the bar's top and side edges count as what they border.
+    static func isResetArea(_ point: NSPoint, size: NSSize, isCaption: (NSPoint) -> Bool) -> Bool {
+        guard point.y >= size.height-FloatingPageGestures.barHeight, point.y < size.height else { return false }
+        return isCaption(NSPoint(x: min(max(point.x, resizeBorder), size.width-resizeBorder-1),
+                                 y: min(point.y, size.height-resizeBorder-1)))
+    }
+
+    /// Chromium's resize border inside the floating window (`kResizeBorder`).
+    private static let resizeBorder: CGFloat = 10
 
     static func resetFrame(size: NSSize, from current: NSRect, within area: NSRect) -> NSRect {
         let x = min(max(current.minX, area.minX), max(area.minX, area.maxX-size.width))

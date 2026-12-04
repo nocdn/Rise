@@ -371,9 +371,12 @@ enum RisePages {
         if now.back != before.back || now.forward != before.forward { onChange?(.navigation) }
         if now.progress != before.progress { onChange?(.progress) }
         if browserView.audible != audible { audible = browserView.audible; onChange?(.audio) }
+        if browserView.isAudioMuted != muted { muted = browserView.isAudioMuted; onChange?(.muted(muted)) }
         if browserView.fullscreen != (fullscreenWindow != nil) { followFullscreen() }
     }
     private var audible = false
+    /// As Rise last set it, or as the engine last reported it changed without Rise.
+    private var muted = false
 
     var url: URL? { hasLoaded ? RisePages.address(for: browserView.url) : nil }
     var title: String? { hasLoaded ? browserView.title : nil }
@@ -416,7 +419,10 @@ enum RisePages {
     func reload() { browserView.reload() }
     func reloadIgnoringCache() { browserView.reloadIgnoringCache() }
     func stopLoading() { browserView.stopLoading() }
-    @discardableResult func setAudioMuted(_ muted: Bool) -> Bool { browserView.setAudioMuted(muted); return true }
+    @discardableResult func setAudioMuted(_ muted: Bool) -> Bool {
+        // Set first, so the engine's report of it isn't taken for a change made elsewhere.
+        self.muted = muted; browserView.setAudioMuted(muted); return true
+    }
     /// Chromium's history is tagged, so a WebKit page's saved history is never handed to it.
     private static let stateTag = Data("RiseChromium1\0".utf8)
     /// What saving reads of the page: its engine state and history, kept between saves, as the

@@ -13,9 +13,16 @@ import XCTest
 
     func testResetUsesTheCaptionAndKeepsTheCurrentLocationWhenItFits() {
         let current = NSRect(x: 180, y: 200, width: 450, height: 300)
-        XCTAssertTrue(FloatingPageResize.isResetArea(NSPoint(x: 90, y: 280), size: current.size))
-        for point in [NSPoint(x: 20, y: 280), NSPoint(x: 370, y: 280), NSPoint(x: 430, y: 280), NSPoint(x: 90, y: 120)] {
-            XCTAssertFalse(FloatingPageResize.isResetArea(point, size: current.size))
+        // A bar with the caption from x 36 to 300 below its 10-point resize border, as Chromium
+        // would report it, and buttons around it.
+        var asked: [NSPoint] = []
+        func reset(_ point: NSPoint) -> Bool {
+            FloatingPageResize.isResetArea(point, size: current.size) { asked.append($0); return $0.x >= 36 && $0.x < 300 && $0.y < 290 }
+        }
+        for point in [NSPoint(x: 90, y: 280), NSPoint(x: 90, y: 299), NSPoint(x: 299, y: 270)] { XCTAssertTrue(reset(point)) }
+        XCTAssertEqual(asked[1], NSPoint(x: 90, y: 289), "Over the top resize border, the caption just below it is asked about")
+        for point in [NSPoint(x: 20, y: 280), NSPoint(x: 370, y: 280), NSPoint(x: 445, y: 299), NSPoint(x: 90, y: 120)] {
+            XCTAssertFalse(reset(point))
         }
         let screen = NSRect(x: 0, y: 0, width: 900, height: 720)
         XCTAssertEqual(FloatingPageResize.resetFrame(size: NSSize(width: 550, height: 350), from: current, within: screen),
