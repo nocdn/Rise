@@ -1,0 +1,678 @@
+diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
+--- a/chrome/browser/rise/rise_bridge.mm
++++ b/chrome/browser/rise/rise_bridge.mm
+@@ -1795,6 +1795,9 @@
+     }
+   }
+   void OnAudioStateChanged(bool audible) override { Changed(); }
++  // Muted or unmuted, by Rise or by the sound button of a picture-in-picture
++  // window the page opened, which Rise's tab then follows.
++  void DidUpdateAudioMutingState(bool muted) override { Changed(); }
+   void DidFinishNavigation(content::NavigationHandle* navigation) override {
+     if (!navigation->IsInPrimaryMainFrame() || navigation->IsSameDocument()) {
+       return;
+diff --git a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
+--- a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
++++ b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
+@@ -278,6 +278,18 @@
+   if (browser_view->GetIsPictureInPictureType()) {
+     const std::optional<blink::mojom::PictureInPictureWindowOptions>
+         pip_options = browser_view->GetDocumentPictureInPictureOptions();
++    // Rise's: the tab's sound, as its button in Rise's sidebar shows it.
++    sound_button_ = button_container_view_->AddChildView(
++        std::make_unique<rise_pip::SoundButton>(
++            rise_pip::ButtonCorners(/*top_left=*/false, /*top_right=*/false),
++            base::BindRepeating(
++                [](PictureInPictureBrowserFrameView* frame_view) {
++                  // The window's own page, not the opener's.
++                  return frame_view->GetBrowserView()->GetActiveWebContents();
++                },
++                base::Unretained(this))));
++    sound_button_->SetProperty(views::kMarginsKey,
++                               gfx::Insets::TLBR(0, 0, 0, 2));
+     if (!pip_options.has_value() || !pip_options->disallow_return_to_opener) {
+       // Rise's, with the floating video's arrows.
+       back_to_tab_button_ = button_container_view_->AddChildView(
+@@ -337,7 +349,8 @@
+   // paints the window-control buttons to layers so their opacity can be
+   // animated, and starts in the active state. Mirrors DocumentPipFrameView.
+   animation_controller_ = std::make_unique<PipTopBarAnimationController>(
+-      this, back_to_tab_button_, close_image_button_, content_setting_views_);
++      this, back_to_tab_button_, close_image_button_, content_setting_views_,
++      sound_button_);
+ 
+   if (browser_view->GetIsPictureInPictureType()) {
+     // If the window manager wants us to display an overlay, get it.  In
+@@ -470,7 +483,10 @@
+   // Allow interacting with the buttons.
+   if (GetLocationIconViewBounds().Contains(point) ||
+       GetBackToTabControlsBounds().Contains(point) ||
+-      GetCloseControlsBounds().Contains(point)) {
++      GetCloseControlsBounds().Contains(point) ||
++      (sound_button_ && ConvertTopBarControlViewBounds(sound_button_,
++                                                       button_container_view_)
++                            .Contains(point))) {
+     return HTCLIENT;
+   }
+ 
+@@ -509,6 +525,9 @@
+   // set, so that we can update the icon and title based on WebContents.
+   location_icon_view_->Update(/*suppress_animations=*/false);
+   window_title_->SetText(location_bar_model_->GetURLForDisplay());
++  if (sound_button_) {
++    sound_button_->SetTab(GetActiveWebContents());
++  }
+ }
+ 
+ // Minimum size refers to the minimum size for the window inner bounds.
+@@ -581,6 +600,9 @@
+   // update together and in sync with the display. Requires the Widget, so it
+   // is deferred from the ctor to here. Mirrors DocumentPipFrameView.
+   animation_controller_->SetUpAnimationContainer(GetWidget());
++  if (sound_button_) {
++    sound_button_->SetTab(GetActiveWebContents());
++  }
+ 
+   // TODO(crbug.com/40279642): Don't force dark mode once we support a
+   // light mode window.
+diff --git a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.h b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.h
+--- a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.h
++++ b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.h
+@@ -34,6 +34,10 @@
+ 
+ class PictureInPictureBoundsChangeAnimation;
+ class PictureInPictureTucker;
++
++namespace rise_pip {
++class SoundButton;
++}  // namespace rise_pip
+ 
+ namespace views {
+ class Label;
+@@ -271,6 +275,8 @@
+ 
+   raw_ptr<views::View> close_image_button_ = nullptr;
+   raw_ptr<views::View> back_to_tab_button_ = nullptr;
++  // Rise's sound button, left of the back to tab button.
++  raw_ptr<rise_pip::SoundButton> sound_button_ = nullptr;
+ 
+   base::ScopedObservation<views::Widget, views::WidgetObserver>
+       widget_observation_{this};
+diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.cc b/chrome/browser/ui/views/frame/rise_pip_top_bar.cc
+--- a/chrome/browser/ui/views/frame/rise_pip_top_bar.cc
++++ b/chrome/browser/ui/views/frame/rise_pip_top_bar.cc
+@@ -5,10 +5,15 @@
+ #include "chrome/browser/ui/views/frame/rise_pip_top_bar.h"
+ 
+ #include <algorithm>
++#include <cctype>
+ #include <cmath>
++#include <string>
++#include <string_view>
+ 
++#include "base/strings/string_number_conversions.h"
+ #include "cc/paint/paint_flags.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
++#include "content/public/browser/web_contents.h"
+ #include "third_party/skia/include/core/SkPath.h"
+ #include "third_party/skia/include/core/SkPathBuilder.h"
+ #include "third_party/skia/include/core/SkRRect.h"
+@@ -33,7 +38,6 @@
+ // macOS rounds the window's corners to 16 points.
+ constexpr float kWindowRadius = 16;
+ constexpr float kButtonRadius = 6;
+-constexpr float kPressedScale = 0.88f;
+ // The glyphs of the floating video's 30-point buttons, at this size.
+ constexpr float kGlyphPointSize = 11.5f;
+ constexpr float kGlyphScale = kGlyphPointSize / 13;
+@@ -42,9 +46,123 @@
+ constexpr float kCrossWidth = 1.9f * kGlyphScale;
+ constexpr float kArrowsSpread = 1.5f * kGlyphScale;
+ 
+-constexpr double kSpringStiffness = 520, kSpringDampingRatio = 0.6;
++constexpr double kSpringStiffness = 520;
+ constexpr base::TimeDelta kSpringDuration = base::Milliseconds(500);
+ 
++// The tab's sound button's, as TabAudioButton.swift draws it: Tabler's volume
++// and volume-off icons (MIT, Paweł Kuna) in a 24-unit box with 2-unit strokes,
++// drawn 16 points across, the slash on its own; shrinking to 0.86 while
++// pressed, the slash springing with a damping ratio of 0.8 and the speakers
++// crossfading in 0.12 seconds.
++constexpr char kSpeakerPath[] =
++    "M15 8a5 5 0 0 1 0 8m2.7-11a9 9 0 0 1 0 14M6 15H4a1 1 0 0 1-1-1v-4a1 1 0 "
++    "0 1 1-1h2l3.5-4.5A.8.8 0 0 1 11 5v14a.8.8 0 0 1-1.5.5z";
++constexpr char kGappedSpeakerPath[] =
++    "M15 8a5 5 0 0 1 1.912 4.934m-1.377 2.602A5 5 0 0 1 15 16m2.7-11a9 9 0 0 "
++    "1 2.362 11.086m-1.676 2.299A9 9 0 0 1 17.7 19M9.069 5.054L9.5 4.5A.8.8 0 "
++    "0 1 11 5v2m0 4v8a.8.8 0 0 1-1.5.5L6 15H4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h2"
++    "l1.294-1.664";
++constexpr SkPoint kSlashStart = {3, 3}, kSlashEnd = {21, 21};
++constexpr float kSoundGlyphSize = 16;
++constexpr float kSoundPressedScale = 0.86f;
++constexpr double kSlashDampingRatio = 0.8;
++constexpr base::TimeDelta kSpeakerFade = base::Milliseconds(120);
++
++// An SVG path's data, with the commands Tabler's icons use (M, L, H, V, A and
++// Z, upper case absolute and lower case relative); empty if it has others.
++SkPath ParsePath(std::string_view data) {
++  SkPathBuilder path;
++  size_t i = 0;
++  bool failed = false;
++  const auto skip = [&] {
++    while (i < data.size() && (data[i] == ' ' || data[i] == ',')) {
++      ++i;
++    }
++  };
++  // "2.7-11" is two numbers, as is ".8.8".
++  const auto number = [&]() -> float {
++    skip();
++    const bool negative = i < data.size() && data[i] == '-';
++    if (negative) {
++      ++i;
++    }
++    const size_t digits = i;
++    bool dot = false;
++    while (i < data.size() &&
++           (std::isdigit(static_cast<unsigned char>(data[i])) ||
++            (data[i] == '.' && !dot))) {
++      dot |= data[i] == '.';
++      ++i;
++    }
++    double value = 0;
++    // ".8" is 0.8.
++    if (i == digits ||
++        !base::StringToDouble("0" + std::string(data.substr(digits, i - digits)),
++                              &value)) {
++      failed = true;
++      return 0;
++    }
++    return static_cast<float>(negative ? -value : value);
++  };
++  SkPoint current = {0, 0}, contour = {0, 0};
++  char command = 0;
++  while (!failed) {
++    skip();
++    if (i >= data.size()) {
++      break;
++    }
++    if (std::isalpha(static_cast<unsigned char>(data[i]))) {
++      command = data[i++];
++    }
++    const bool relative = std::islower(static_cast<unsigned char>(command));
++    const SkPoint origin = relative ? current : SkPoint{0, 0};
++    switch (std::tolower(static_cast<unsigned char>(command))) {
++      case 'm': {
++        const float x = number(), y = number();
++        current = contour = {origin.x() + x, origin.y() + y};
++        path.moveTo(current);
++        // Further pairs after a move are lines.
++        command = relative ? 'l' : 'L';
++        break;
++      }
++      case 'l': {
++        const float x = number(), y = number();
++        current = {origin.x() + x, origin.y() + y};
++        path.lineTo(current);
++        break;
++      }
++      case 'h':
++        current.fX = origin.x() + number();
++        path.lineTo(current);
++        break;
++      case 'v':
++        current.fY = origin.y() + number();
++        path.lineTo(current);
++        break;
++      case 'a': {
++        const float rx = number(), ry = number(), rotation = number();
++        const bool large = number() != 0, sweep = number() != 0;
++        const float x = number(), y = number();
++        current = {origin.x() + x, origin.y() + y};
++        // SVG's sweep flag 1 is clockwise, in y-down coordinates as Skia's.
++        path.arcTo({rx, ry}, rotation,
++                   large ? SkPathBuilder::kLarge_ArcSize
++                         : SkPathBuilder::kSmall_ArcSize,
++                   sweep ? SkPathDirection::kCW : SkPathDirection::kCCW,
++                   current);
++        break;
++      }
++      case 'z':
++        path.close();
++        current = contour;
++        break;
++      default:
++        failed = true;
++    }
++  }
++  return failed ? SkPath() : path.detach();
++}
++
+ SkColor Foreground(const views::View& view) {
+   return view.GetColorProvider()->GetColor(kColorPipWindowForeground);
+ }
+@@ -63,11 +181,15 @@
+ 
+ Motion::~Motion() = default;
+ 
+-void Motion::SpringTo(float target) {
++void Motion::SpringTo(float target, double damping_ratio) {
++  damping_ratio_ = damping_ratio;
+   Start(target, /*spring=*/true, kSpringDuration);
+ }
+ 
+-void Motion::EaseTo(float target, base::TimeDelta duration) {
++void Motion::EaseTo(float target,
++                    base::TimeDelta duration,
++                    gfx::Tween::Type tween) {
++  tween_ = tween;
+   Start(target, /*spring=*/false, duration);
+ }
+ 
+@@ -76,7 +198,8 @@
+   from_ = value_;
+   to_ = target;
+   spring_ = spring;
+-  if (gfx::Animation::PrefersReducedMotion() || from_ == to_) {
++  if (gfx::Animation::PrefersReducedMotion() || from_ == to_ ||
++      duration.is_zero()) {
+     value_ = to_;
+     on_step_.Run();
+     return;
+@@ -93,24 +216,26 @@
+     // The step response of an underdamped spring starting at rest.
+     const double t = progress * kSpringDuration.InSecondsF();
+     const double omega = std::sqrt(kSpringStiffness);
+-    const double decay = kSpringDampingRatio * omega;
++    const double decay = damping_ratio_ * omega;
+     const double damped =
+-        omega * std::sqrt(1 - kSpringDampingRatio * kSpringDampingRatio);
++        omega * std::sqrt(1 - damping_ratio_ * damping_ratio_);
+     const double remaining =
+         std::exp(-decay * t) *
+         (std::cos(damped * t) + decay / damped * std::sin(damped * t));
+     value_ = to_ + (from_ - to_) * remaining;
+   } else {
+     value_ = gfx::Tween::FloatValueBetween(
+-        gfx::Tween::CalculateValue(gfx::Tween::EASE_OUT, progress), from_, to_);
++        gfx::Tween::CalculateValue(tween_, progress), from_, to_);
+   }
+   on_step_.Run();
+ }
+ 
+ ButtonStyle::ButtonStyle(views::Button& button,
+-                         const gfx::RoundedCornersF& corners)
++                         const gfx::RoundedCornersF& corners,
++                         float pressed_scale)
+     : button_(button),
+       corners_(corners),
++      pressed_scale_(pressed_scale),
+       scale_(1, base::BindRepeating(&ButtonStyle::ApplyScale,
+                                     base::Unretained(this))) {
+   // The background replaces the ink drop, which fades in.
+@@ -149,7 +274,7 @@
+   }
+   pressed_ = pressed;
+   if (pressed) {
+-    scale_.EaseTo(kPressedScale, base::Milliseconds(80));
++    scale_.EaseTo(pressed_scale_, base::Milliseconds(80));
+   } else {
+     scale_.SpringTo(1);
+   }
+@@ -350,6 +475,121 @@
+ }
+ 
+ BEGIN_METADATA(GlyphButton)
++END_METADATA
++
++SoundButton::SoundButton(
++    const gfx::RoundedCornersF& corners,
++    base::RepeatingCallback<content::WebContents*()> window_contents)
++    : views::Button(base::BindRepeating(&SoundButton::Toggle,
++                                        base::Unretained(this))),
++      style_(*this, corners, kSoundPressedScale),
++      window_contents_(std::move(window_contents)),
++      slash_(0, base::BindRepeating(&views::View::SchedulePaint,
++                                    base::Unretained(this))),
++      speaker_(1, base::BindRepeating(&views::View::SchedulePaint,
++                                      base::Unretained(this))),
++      whole_speaker_path_(ParsePath(kSpeakerPath)),
++      gapped_speaker_path_(ParsePath(kGappedSpeakerPath)) {
++  SetInstallFocusRingOnFocus(true);
++  Show(/*muted=*/false, /*animated=*/false);
++}
++
++SoundButton::~SoundButton() = default;
++
++void SoundButton::SetTab(content::WebContents* tab) {
++  if (tab != web_contents()) {
++    Observe(tab);
++    Show(tab && tab->IsAudioMuted(), /*animated=*/false);
++  }
++  // The window's own page may have come since.
++  if (tab) {
++    DidUpdateAudioMutingState(tab->IsAudioMuted());
++  }
++}
++
++gfx::Size SoundButton::CalculatePreferredSize(
++    const views::SizeBounds& available_size) const {
++  return gfx::Size(kButtonSize, kButtonSize);
++}
++
++void SoundButton::OnPaintBackground(gfx::Canvas* canvas) {
++  style_.PaintBackground(canvas);
++}
++
++void SoundButton::PaintButtonContents(gfx::Canvas* canvas) {
++  const gfx::PointF center = gfx::RectF(GetLocalBounds()).CenterPoint();
++  gfx::ScopedCanvas scoped(canvas);
++  canvas->sk_canvas()->translate(center.x() - kSoundGlyphSize / 2,
++                                 center.y() - kSoundGlyphSize / 2);
++  canvas->sk_canvas()->scale(kSoundGlyphSize / 24, kSoundGlyphSize / 24);
++  const SkColor color = Foreground(*this);
++  cc::PaintFlags flags;
++  flags.setAntiAlias(true);
++  flags.setStyle(cc::PaintFlags::kStroke_Style);
++  flags.setStrokeCap(cc::PaintFlags::kRound_Cap);
++  flags.setStrokeJoin(cc::PaintFlags::kRound_Join);
++  flags.setStrokeWidth(2);
++  const auto draw = [&](const SkPath& path, float opacity) {
++    if (opacity <= 0) {
++      return;
++    }
++    flags.setColor(SkColorSetA(
++        color, static_cast<U8CPU>(
++                   std::lround(SkColorGetA(color) * std::min(opacity, 1.f)))));
++    canvas->DrawPath(path, flags);
++  };
++  draw(whole_speaker_path_, speaker_.value());
++  draw(gapped_speaker_path_, 1 - speaker_.value());
++  // Drawn from its top left end to the bottom right, as far as it reaches; at
++  // no length its round caps would still leave a dot.
++  const float reach = std::clamp(slash_.value(), 0.f, 1.f);
++  if (reach > 0.001f) {
++    SkPathBuilder slash;
++    slash.moveTo(kSlashStart)
++        .lineTo(kSlashStart + (kSlashEnd - kSlashStart) * reach);
++    draw(slash.detach(), 1);
++  }
++}
++
++void SoundButton::DidUpdateAudioMutingState(bool muted) {
++  Show(muted, /*animated=*/true);
++  // Meet and others move their media into the window's own page.
++  content::WebContents* window = window_contents_.Run();
++  if (window && window != web_contents() && window->IsAudioMuted() != muted) {
++    window->SetAudioMuted(muted);
++  }
++}
++
++void SoundButton::WebContentsDestroyed() {
++  Observe(nullptr);
++}
++
++void SoundButton::Toggle() {
++  if (content::WebContents* tab = web_contents()) {
++    // Tells this button, the window's page and Rise's tab, which follow it.
++    tab->SetAudioMuted(!tab->IsAudioMuted());
++  }
++}
++
++void SoundButton::Show(bool muted, bool animated) {
++  const std::u16string title = muted ? u"Unmute tab" : u"Mute tab";
++  SetTooltipText(title);
++  GetViewAccessibility().SetName(title);
++  if (muted == muted_) {
++    return;
++  }
++  muted_ = muted;
++  if (animated) {
++    // Down across the speaker, or back up.
++    slash_.SpringTo(muted ? 1 : 0, kSlashDampingRatio);
++    speaker_.EaseTo(muted ? 0 : 1, kSpeakerFade, gfx::Tween::LINEAR);
++  } else {
++    slash_.EaseTo(muted ? 1 : 0, base::TimeDelta());
++    speaker_.EaseTo(muted ? 0 : 1, base::TimeDelta());
++  }
++}
++
++BEGIN_METADATA(SoundButton)
+ END_METADATA
+ 
+ }  // namespace rise_pip
+diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.h b/chrome/browser/ui/views/frame/rise_pip_top_bar.h
+--- a/chrome/browser/ui/views/frame/rise_pip_top_bar.h
++++ b/chrome/browser/ui/views/frame/rise_pip_top_bar.h
+@@ -10,10 +10,14 @@
+ #include "base/callback_list.h"
+ #include "base/functional/callback.h"
+ #include "base/memory/raw_ref.h"
++#include "base/scoped_observation.h"
+ #include "chrome/browser/ui/views/location_bar/content_setting_image_view.h"
+ #include "chrome/browser/ui/views/location_bar/location_icon_view.h"
+ #include "ui/gfx/animation/animation_delegate.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "third_party/skia/include/core/SkPath.h"
+ #include "ui/gfx/animation/linear_animation.h"
++#include "ui/gfx/animation/tween.h"
+ #include "ui/gfx/geometry/rounded_corners_f.h"
+ #include "ui/gfx/image/image_skia.h"
+ #include "ui/gfx/native_ui_types.h"
+@@ -42,14 +46,17 @@
+ gfx::RoundedCornersF ButtonCorners(bool top_left, bool top_right);
+ 
+ // A value moving to its target the way Rise's buttons move: an underdamped
+-// spring (stiffness 520, damping ratio 0.6), or a quick ease-out.
++// spring (stiffness 520, damping ratio 0.6 unless another is given), or a
++// quick ease-out.
+ class Motion : public gfx::AnimationDelegate {
+  public:
+   Motion(float value, base::RepeatingClosure on_step);
+   ~Motion() override;
+ 
+-  void SpringTo(float target);
+-  void EaseTo(float target, base::TimeDelta duration);
++  void SpringTo(float target, double damping_ratio = 0.6);
++  void EaseTo(float target,
++              base::TimeDelta duration,
++              gfx::Tween::Type tween = gfx::Tween::EASE_OUT);
+   float value() const { return value_; }
+ 
+  private:
+@@ -61,6 +68,8 @@
+   base::RepeatingClosure on_step_;
+   float from_ = 0, to_ = 0, value_ = 0;
+   bool spring_ = false;
++  double damping_ratio_ = 0.6;
++  gfx::Tween::Type tween_ = gfx::Tween::EASE_OUT;
+ };
+ 
+ // Rise's background and press for one of the bar's buttons: the background
+@@ -68,7 +77,10 @@
+ // shrinks a touch while pressed and springs back on release.
+ class ButtonStyle {
+  public:
+-  ButtonStyle(views::Button& button, const gfx::RoundedCornersF& corners);
++  // `pressed_scale` is how far the button shrinks while pressed.
++  ButtonStyle(views::Button& button,
++              const gfx::RoundedCornersF& corners,
++              float pressed_scale = 0.88f);
+   ~ButtonStyle();
+ 
+   void PaintBackground(gfx::Canvas* canvas) const;
+@@ -79,6 +91,7 @@
+ 
+   const raw_ref<views::Button> button_;
+   const gfx::RoundedCornersF corners_;
++  const float pressed_scale_;
+   bool pressed_ = false;
+   Motion scale_;
+   base::CallbackListSubscription state_subscription_;
+@@ -158,6 +171,46 @@
+   gfx::ImageSkia arrows_;
+ };
+ 
++// The tab's sound, as Rise's sidebar shows it for a tab playing sound
++// (TabAudioButton.swift): Tabler's speaker, which a press mutes or unmutes,
++// the slash drawing down across it with a quick spring, or back up, and the
++// button shrinking as the tab's does while pressed. It shows and changes the
++// opener's muting, which Rise's tab follows (and the tab's button changes it
++// here too), and keeps the window's own page muted alike.
++class SoundButton : public views::Button, public content::WebContentsObserver {
++  METADATA_HEADER(SoundButton, views::Button)
++
++ public:
++  SoundButton(const gfx::RoundedCornersF& corners,
++              base::RepeatingCallback<content::WebContents*()> window_contents);
++  ~SoundButton() override;
++
++  // The tab whose sound this is, when the window has one.
++  void SetTab(content::WebContents* tab);
++
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override;
++  void OnPaintBackground(gfx::Canvas* canvas) override;
++  void PaintButtonContents(gfx::Canvas* canvas) override;
++
++  // content::WebContentsObserver:
++  void DidUpdateAudioMutingState(bool muted) override;
++  void WebContentsDestroyed() override;
++
++ private:
++  void Toggle();
++  void Show(bool muted, bool animated);
++
++  ButtonStyle style_;
++  base::RepeatingCallback<content::WebContents*()> window_contents_;
++  bool muted_ = false;
++  // How far the slash reaches across, and how much the whole speaker shows
++  // rather than the one with gaps for the slash.
++  Motion slash_;
++  Motion speaker_;
++  SkPath whole_speaker_path_, gapped_speaker_path_, slash_path_;
++};
++
+ // Tells Rise the window is about to show and fade in, so Rise can spring it in
+ // from its first frame ("RisePictureInPictureWillShow", posted with the
+ // NSWindow).
+diff --git a/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_controller.cc b/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_controller.cc
+--- a/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_controller.cc
++++ b/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_controller.cc
+@@ -59,10 +59,12 @@
+     views::View* back_to_tab_button,
+     views::View* close_button,
+     std::vector<raw_ptr<ContentSettingImageView, VectorExperimental>>
+-        content_setting_views)
++        content_setting_views,
++    views::View* sound_button)
+     : delegate_(CHECK_DEREF(delegate)),
+       back_to_tab_button_(back_to_tab_button),
+       close_image_button_(CHECK_DEREF(close_button)),
++      sound_button_(sound_button),
+       content_setting_views_(std::move(content_setting_views)),
+       top_bar_color_animation_(this),
+       move_camera_button_to_left_animation_(kCameraSpringDuration,
+@@ -112,6 +114,10 @@
+   }
+   close_image_button_->SetPaintToLayer();
+   close_image_button_->layer()->SetFillsBoundsOpaquely(false);
++  if (sound_button_) {
++    sound_button_->SetPaintToLayer();
++    sound_button_->layer()->SetFillsBoundsOpaquely(false);
++  }
+ 
+   // Configure the top-bar animations, mirroring
+   // PictureInPictureBrowserFrameView. Start in the active state (1.0) because
+@@ -338,6 +344,10 @@
+     if (back_to_tab_button_) {
+       close_and_back_to_tab_button_combined_widths +=
+           back_to_tab_button_->width() + 2;
++    }
++    if (sound_button_) {
++      close_and_back_to_tab_button_combined_widths +=
++          sound_button_->width() + 2;
+     }
+     for (ContentSettingImageView* view : content_setting_views_) {
+       view->SetX(std::round(camera_offset_ *
+@@ -354,10 +364,8 @@
+     if (animation == &hide_all_buttons_animation_) {
+       animation_current_value = 1.0 - animation_current_value;
+     }
+-    if (back_to_tab_button_) {
+-      back_to_tab_button_->layer()->SetOpacity(animation_current_value);
+-    }
+-    close_image_button_->layer()->SetOpacity(animation_current_value);
++    SetBackToTabOpacity(animation_current_value);
++    SetCloseOpacity(animation_current_value);
+     return;
+   }
+ 
+@@ -371,11 +379,28 @@
+   if (animation == &show_back_to_tab_button_animation_ ||
+       animation == &hide_back_to_tab_button_animation_) {
+     CHECK(back_to_tab_button_);
+-    back_to_tab_button_->layer()->SetOpacity(animation->GetCurrentValue());
++    SetBackToTabOpacity(animation->GetCurrentValue());
+     return;
+   }
+ 
+   CHECK(animation == &show_close_button_animation_ ||
+         animation == &hide_close_button_animation_);
+-  close_image_button_->layer()->SetOpacity(animation->GetCurrentValue());
++  SetCloseOpacity(animation->GetCurrentValue());
+ }
++
++void PipTopBarAnimationController::SetBackToTabOpacity(float opacity) {
++  if (!back_to_tab_button_) {
++    return;
++  }
++  back_to_tab_button_->layer()->SetOpacity(opacity);
++  if (sound_button_) {
++    sound_button_->layer()->SetOpacity(opacity);
++  }
++}
++
++void PipTopBarAnimationController::SetCloseOpacity(float opacity) {
++  close_image_button_->layer()->SetOpacity(opacity);
++  if (sound_button_ && !back_to_tab_button_) {
++    sound_button_->layer()->SetOpacity(opacity);
++  }
++}
+diff --git a/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_controller.h b/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_controller.h
+--- a/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_controller.h
++++ b/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_controller.h
+@@ -56,13 +56,16 @@
+   // `back_to_tab_button` may be null (when the PiP disallows returning to the
+   // opener). `content_setting_views` is copied into this controller (it just
+   // holds pointers, so copying is cheap). Both window-control buttons are
+-  // painted to layers here so their opacity can be animated.
++  // painted to layers here so their opacity can be animated. Rise's
++  // `sound_button`, left of them and may be null, fades as the back to tab
++  // button does (the close button when there's none).
+   PipTopBarAnimationController(
+       Delegate* delegate,
+       views::View* back_to_tab_button,
+       views::View* close_button,
+       std::vector<raw_ptr<ContentSettingImageView, VectorExperimental>>
+-          content_setting_views);
++          content_setting_views,
++      views::View* sound_button = nullptr);
+   PipTopBarAnimationController(const PipTopBarAnimationController&) = delete;
+   PipTopBarAnimationController& operator=(const PipTopBarAnimationController&) =
+       delete;
+@@ -105,9 +108,15 @@
+   // Returns true if any camera/microphone content-setting icon is visible.
+   bool HasAnyVisibleContentSettingViews() const;
+ 
++  // Sets the opacity of the back to tab button, or of the close button, and
++  // of the sound button, which fades with it.
++  void SetBackToTabOpacity(float opacity);
++  void SetCloseOpacity(float opacity);
++
+   const raw_ref<Delegate> delegate_;
+   const raw_ptr<views::View> back_to_tab_button_;  // May be null.
+   const raw_ref<views::View> close_image_button_;
++  const raw_ptr<views::View> sound_button_;  // May be null.
+   const std::vector<raw_ptr<ContentSettingImageView, VectorExperimental>>
+       content_setting_views_;
+ 

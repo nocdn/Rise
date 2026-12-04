@@ -1,4 +1,5 @@
 import AppKit
+import RiseCore
 
 /// The one inline answer follows the focused search row, even when suggestions are refreshed.
 /// Hovering the answer names its source.

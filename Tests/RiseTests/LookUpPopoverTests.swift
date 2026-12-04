@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+import RiseCore
 @testable import Rise
 
 @MainActor final class LookUpPopoverTests: XCTestCase {

@@ -98,6 +98,10 @@ final class SearchPanel: UIView, UITextFieldDelegate {
         return client
     }
     private var rows: [AddressSuggestionRow] = []
+    /// What each row shows, in order.
+    private var rowCandidates: [AddressCandidate] = []
+    /// "… age" searches' answers, shared by the rows and the field.
+    let ages = AgeLookups()
     let list = SuggestionList()
     var resultRows: [AddressSuggestionRow] { (offeredSite == nil ? [] : [siteRow])+rows }
     var isScrollable: Bool { list.contentSize.height > list.bounds.height+0.5 }
@@ -206,6 +210,10 @@ final class SearchPanel: UIView, UITextFieldDelegate {
             guard let self, active, query == text, siteSearch == nil, field.markedTextRange == nil else { return }
             refresh()
         }
+        ages.onChange = { [weak self] _ in
+            guard let self, active, siteSearch == nil else { return }
+            updateAnswers()
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -259,6 +267,7 @@ final class SearchPanel: UIView, UITextFieldDelegate {
         privateButton.isHidden = false
         updatePrivateButton()
         opening += 1; active = true; changingText = false; stopTranscribing()
+        prepareDefinitions()
         siteSearch = nil; previousSearch = nil; currentAddress = nil; completionPrefix = nil; field.inlineCompletion = nil; query = ""; field.text = ""
         showPlaceholder()
         list.setContentOffset(.zero, animated: false)
@@ -305,6 +314,7 @@ final class SearchPanel: UIView, UITextFieldDelegate {
         backgroundSelection = nil
         privateButton.isHidden = true
         remote.cancel(); opening += 1; active = true; changingText = false; stopTranscribing()
+        prepareDefinitions()
         siteSearch = nil; previousSearch = nil; completionPrefix = nil; field.inlineCompletion = nil; currentAddress = url
         showPlaceholder()
         editingAddress = address; addSubview(address); field.text = url?.absoluteString ?? ""; query = field.text ?? ""
@@ -333,6 +343,7 @@ final class SearchPanel: UIView, UITextFieldDelegate {
         backgroundSelection = nil
         previousSearch = nil
         active = false; remote.cancel(); opening += 1; stopTranscribing(); _ = field.resignFirstResponder()
+        field.showAge(nil, for: nil)
         privateRemote = nil
     }
     /// Late icons, learned templates and remote results never replace the person's text/selection.
@@ -417,6 +428,45 @@ final class SearchPanel: UIView, UITextFieldDelegate {
         let visible = candidates.filter { !$0.isAutofill && !($0.isTypedAction && $0.symbol == "magnifyingglass") }
         suggestions = visible.map(\.title)
         renderRows(Array(visible.prefix(Self.maximumSuggestions-(offeredSite == nil ? 0 : 1))))
+        updateAnswers()
+    }
+    private func prepareDefinitions() {
+        WordNetDefinitions.shared.prepare { [weak self] in self?.refresh() }
+    }
+    /// A "… meaning" search's row shows the word's definition under it, and a "… age" search's its
+    /// person's age after it. The typed words show an age when no row does, so typing the last
+    /// letter of a suggested "… age" carries its answer, or the request for it, into the field.
+    private func updateAnswers() {
+        var shownAges = Set<String>()
+        let answers = zip(rows, rowCandidates).map { $1.symbol == "magnifyingglass" ? AddressQuickAnswer($1.title) : nil }
+        // One definition shows once, under the shortest of the rows it's for: "infamous meaning"
+        // rather than "infamous meaning in english" too.
+        var definitions: [String?] = answers.map {
+            if case .definition(let term)? = $0 { WordNetDefinitions.shared.definition(for: term) } else { nil }
+        }
+        for (index, definition) in definitions.enumerated() {
+            guard let definition else { continue }
+            let same = definitions.indices.filter { definitions[$0] == definition }
+            let kept = same.min { rowCandidates[$0].title.count < rowCandidates[$1].title.count } ?? index
+            for other in same where other != kept { definitions[other] = nil }
+        }
+        for (index, (row, answer)) in zip(rows, answers).enumerated() {
+            switch answer {
+            case .definition:
+                row.showDefinition(definitions[index]); row.showAge(nil, for: nil)
+            case .age(let name):
+                ages.start(name); shownAges.insert(name)
+                row.showDefinition(nil); row.showAge(ages.state(for: name), for: name)
+            default:
+                row.showDefinition(nil); row.showAge(nil, for: nil)
+            }
+        }
+        if field.markedTextRange == nil, case .age(let name)? = AddressQuickAnswer(query), !shownAges.contains(name) {
+            ages.start(name)
+            field.showAge(ages.state(for: name), for: name)
+        } else {
+            field.showAge(nil, for: nil)
+        }
     }
     private func image(for url: URL?, fetch: Bool = true) -> UIImage? {
         guard let url else { return nil }
@@ -454,6 +504,7 @@ final class SearchPanel: UIView, UITextFieldDelegate {
         field.textContentType = isPrivateBrowsing ? nil : .URL
     }
     private func renderRows(_ values: [AddressCandidate]) {
+        rowCandidates = values
         while rows.count > values.count { rows.removeLast().removeFromSuperview() }
         while rows.count < values.count { let row = AddressSuggestionRow(); rows.append(row); list.addSubview(row) }
         for (row, value) in zip(rows, values) {
@@ -632,6 +683,8 @@ final class SearchField: UITextField {
     private let completionClip = UIView()
     private let completionLabel = UILabel()
     private var completionTint: UIColor?
+    /// An age search's spinner or answer, after the typed words, when no suggestion shows it.
+    let age = AgeAccessory()
     /// The full completed address. `text` always remains exactly what the person typed.
     var inlineCompletion: String? {
         didSet {
@@ -661,10 +714,28 @@ final class SearchField: UITextField {
         completionLabel.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.18)
         completionClip.addSubview(completionLabel)
         addSubview(completionClip)
+        addSubview(age)
+    }
+    /// Shows an age search's spinner or answer after the words, or none.
+    func showAge(_ state: AgeLookups.State?, for name: String?) {
+        age.show(state, for: name)
+        accessibilityValue = age.accessibilityText
+        setNeedsLayout(); layoutIfNeeded()
+    }
+    private func layoutAge() {
+        let rect = super.editingRect(forBounds: bounds)
+        let font = font ?? UIFont.systemFont(ofSize: 17)
+        let typed = ((inlineCompletion ?? text ?? "") as NSString).size(withAttributes: [.font: font]).width
+        let width = max(age.width, AgeAccessory.spinnerSide), height = ceil(font.lineHeight)
+        age.font = .systemFont(ofSize: font.pointSize, weight: .regular)
+        age.frame = CGRect(x: rect.minX+ceil(typed)+AgeAccessory.gap, y: rect.midY-height/2, width: width, height: height)
+        // Words too long for the field scroll; the answer would cover them.
+        age.isHidden = age.frame.maxX > rect.maxX
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layoutSubviews() {
         super.layoutSubviews()
+        layoutAge()
         guard let completed = inlineCompletion, let text, completed.hasPrefix(text), completed.count > text.count else {
             completionClip.isHidden = true; return
         }

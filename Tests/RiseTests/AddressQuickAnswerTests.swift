@@ -1,4 +1,5 @@
 import AppKit
+import RiseCore
 import XCTest
 @testable import Rise
 

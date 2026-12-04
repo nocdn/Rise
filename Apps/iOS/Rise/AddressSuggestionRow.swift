@@ -9,6 +9,10 @@ final class AddressSuggestionRow: UIButton {
     private let missingFavicon = FaviconView()
     let titleLabelView = UILabel()
     let addressLabel = UILabel()
+    /// A "… meaning" search's definition, under it, smaller and lighter.
+    let definitionLabel = UILabel()
+    /// A "… age" search's answer, after its words.
+    let age = AgeAccessory()
     let fillButton = UIButton(type: .custom)
     let fillGlyph = UIImageView(image: SearchPanel.fillIcon)
     private var iconSide: CGFloat = 22
@@ -34,12 +38,14 @@ final class AddressSuggestionRow: UIButton {
         titleLabelView.textColor = .label
         addressLabel.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .systemFont(ofSize: 12, weight: .medium))
         addressLabel.textColor = UIColor { $0.userInterfaceStyle == .dark ? .secondaryLabel : UIColor(white: 0.42, alpha: 1) }
-        for label in [titleLabelView, addressLabel] {
+        definitionLabel.font = Self.definitionFont
+        definitionLabel.textColor = Self.definitionInk
+        for label in [titleLabelView, addressLabel, definitionLabel] {
             label.adjustsFontForContentSizeCategory = true; label.lineBreakMode = .byTruncatingTail
         }
         pressBackground.layer.cornerRadius = SearchPanel.cornerRadius
         pressBackground.layer.cornerCurve = .continuous
-        [pressBackground, icon, titleLabelView, addressLabel].forEach { $0.isUserInteractionEnabled = false; addSubview($0) }
+        [pressBackground, icon, titleLabelView, addressLabel, definitionLabel, age].forEach { $0.isUserInteractionEnabled = false; addSubview($0) }
         fillGlyph.isUserInteractionEnabled = false
         fillGlyph.tintColor = SearchPanel.iconColor
         fillButton.addSubview(fillGlyph)
@@ -53,6 +59,27 @@ final class AddressSuggestionRow: UIButton {
         addAction(UIAction { [weak self] _ in self?.choose?() }, for: .primaryActionTriggered)
     }
     required init?(coder: NSCoder) { fatalError() }
+    static var definitionFont: UIFont { UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .systemFont(ofSize: 13, weight: .regular)) }
+    static let definitionInk = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.5) : UIColor(white: 0, alpha: 0.45) }
+
+    /// Shows a definition under the title, the two centred in the row together, or none.
+    func showDefinition(_ text: String?) {
+        guard definitionLabel.text != text else { return }
+        definitionLabel.text = text
+        definitionLabel.isHidden = text == nil
+        updateAnswerAccessibility()
+        setNeedsLayout()
+    }
+    /// Shows an age search's spinner or answer after its words, or none.
+    func showAge(_ state: AgeLookups.State?, for name: String?) {
+        let width = age.width
+        age.show(state, for: name)
+        updateAnswerAccessibility()
+        if age.width != width { setNeedsLayout(); layoutIfNeeded() }
+    }
+    private func updateAnswerAccessibility() {
+        accessibilityValue = definitionLabel.text ?? age.accessibilityText
+    }
     private func updateFillAccessibility() {
         accessibilityCustomActions = showsFillButton ? [UIAccessibilityCustomAction(name: "Fill in search field") { [weak self] _ in
             guard let self, let fill else { return false }
@@ -85,6 +112,7 @@ final class AddressSuggestionRow: UIButton {
         let title = NSMutableAttributedString(string: site.assistant == nil ? "Search in " : "Ask ", attributes: [.font: font, .foregroundColor: UIColor.label])
         title.append(NSAttributedString(string: site.name, attributes: [.font: font, .foregroundColor: color ?? UIColor.label]))
         titleLabelView.attributedText = title; addressLabel.text = nil
+        showDefinition(nil); showAge(nil, for: nil)
         fillGlyph.image = SearchPanel.searchIcon
         fillGlyphOffset = -2
         addressLabel.isHidden = true
@@ -113,9 +141,19 @@ final class AddressSuggestionRow: UIButton {
                                  width: glyphSide, height: glyphSide)
         let x = SearchPanel.rowIndent+22+8
         let width = max(0, bounds.width-(showsFillButton ? 44 : SearchPanel.rowIndent)-x)
-        if !Self.showsURLSubtitles || (addressLabel.text ?? "").isEmpty {
+        // An age follows the words, which give up their room for it.
+        let ageWidth = age.width
+        let titleWidth = ageWidth > 0 ? min(ceil(titleLabelView.intrinsicContentSize.width), max(0, width-ageWidth-AgeAccessory.gap)) : width
+        if definitionLabel.text != nil {
+            // The title rises so it and the definition under it are centred in the row together.
+            let titleHeight = ceil(titleLabelView.font.lineHeight), definitionHeight = ceil(definitionLabel.font.lineHeight)
+            let top = ((bounds.height-titleHeight-1-definitionHeight)/2).rounded()
+            titleLabelView.frame = CGRect(x: x, y: top, width: titleWidth, height: titleHeight)
+            definitionLabel.frame = CGRect(x: x, y: top+titleHeight+1, width: width, height: definitionHeight)
+            addressLabel.frame = .zero
+        } else if !Self.showsURLSubtitles || (addressLabel.text ?? "").isEmpty {
             let height = min(bounds.height, titleLabelView.font.lineHeight.rounded(.up))
-            titleLabelView.frame = CGRect(x: x, y: bounds.midY-height/2, width: width, height: height)
+            titleLabelView.frame = CGRect(x: x, y: bounds.midY-height/2, width: titleWidth, height: height)
             addressLabel.frame = .zero
         } else {
             // Match the reference's standard 17-point title and 12-point medium URL.
@@ -123,6 +161,9 @@ final class AddressSuggestionRow: UIButton {
             titleLabelView.frame = CGRect(x: x, y: y, width: width, height: 24)
             addressLabel.frame = CGRect(x: x, y: y+20, width: width, height: 18)
         }
+        age.font = .systemFont(ofSize: titleLabelView.font.pointSize, weight: .regular)
+        age.frame = CGRect(x: titleLabelView.frame.minX+titleWidth+AgeAccessory.gap, y: titleLabelView.frame.minY,
+                           width: max(ageWidth, AgeAccessory.spinnerSide), height: titleLabelView.frame.height)
     }
 
     static func displayAddress(_ address: String) -> String {

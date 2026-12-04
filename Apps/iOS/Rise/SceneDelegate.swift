@@ -210,6 +210,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             BrowserRecoveryAudit.run(in: controller)
             return
         }
+        if ProcessInfo.processInfo.arguments.contains(QuickAnswersAudit.argument) {
+            let controller = AddressSuggestionsAudit.makeBrowser()
+            window.rootViewController = controller; self.window = window; window.makeKeyAndVisible()
+            QuickAnswersAudit.run(in: controller)
+            return
+        }
         if ProcessInfo.processInfo.arguments.contains(AddressSuggestionsAudit.argument) {
             let controller = AddressSuggestionsAudit.makeBrowser()
             window.rootViewController = controller; self.window = window; window.makeKeyAndVisible()

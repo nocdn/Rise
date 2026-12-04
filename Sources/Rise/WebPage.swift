@@ -153,6 +153,9 @@ enum PageEvent {
 
 enum WebPageChange {
     case title, url, progress, loading, navigation, fullscreen, audio
+    /// The engine muted or unmuted the page itself, not Rise: from the sound button of a floating
+    /// window the page opened (Meet's call). The tab follows it.
+    case muted(Bool)
 }
 
 /// How a whole page is captured.
