@@ -114,7 +114,7 @@ For more about the engine, see [Engine/README.md](Engine/README.md). For passkey
 - **Page bar color**: the bar above the page takes the color of the top of the page.
 - **Zoom**: press ⌘+, ⌘− or ⌘0. The page bar shows the zoom level and a reset button.
 - **Captures and printing**: the File menu can save a screenshot, or the full page as an image or PDF. Press ⌘P to print.
-- **Full screen in the window**: press ⇧⌘F so that pages which go full screen, such as videos, stay inside Rise's window. Press it again to use the normal full screen.
+- **Full screen in the window**: press ⇧⌘F so that pages which go full screen, such as videos, stay inside Rise's window. The sidebar collapses and the URL bar hides until you point at the top of the page. You can turn either off in Settings → System. Press ⇧⌘F again to use the normal full screen.
 - **Rise's own right-click menu**: Shift–right-click to get Rise's menu on sites that have their own menu.
 
 ### Hover cards

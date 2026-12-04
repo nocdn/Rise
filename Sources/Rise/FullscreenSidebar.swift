@@ -3,7 +3,9 @@ import AppKit
 @MainActor extension BrowserController {
     static let fullscreenSidebarKey = "Rise.CollapseSidebarInSimulatedFullScreen"
 
-    var collapsesSidebarInSimulatedFullscreen: Bool { preferences.bool(forKey: Self.fullscreenSidebarKey) }
+    /// On unless turned off: a page in simulated full screen has the window to itself, and its URL
+    /// bar hides with the sidebar out of the way.
+    var collapsesSidebarInSimulatedFullscreen: Bool { preferences.object(forKey: Self.fullscreenSidebarKey) as? Bool ?? true }
 
     func setCollapsesSidebarInSimulatedFullscreen(_ value: Bool) {
         preferences.set(value, forKey: Self.fullscreenSidebarKey)
