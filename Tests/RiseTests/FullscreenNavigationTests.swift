@@ -41,6 +41,19 @@ import XCTest
         XCTAssertNil(browser.makeMoreSiteMenu().items.first { $0.title == title })
     }
 
+    func testByDefaultAFullscreenTabCollapsesTheSidebarSoItsBarHides() {
+        let browser = makeBrowser(); defer { clean(browser) }
+        browser.setSidebarVisible(true)
+        let tab = browser.addTab()
+        browser.pageFullscreen.setActive(true, in: tab.page.view)
+        browser.refreshFullscreenNavigation(pointer: pointer(browser))
+        XCTAssertFalse(browser.isSidebarShown, "Without the setting turned on first")
+        XCTAssertTrue(browser.navBar.isFullscreenHidden)
+        browser.pageFullscreen.setActive(false, in: tab.page.view)
+        XCTAssertTrue(browser.isSidebarShown, "And back once the page leaves full screen")
+        XCTAssertFalse(browser.navBar.isFullscreenHidden)
+    }
+
     func testHoverSlidesTheBarWithoutResizingTheVideoAndHiddenControlsDoNotTakeClicks() {
         let browser = makeBrowser(); defer { clean(browser) }
         let tab = browser.addTab()

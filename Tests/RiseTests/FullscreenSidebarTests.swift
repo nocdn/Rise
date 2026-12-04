@@ -22,6 +22,8 @@ import XCTest
 
     func testOverflowSettingIsCheckableOnlyInSimulatedModeAndPersists() throws {
         let browser = makeBrowser(); defer { clean(browser) }
+        browser.preferences.removeObject(forKey: BrowserController.fullscreenSidebarKey)
+        XCTAssertTrue(browser.collapsesSidebarInSimulatedFullscreen, "On until it's turned off")
         let title = "Collapse Sidebar for Fullscreen Tabs"
         var item = try XCTUnwrap(browser.makeMoreSiteMenu().items.first { $0.title == title })
         XCTAssertEqual(item.state, .on)
