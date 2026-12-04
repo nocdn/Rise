@@ -379,7 +379,7 @@ import RiseChromium
     }
 
     /// An extension that's small, long-lived and opens nothing as it installs.
-    let storeExtension = (id: "bcjindcccaagfpapjjmafapmmgkkhgoa", name: "JSON Formatter")
+    let storeExtension = (id: "fmkadmapgofadopljbjfkapdkoienihi", name: "React Developer Tools")
 
     /// The Chrome Web Store offers Chrome only. In its place, Rise's Add to Rise button, in sight
     /// under the listing's title, whether the listing was opened or reached through the store's own

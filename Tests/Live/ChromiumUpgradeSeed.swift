@@ -24,7 +24,7 @@ import RiseChromium
 
 /// An extension that's small, long-lived and opens nothing as it installs.
 enum UpgradeExtension {
-    static let id = "bcjindcccaagfpapjjmafapmmgkkhgoa", name = "JSON Formatter"
+    static let id = "fmkadmapgofadopljbjfkapdkoienihi", name = "React Developer Tools"
 }
 
 @MainActor final class ChromiumUpgradeSeed: NSObject, NSApplicationDelegate {
