@@ -49,7 +49,7 @@ import AppKit
         rows.breakdown = breakdown; rows.total = total; rows.theme = theme; rows.text = text
         panel.fill = background; KeroLitEdge.apply(to: panel, theme: theme)
         // The pull request card's shadow: a dark page swallows a light one, so it weighs more there.
-        panel.layer?.shadowOpacity = theme == .dark ? 0.45 : 0.12
+        panel.layer?.shadowOpacity = theme.isDark ? 0.45 : 0.12
         let size = rows.size
         let width = size.width+2*Self.inset.width, height = size.height+2*Self.inset.height
         let cornerX = corner == .bottomRight ? link.maxX : link.minX
@@ -84,7 +84,7 @@ import AppKit
     /// more than one kind; a lone kind is the total already.
     final class Rows: FlippedView {
         var breakdown: ChangeBreakdown?, total = ChangeBreakdown.Lines(), theme = RiseTheme.neutral, text = NSColor.labelColor
-        private var dark: Bool { theme == .dark }
+        private var dark: Bool { theme.isDark }
         private var lines: [(String, ChangeBreakdown.Lines)] {
             guard let breakdown else { return [] }
             return ChangeBreakdown.Kind.allCases.compactMap { breakdown[$0].isEmpty ? nil : ($0.title, breakdown[$0]) }

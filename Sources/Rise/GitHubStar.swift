@@ -32,6 +32,8 @@ import RiseCore
 /// whether it's starred, and its button is pressed once GitHub's code has taken it over. One at a
 /// time, in order.
 @MainActor final class GitHubStarrer {
+    /// A private window's: its pages are private too, carrying nothing to or from Rise's profile.
+    var isPrivate = false
     enum Outcome: Equatable { case starred, alreadyStarred, signedOut, notFound, failed }
     private var page: WebPage?
     private var queue: Task<Void, Never>?
@@ -156,7 +158,7 @@ import RiseCore
     /// A page kept offscreen, its requests carrying the person's session; a window keeps it running.
     private func hiddenPage() -> WebPage? {
         let page = self.page ?? {
-            let web = BrowserTab.makePage()
+            let web = BrowserTab.makePage(isPrivate: isPrivate)
             // Desktop-sized, so GitHub doesn't move the Star button into its narrow layout's menu.
             let container = HiddenAccessibilityView(frame: NSRect(x: -20000, y: 0, width: 1280, height: 900))
             web.view.frame = container.bounds; container.addSubview(web.view)

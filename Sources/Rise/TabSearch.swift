@@ -39,8 +39,8 @@ import AppKit
         shimmer.baseColor = theme.muted; shimmer.bandColor = theme.text
         field.placeholderAttributedString = NSAttributedString(string: "Search tabs", attributes: [
             .font: field.font ?? .systemFont(ofSize: 13), .foregroundColor: theme.muted])
-        close.contentTintColor = theme == .dark ? NSColor.white.withAlphaComponent(0.8) : theme.sidebarIcon
-        close.hoverColor = theme == .dark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.05)
+        close.contentTintColor = theme.isDark ? NSColor.white.withAlphaComponent(0.8) : theme.sidebarIcon
+        close.hoverColor = theme.isDark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.05)
     }
     // Where a tab row puts its favicon, title and close button.
     override func layout() {

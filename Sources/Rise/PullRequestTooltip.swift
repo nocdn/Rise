@@ -279,7 +279,7 @@ final class PullRequestMetaRow: CardLinkRow {
     private(set) var cardWidth = PullRequestTooltip.width
     private var textWidth: CGFloat { cardWidth-2*Self.inset.width }
     /// The selected tab's fill in the light themes, a touch lighter than the find bar.
-    private var background: NSColor { theme == .dark ? theme.popup : TabAppearance.selectedFill(theme) }
+    private var background: NSColor { theme.isDark ? theme.popup : TabAppearance.selectedFill(theme) }
     private var fadedTitle: NSColor { theme.muted.blended(withFraction: 0.2, of: background) ?? theme.muted }
     private var summaryColor: NSColor { theme.text.blended(withFraction: 0.1, of: background) ?? theme.text }
     private var lineHeight: CGFloat { ceil(NSLayoutManager().defaultLineHeight(for: Self.summaryFont))+2 }
@@ -671,13 +671,13 @@ final class PullRequestMetaRow: CardLinkRow {
     func applyTheme() {
         panel.fill = background; KeroLitEdge.apply(to: panel, theme: theme)
         // A dark page swallows a light shadow; it needs more weight to read at all.
-        panel.layer?.shadowOpacity = theme == .dark ? 0.45 : 0.12
+        panel.layer?.shadowOpacity = theme.isDark ? 0.45 : 0.12
         titleLabel.textColor = theme.text
-        meta.dark = theme == .dark; meta.muted = theme.muted
+        meta.dark = theme.isDark; meta.muted = theme.muted
         moreButton.contentTintColor = theme.muted; moreButton.hoverColor = theme.text.withAlphaComponent(0.07)
-        pipelineRow.dark = theme == .dark; pipelineRow.muted = theme.muted
-        mergeRow.dark = theme == .dark; mergeRow.muted = theme.muted; mergeRow.cutout = background
-        skeleton.applyTheme(dark: theme == .dark)
+        pipelineRow.dark = theme.isDark; pipelineRow.muted = theme.muted
+        mergeRow.dark = theme.isDark; mergeRow.muted = theme.muted; mergeRow.cutout = background
+        skeleton.applyTheme(dark: theme.isDark)
     }
 
     // MARK: Description
@@ -688,7 +688,7 @@ final class PullRequestMetaRow: CardLinkRow {
         summaryView.textStorage?.setAttributedString(NSAttributedString())
         summaryView.tokenLayout.setEntrances([])
         skeleton.removeFromSuperview(); skeleton = SkeletonLine(); content.addSubview(skeleton)
-        skeleton.applyTheme(dark: theme == .dark)
+        skeleton.applyTheme(dark: theme.isDark)
         if next.phase == .done && !next.summary.isEmpty {
             laidOut = next.summary
             summaryView.textStorage?.setAttributedString(FindBar.styled(next.summary, color: summaryColor))
@@ -808,7 +808,7 @@ final class PullRequestMetaRow: CardLinkRow {
         skeleton.frame = NSRect(x: Self.inset.width, y: y+(lineHeight-SkeletonLine.height)/2,
                                 width: round(textWidth*skeleton.widthFraction), height: SkeletonLine.height)
         summaryView.isHidden = !hasSummaryText
-        summaryView.selectedTextAttributes = [.backgroundColor: theme == .dark ? NSColor(hex: 0x2F2F2F) : NSColor(hex: 0xE0E0E0)]
+        summaryView.selectedTextAttributes = [.backgroundColor: theme.isDark ? NSColor(hex: 0x2F2F2F) : NSColor(hex: 0xE0E0E0)]
         summaryView.frame = NSRect(x: Self.inset.width, y: y, width: textWidth, height: summaryHeight)
         if hasSummaryText { y += summaryHeight } else if showsSkeleton { y += lineHeight }
         // The pipeline, then the merge status under it. A ring reads a touch indented beside text.

@@ -37,8 +37,8 @@ import AppKit
         rows == 0 ? fieldHeight : fieldHeight + 2*listPadding + CGFloat(min(rows, visibleRows))*rowHeight
     }
 
-    private static func dark(_ theme: RiseTheme) -> Bool { theme == .dark }
-    static func background(_ theme: RiseTheme) -> NSColor { NSColor(hex: dark(theme) ? 0x232327 : 0xFFFFFF) }
+    private static func dark(_ theme: RiseTheme) -> Bool { theme.isDark }
+    static func background(_ theme: RiseTheme) -> NSColor { NSColor(hex: theme.isPrivate ? 0x272231 : dark(theme) ? 0x232327 : 0xFFFFFF) }
     static func accent(_ theme: RiseTheme) -> NSColor { NSColor(hex: dark(theme) ? 0x6B93FF : 0x3B6CF6) }
     static func selection(_ theme: RiseTheme) -> NSColor { accent(theme).withAlphaComponent(0.12) }
     static func hover(_ theme: RiseTheme) -> NSColor { (dark(theme) ? NSColor.white : .black).withAlphaComponent(dark(theme) ? 0.05 : 0.04) }

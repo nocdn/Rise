@@ -258,7 +258,7 @@ import AppKit
             }
             if let url { title = historyTitle(title, url: url) }
             let origin = SitePermissions.origin(url)
-            let icon = blank ? nil : suggestionFavicons.image(for: url, fetch: false, dark: theme == .dark)
+            let icon = blank ? nil : suggestionFavicons.image(for: url, fetch: false, dark: theme.isDark)
                 ?? tabs.first { origin != nil && SitePermissions.origin($0.url) == origin && $0.favicon != nil }?.favicon(for: theme)
             return HistoryListEntry(url: url, title: title, icon: icon)
         }

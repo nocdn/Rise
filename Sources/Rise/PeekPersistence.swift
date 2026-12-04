@@ -65,7 +65,7 @@ struct SuspendedPeek {
     /// as after switching away from it, and loads it then.
     func restorePeeks(_ peeks: [SavedPeek]) {
         for peek in SavedPeek.valid(peeks, tabIDs: tabs.map(\.id)) {
-            let tab = configure(BrowserTab(saved: peek.tab))
+            let tab = configure(BrowserTab(saved: peek.tab, isPrivate: isPrivate))
             suspendedPeeks[peek.ownerID] = SuspendedPeek(tab: tab, sourceID: peek.sourceID, opensNewTab: peek.opensNewTab, origin: nil)
         }
     }

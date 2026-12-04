@@ -458,7 +458,7 @@ final class BookmarksBarHover: NSView {
             }
         }
         bookmarksBarHover.changed = { [weak self] point in self?.refreshBookmarksBar(pointer: point) }
-        bookmarks.onChange = { [weak self] in self?.bookmarksChanged() }
+        bookmarks.observe(by: self) { [weak self] in self?.bookmarksChanged() }
         bookmarksBar.slide.setShown(!autoHidesBookmarksBar, animated: false)
         // Building the window: it's laid out once it's all there.
         bookmarksChanged(layout: false)

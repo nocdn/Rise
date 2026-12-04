@@ -82,7 +82,7 @@ import AppKit
         guard ChromiumEngine.isRunning, let browser else { return }
         _ = try? await browser.adBlocker.change?.value
         guard browser.adBlocker.enabled else { return }
-        let web = BrowserTab.makePage()
+        let web = BrowserTab.makePage(isPrivate: browser.isPrivate)
         let container = HiddenAccessibilityView(frame: NSRect(x: -20000, y: 0, width: 800, height: 600))
         web.view.frame = container.bounds; container.addSubview(web.view)
         browser.root.addSubview(container, positioned: .below, relativeTo: browser.root.subviews.first)

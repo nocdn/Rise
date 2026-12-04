@@ -413,7 +413,7 @@ class FindInputCell: NSTextFieldCell {
     static func applyPanelTheme(_ panel: Surface, theme: RiseTheme) {
         panel.fill = theme.popup; panel.layer?.borderColor = theme.border.cgColor
         // A dark page swallows a light shadow; it needs more weight to read at all.
-        panel.layer?.shadowOpacity = theme == .dark ? 0.45 : 0.12
+        panel.layer?.shadowOpacity = theme.isDark ? 0.45 : 0.12
     }
     /// Where a panel `height` tall sits at `slide` (0 above the page's top edge, or tucked under
     /// the bar over it, 1 in place): it drops straight down into the page's top-right corner.
@@ -431,11 +431,11 @@ class FindInputCell: NSTextFieldCell {
         self.theme = theme
         Self.applyPanelTheme(panel, theme: theme)
         Self.showDeveloperStripes(stripes, developer, theme: theme)
-        separator.fill = theme.text.withAlphaComponent(theme == .dark ? 0.06 : 0.045)
+        separator.fill = theme.text.withAlphaComponent(theme.isDark ? 0.06 : 0.045)
         [findPlaceholder, askPlaceholder, count].forEach { $0.textColor = theme.muted }
         shimmer.baseColor = theme.muted; shimmer.bandColor = theme.selectedText; badge.applyTheme(theme)
         // jakub.kr’s gray-500 selection: Lab lightness 19.38% dark / 89.212% light.
-        let selection = theme == .dark ? NSColor(hex: 0x2F2F2F) : NSColor(hex: 0xE0E0E0)
+        let selection = theme.isDark ? NSColor(hex: 0x2F2F2F) : NSColor(hex: 0xE0E0E0)
         input.selectionColor = selection; answerView.selectedTextAttributes = [.backgroundColor: selection]
         [previous, next, close, moreButton].forEach { $0.contentTintColor = theme.muted; $0.hoverColor = theme.text.withAlphaComponent(0.07) }
         footerLabel.textColor = theme.muted; footerIcon.contentTintColor = theme.muted

@@ -16,7 +16,7 @@ final class PeekFaviconIndicator: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
     func update(image: NSImage?, theme: RiseTheme) {
-        layer?.backgroundColor = (theme == .dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.07)).cgColor
+        layer?.backgroundColor = (theme.isDark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.07)).cgColor
         if let image { favicon.image = image } else { favicon.showEmptyPlaceholder(theme: theme) }
     }
     override func layout() { super.layout(); favicon.frame = bounds.insetBy(dx: Self.inset, dy: Self.inset) }

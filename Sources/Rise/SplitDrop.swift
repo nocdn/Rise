@@ -104,7 +104,7 @@ import RiseCore
         let body = host.bounds.size
         let unit = min(max(min(body.height*0.61/SplitDropPanel.restSize.height, body.width*0.244/SplitDropPanel.restSize.width), 0.55), 1.2)
         let scale = browser.window?.backingScaleFactor ?? 2
-        panels.forEach { $0.size(unit: unit, contentsScale: scale, dark: browser.theme == .dark) }
+        panels.forEach { $0.size(unit: unit, contentsScale: scale, dark: browser.theme.isDark) }
     }
     private func restCenter(_ panel: SplitDropPanel) -> NSPoint {
         let width = SplitDropPanel.restSize.width*panel.unit, inset = SplitDropPanel.inset*panel.unit

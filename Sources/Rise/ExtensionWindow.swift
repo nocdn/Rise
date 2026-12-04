@@ -15,7 +15,8 @@ import RiseChromium
 /// closing tabs) Rise does as if asked itself.
 @MainActor final class ExtensionWindow: NSObject, RCTabStripDelegate {
     weak var browser: BrowserController?
-    private(set) lazy var strip = RCTabStrip(delegate: self)
+    /// A private window's is of Chrome's incognito profile, as its tabs are.
+    private(set) lazy var strip = RCTabStrip(delegate: self, offTheRecord: browser?.isPrivate ?? false)
     private var pending = false
     private var observers: [NSObjectProtocol] = []
     /// Extensions' toolbar buttons, by name.
@@ -88,7 +89,8 @@ import RiseChromium
     /// controls show the list again when extensions come or go.
     func refreshButtons() {
         guard let browser else { return }
-        actions = RCExtensions.actions.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        // Extensions don't run in private windows, as in Chrome, so their buttons don't show there.
+        actions = browser.isPrivate ? [] : RCExtensions.actions.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         let tab = browser.selectedChromiumView
         var next: [SidebarExtensionButton] = []
         // In the order they show while one is being dragged along the row, which keeps it once let go.

@@ -224,7 +224,7 @@ struct CardMotion: Equatable {
         title.stringValue = text
         detail.stringValue = summary
         delay.stringValue = footer
-        fill = theme == .dark ? theme.popup : TabAppearance.selectedFill(theme)
+        fill = theme.isDark ? theme.popup : TabAppearance.selectedFill(theme)
         layer?.borderColor = theme.border.cgColor
         title.textColor = theme.text; detail.textColor = theme.muted; delay.textColor = theme.text
         let size = fittingSize

@@ -553,7 +553,7 @@ import RiseChromium
     private(set) var fill = NSColor.clear
     func apply(_ theme: RiseTheme) {
         appearance = theme.appearance
-        fill = theme == .dark ? theme.popup : TabAppearance.selectedFill(theme)
+        fill = theme.isDark ? theme.popup : TabAppearance.selectedFill(theme)
         panel.fill = fill
         KeroLitEdge.apply(to: panel, theme: theme)
     }

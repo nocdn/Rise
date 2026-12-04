@@ -4,6 +4,8 @@ import AppKit
 /// sign-in in front of it (such as Cloudflare Access), so its API can be asked as its own pages
 /// ask it while no tab of it is open. One per server, gone a while after it was last used.
 @MainActor final class SignedInPages {
+    /// A private window's: its pages are private too, carrying nothing to or from Rise's profile.
+    var isPrivate = false
     /// Where the pages live: a window keeps them running.
     weak var host: NSView?
     static let idle: TimeInterval = 120
@@ -28,7 +30,7 @@ import AppKit
     private func load(_ server: String) async -> WebPage? {
         guard let host, let url = URL(string: "https://\(server)/robots.txt") else { return nil }
         let page = pages[server]?.page ?? {
-            let web = BrowserTab.makePage()
+            let web = BrowserTab.makePage(isPrivate: isPrivate)
             let container = HiddenAccessibilityView(frame: NSRect(x: -20000, y: 0, width: 800, height: 600))
             web.view.frame = container.bounds; container.addSubview(web.view)
             host.addSubview(container, positioned: .below, relativeTo: host.subviews.first)

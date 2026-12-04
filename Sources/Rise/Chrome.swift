@@ -5,30 +5,38 @@ extension NSColor {
 }
 enum RiseTheme: String, CaseIterable {
     /// Light and Dark, as Kero's Plain (github.com/egoist/kero, theme.go): one colour over the
-    /// window's material, Kero's tabs, and a page bar over the page.
-    case neutral, dark
+    /// window's material, Kero's tabs, and a page bar over the page. Private is a private window's
+    /// own: Dark, with a quiet purple in its surfaces, as the iPhone's private colours have it
+    /// (`PrivatePanelAppearance`), only fainter. It's never chosen, so not among `allCases`.
+    case neutral, dark, privateDark = "private"
+    static var allCases: [RiseTheme] { [.neutral, .dark] }
     var isLight: Bool { self == .neutral }
-    /// The window behind the page: a light grey with a trace of cool, and near-black in the dark.
+    /// Dark or Private: everything Dark does, Private does too.
+    var isDark: Bool { self != .neutral }
+    var isPrivate: Bool { self == .privateDark }
+    /// The window behind the page: a light grey with a trace of cool, near-black in the dark, and
+    /// a near-black with a trace of purple in a private window.
     static let plainBackground = NSColor(hex: 0xF2F2F4), plainDarkBackground = NSColor(hex: 0x141418)
-    var background: NSColor { self == .dark ? Self.plainDarkBackground : Self.plainBackground }
-    var pill: NSColor { NSColor(hex: self == .dark ? 0x404040 : 0xDEDEDE) }
+    static let privateBackground = NSColor(hex: 0x22192E)
+    var background: NSColor { isPrivate ? Self.privateBackground : isDark ? Self.plainDarkBackground : Self.plainBackground }
+    var pill: NSColor { NSColor(hex: isPrivate ? 0x433D4E : isDark ? 0x404040 : 0xDEDEDE) }
     var addressFill: NSColor { isLight ? NSColor(hex: 0xE1E1E1) : pill.blended(withFraction: 0.03, of: .white)! }
-    var text: NSColor { NSColor(hex: self == .dark ? 0xD1D1D1 : 0x343434) }
-    var selectedText: NSColor { NSColor(hex: self == .dark ? 0xFEFEFE : 0x111111) }
+    var text: NSColor { NSColor(hex: isDark ? 0xD1D1D1 : 0x343434) }
+    var selectedText: NSColor { NSColor(hex: isDark ? 0xFEFEFE : 0x111111) }
     /// Sidebar chrome icons; the dark theme keeps its lighter muted tone for contrast.
-    var sidebarIcon: NSColor { self == .dark ? muted : NSColor(hex: 0x717171) }
-    var newTabPlus: NSColor { NSColor(hex: self == .dark ? 0xD8D8DA : 0x303032) }
-    var muted: NSColor { NSColor(hex: self == .dark ? 0xA0A1A0 : 0x888787) }
-    var accent: NSColor { NSColor(hex: self == .dark ? 0x8D9BAA : 0xCA9D90) }
-    var menuSelection: NSColor { self == .dark ? NSColor(hex: 0x515C68) : accent }
-    var popup: NSColor { NSColor(hex: self == .dark ? 0x333333 : 0xF8F8F8) }
-    var page: NSColor { NSColor(hex: self == .dark ? 0x1C1C1C : 0xFDFCFC) }
+    var sidebarIcon: NSColor { isDark ? muted : NSColor(hex: 0x717171) }
+    var newTabPlus: NSColor { NSColor(hex: isDark ? 0xD8D8DA : 0x303032) }
+    var muted: NSColor { NSColor(hex: isDark ? 0xA0A1A0 : 0x888787) }
+    var accent: NSColor { NSColor(hex: isDark ? 0x8D9BAA : 0xCA9D90) }
+    var menuSelection: NSColor { isDark ? NSColor(hex: 0x515C68) : accent }
+    var popup: NSColor { NSColor(hex: isPrivate ? 0x35303F : isDark ? 0x333333 : 0xF8F8F8) }
+    var page: NSColor { NSColor(hex: isPrivate ? 0x1D1724 : isDark ? 0x1C1C1C : 0xFDFCFC) }
     // A contrasting glint is needed because the shimmer preserves glyph alpha.
-    var linkShimmer: NSColor { NSColor(hex: self == .dark ? 0xFFFFFF : 0xA4ACB6) }
-    var status: NSColor { NSColor(hex: self == .dark ? 0x393939 : 0xF3F3F3) }
-    var developerSurface: NSColor { NSColor(hex: self == .dark ? 0x30282B : 0xFCF6F7) }
-    var border: NSColor { self == .dark ? NSColor.white.withAlphaComponent(0.13) : NSColor.black.withAlphaComponent(0.16) }
-    var appearance: NSAppearance { NSAppearance(named: self == .dark ? .darkAqua : .aqua)! }
+    var linkShimmer: NSColor { NSColor(hex: isDark ? 0xFFFFFF : 0xA4ACB6) }
+    var status: NSColor { NSColor(hex: isPrivate ? 0x3A3543 : isDark ? 0x393939 : 0xF3F3F3) }
+    var developerSurface: NSColor { NSColor(hex: isDark ? 0x30282B : 0xFCF6F7) }
+    var border: NSColor { isDark ? NSColor.white.withAlphaComponent(0.13) : NSColor.black.withAlphaComponent(0.16) }
+    var appearance: NSAppearance { NSAppearance(named: isDark ? .darkAqua : .aqua)! }
 }
 class FlippedView: NSView { override var isFlipped: Bool { true } }
 extension NSView {

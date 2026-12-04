@@ -31,7 +31,13 @@ struct Bookmark: Codable, Equatable, Identifiable {
     private(set) var items: [Bookmark] = []
     private let storageURL: URL
     private var images: [UUID: (light: NSImage?, dark: NSImage?)] = [:]
-    var onChange: (() -> Void)?
+    /// Each window showing them hears of a change: the main window, and private ones, which share
+    /// its bookmarks as Chrome's incognito windows do.
+    private var observers: [(owner: () -> AnyObject?, changed: () -> Void)] = []
+    func observe(by owner: AnyObject, _ changed: @escaping () -> Void) {
+        observers.removeAll { $0.owner() == nil || $0.owner() === owner }
+        observers.append(({ [weak owner] in owner }, changed))
+    }
 
     init(storageURL: URL) {
         self.storageURL = storageURL
@@ -98,7 +104,8 @@ struct Bookmark: Codable, Equatable, Identifiable {
     private func changed() {
         nonisolated(unsafe) let items = items
         BackgroundFiles.write(to: storageURL) { try JSONEncoder().encode(items) }
-        onChange?()
+        observers.removeAll { $0.owner() == nil }
+        for observer in observers { observer.changed() }
     }
 }
 
@@ -152,7 +159,7 @@ enum BookmarkPlacement: String, CaseIterable {
     /// A bookmark's icon for a dark or light background (the theme's, unless said): the site's
     /// dark icon on a dark one where it has one, as a black logo would vanish there.
     func bookmarkIcon(_ bookmark: Bookmark, dark: Bool? = nil) -> NSImage? {
-        let dark = dark ?? (theme == .dark)
+        let dark = dark ?? (theme.isDark)
         if dark, let icon = bookmarks.darkIcon(for: bookmark) ?? suggestionFavicons.darkImage(for: bookmark.url) { return icon }
         return bookmarks.icon(for: bookmark, dark: false) ?? suggestionFavicons.image(for: bookmark.url, fetch: true, dark: dark)
     }
@@ -226,6 +233,7 @@ enum BookmarkPlacement: String, CaseIterable {
         let menu = NSMenu()
         menu.addItem(menuItem("Open in New Tab") { [weak self] in self?.openBookmark(id, atTop: false) })
         menu.addItem(menuItem("Open at Top of Sidebar") { [weak self] in self?.openBookmark(id, atTop: true) })
+        if !isPrivate { menu.addItem(menuItem("Open in Private Window") { AppDelegate.shared?.openPrivateWindow(bookmark.url) }) }
         menu.addItem(.separator())
         menu.addItem(menuItem("Copy Link") {
             NSPasteboard.general.clearContents(); NSPasteboard.general.setString(bookmark.url.absoluteString, forType: .string)

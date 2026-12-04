@@ -422,6 +422,8 @@ private final class AIChatOnce: @unchecked Sendable { var done = false }
 /// Pages read out of sight: a few hidden pages of the engine's, desktop-sized, kept for a minute
 /// after the last read and then let go. A PDF is fetched and read with PDFKit instead.
 @MainActor final class AIChatPageReader {
+    /// A private window's: its pages are private too, carrying nothing to or from Rise's profile.
+    var isPrivate = false
     let host: () -> NSView?
     private var idle: [WebPage] = []
     private var busy = 0
@@ -469,7 +471,7 @@ private final class AIChatOnce: @unchecked Sendable { var done = false }
         let page: WebPage
         if let ready = idle.popLast() { page = ready } else {
             guard ChromiumEngine.isRunning, let host = host() else { throw AIChatToolFailure(message: "Rise's engine isn't running.") }
-            page = BrowserTab.makePage()
+            page = BrowserTab.makePage(isPrivate: isPrivate)
             let container = HiddenAccessibilityView(frame: NSRect(x: -20000, y: 0, width: 1280, height: 900))
             page.view.frame = container.bounds; container.addSubview(page.view)
             host.addSubview(container, positioned: .below, relativeTo: host.subviews.first)

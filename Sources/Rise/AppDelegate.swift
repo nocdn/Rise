@@ -2,8 +2,14 @@ import AppKit
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var browser: BrowserController!
+    /// Open private windows (`PrivateWindows.swift`), and the browser window last in front.
+    var privateBrowsers: [BrowserController] = []
+    weak var frontBrowser: BrowserController?
+    /// What the menu bar acts on: the browser window in front.
+    lazy var frontTarget = FrontBrowserTarget { [weak self] in self?.front }
     func applicationDidFinishLaunching(_ notification: Notification) {
         MediaAirDrop.clearLeftovers()
+        PrivateWindows.sweep()
         prepareBrowser()
         if PaletteLab.isOn { browser.installPaletteLab() }
         browser.showWindow(nil)
@@ -15,6 +21,8 @@ import AppKit
     }
     func applicationWillTerminate(_ notification: Notification) {
         browser?.annotations.close(); browser?.smartTabSearch.tearDown(); browser?.pictureInPicture.tearDown(); browser?.saveNow()
+        // Private windows keep nothing past quitting.
+        PrivateWindows.sweep()
         ChromiumEngine.shutdown()
     }
     func applicationDidBecomeActive(_ notification: Notification) { browser?.applyPendingSharedTabs(); browser?.tabSync?.refresh() }

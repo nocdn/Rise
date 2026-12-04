@@ -53,7 +53,7 @@ import RiseCore
         if dark { darkFavicon = image; darkFaviconData = data } else { favicon = image; faviconData = data }
     }
     private(set) var darkFaviconData: Data?
-    func favicon(for theme: RiseTheme) -> NSImage? { theme == .dark ? darkFavicon ?? favicon : favicon }
+    func favicon(for theme: RiseTheme) -> NSImage? { theme.isDark ? darkFavicon ?? favicon : favicon }
     var iconOrigin: String?
     var iconTask: URLSessionDataTask?
     var thumbnail: NSImage?
@@ -75,16 +75,19 @@ import RiseCore
     var isInNativeFullscreen: Bool { page.isInNativeFullscreen }
     private var thumbnailCaptureInFlight = false
     /// Makes each tab's page: Chromium's, or a blank one where the engine isn't running, as in unit tests.
-    static func makePage() -> WebPage { ChromiumEngine.isRunning ? ChromiumPage() : BlankPage() }
+    static func makePage(isPrivate: Bool = false) -> WebPage { ChromiumEngine.isRunning ? ChromiumPage(isPrivate: isPrivate) : BlankPage() }
     /// What a tab restored from a session, or put to sleep, holds until it loads: a stand-in that
     /// costs no renderer process (`DormantPage`). Without the engine, as in unit tests, a blank page.
+    /// A private window's tab: its pages, now and after it sleeps, are private.
+    let isPrivate: Bool
     static func makeWaitingPage() -> WebPage { ChromiumEngine.isRunning ? DormantPage() : BlankPage() }
     /// The tab took a real page in its stand-in's place, which needs Rise's scripts and handlers.
     var onWake: (() -> Void)?
     var isDormant: Bool { page is DormantPage }
     /// Given `page`, the tab shows that page, as a window a site opened. A tab restored from a
     /// session waits with a stand-in until it's shown or loaded; a new one gets its page at once.
-    init(saved: SavedTab? = nil, page: WebPage? = nil) {
+    init(saved: SavedTab? = nil, page: WebPage? = nil, isPrivate: Bool = false) {
+        self.isPrivate = isPrivate
         id = saved?.id ?? UUID(); customTitle = saved?.customTitle; title = saved?.customTitle ?? saved?.title ?? "New Tab"
         pinned = saved?.pinned ?? false; developer = saved?.developer ?? false
         use = saved?.use ?? TabUse(lastUsed: Date())
@@ -92,7 +95,7 @@ import RiseCore
         visitedAddress = BrowsingHistory.key(requestedURL)
         if let saved, let data = saved.sessionState { restoredState = (saved.url, data) }
         if let saved, let history = saved.navigationHistory?.validated(for: saved.url) { restoredHistory = (saved.url, history) }
-        self.page = page ?? (saved != nil ? Self.makeWaitingPage() : Self.makePage())
+        self.page = page ?? (saved != nil ? Self.makeWaitingPage() : Self.makePage(isPrivate: isPrivate))
         super.init()
         if let data = saved?.faviconData,
            let origin = saved?.faviconOrigin, origin == SitePermissions.origin(requestedURL),
@@ -188,7 +191,7 @@ import RiseCore
     /// a Peek's card or the page area holds it, before it loads anything.
     func wake() {
         guard let dormant = page as? DormantPage else { return }
-        let next = Self.makePage()
+        let next = Self.makePage(isPrivate: isPrivate)
         dormant.onChange = nil; dormant.onLoad = nil
         let view = dormant.view
         if let superview = view.superview {

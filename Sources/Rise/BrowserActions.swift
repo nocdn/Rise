@@ -129,7 +129,7 @@ import RiseCore
         let reveal = animated ? beginPeekReveal(from: sourcePage, standIn: standIn, selection: fromSelection) : nil
         // A page already rendering from a Shift-hover shows from the first frame.
         let standby = existing == nil ? takePeekStandby(for: url) : nil
-        let tab = existing ?? standby ?? configure(BrowserTab()); peekTab = tab
+        let tab = existing ?? standby ?? configure(BrowserTab(isPrivate: isPrivate)); peekTab = tab
         selectedFindBar.removeFromSuperview()
         let backdrop = PeekBackdrop(color: theme.background.withAlphaComponent(0.72));
         backdrop.dismiss = { [weak self] in self?.closePeek(animated: true) }; backdrop.frame = pageClip.bounds

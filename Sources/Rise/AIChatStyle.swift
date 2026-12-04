@@ -80,7 +80,7 @@ struct AIChatColors: Equatable {
     let remove, removeIcon, removeHover, removeHoverIcon: NSColor
     let dark: Bool
     init(_ theme: RiseTheme) {
-        dark = theme == .dark
+        dark = theme.isDark
         if dark {
             panel = NSColor(hex: 0x1E1E1E); text = NSColor(hex: 0xE4E4E4); muted = NSColor(hex: 0x8F8F8F)
             headerIcon = NSColor(hex: 0x9A9A9A); toolbarIcon = NSColor(hex: 0x767676); placeholder = NSColor(hex: 0x7C7C7C)

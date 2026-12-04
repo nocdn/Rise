@@ -296,7 +296,7 @@ enum SidebarRollMotion {
         self.theme = theme
         titleField.textColor = TabAppearance.text(theme, selected: false)
         icon.contentTintColor = theme.sidebarIcon
-        background.dark = theme == .dark
+        background.dark = theme.isDark
         style()
     }
     override func layout() {

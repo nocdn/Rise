@@ -17,7 +17,7 @@ final class PanelVeil: FlippedView {
     required init?(coder: NSCoder) { fatalError() }
 
     func applyTheme(_ theme: RiseTheme) {
-        let color = (theme == .dark ? NSColor.black.withAlphaComponent(0.35)
+        let color = (theme.isDark ? NSColor.black.withAlphaComponent(0.35)
             : NSColor(srgbRed: 10/255, green: 10/255, blue: 30/255, alpha: 0.12)).cgColor
         if layer?.backgroundColor != color { layer?.backgroundColor = color }
     }

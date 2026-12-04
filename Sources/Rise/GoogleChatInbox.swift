@@ -61,7 +61,7 @@ typealias GoogleChatInbox = MailInbox<GoogleChatPageReader>
     private var request: Request?
     init() {}
     func prepare(source: WebPage, host: NSView) {
-        if companion == nil { companion = Self.makeCompanion(in: host) }
+        if companion == nil { companion = Self.makeCompanion(in: host, like: source) }
     }
     static let world = "Rise.GoogleChat"
     private func read(_ web: WebPage) async throws -> Snapshot? {

@@ -173,8 +173,8 @@ import RiseCore
             }; icon.image = image
         } else { icon.showEmptyPlaceholder(theme: theme) }
         icon.contentTintColor = theme.sidebarIcon
-        close.contentTintColor = theme == .dark ? NSColor.white.withAlphaComponent(0.8) : theme.sidebarIcon
-        close.hoverColor = theme == .dark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.05)
+        close.contentTintColor = theme.isDark ? NSColor.white.withAlphaComponent(0.8) : theme.sidebarIcon
+        close.hoverColor = theme.isDark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.05)
         playback.color = close.contentTintColor ?? theme.sidebarIcon; playback.hoverColor = close.hoverColor
         audio.color = playback.color; audio.hoverColor = close.hoverColor
         setAudio(playing: tab.isPlayingAudio, muted: tab.isAudioMuted)
@@ -257,7 +257,7 @@ import RiseCore
         if layer?.backgroundColor != background { layer?.removeAnimation(forKey: TabDragMotion.backgroundKey) }
         layer?.backgroundColor = background
         if plain {
-            plainBackground.radius = layer?.cornerRadius ?? TabAppearance.radius; plainBackground.dark = theme == .dark
+            plainBackground.radius = layer?.cornerRadius ?? TabAppearance.radius; plainBackground.dark = theme.isDark
             plainBackground.show(chosen: selected, hovered: lit && !selected && dragFill == nil, animated: hasLaidOut && window != nil)
         }
         close.isHidden = !hover
@@ -453,8 +453,8 @@ final class TabBadge: FlippedView {
     private var attributed: NSAttributedString { NSAttributedString(string: text, attributes: [.font: Self.font, .foregroundColor: color]) }
     override var fittingSize: NSSize { NSSize(width: ceil(attributed.size().width)+12, height: 17) }
     func apply(_ theme: RiseTheme, selected: Bool) {
-        layer?.backgroundColor = theme.text.withAlphaComponent(theme == .dark ? 0.14 : selected ? 0.07 : 0.08).cgColor
-        color = TabAppearance.text(theme, selected: selected).withAlphaComponent(theme == .dark ? 0.8 : 0.72)
+        layer?.backgroundColor = theme.text.withAlphaComponent(theme.isDark ? 0.14 : selected ? 0.07 : 0.08).cgColor
+        color = TabAppearance.text(theme, selected: selected).withAlphaComponent(theme.isDark ? 0.8 : 0.72)
         needsDisplay = true
     }
     /// A fill of its own in place of the grey, as a pinned tile's wash of its favicon's colour.

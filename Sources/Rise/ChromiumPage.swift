@@ -133,8 +133,10 @@ enum RisePages {
     private var seen: (url: URL?, title: String?, loading: Bool, back: Bool, forward: Bool, progress: Double) = (nil, nil, false, false, false, 0)
 
     /// A page of its own, or, given `browserView`, a window another page opened, already loading.
-    init(browserView: RCBrowserView? = nil) {
-        self.browserView = browserView ?? RCBrowserView(frame: .zero, url: nil)
+    /// A private window's page (`isPrivate`) keeps its cookies, cache and storage apart, in
+    /// Chrome's incognito profile, which forgets them once the last private window closes.
+    init(browserView: RCBrowserView? = nil, isPrivate: Bool = false) {
+        self.browserView = browserView ?? RCBrowserView(frame: .zero, url: nil, offTheRecord: isPrivate)
         hasLoaded = browserView != nil
         super.init()
         self.browserView.delegate = self
@@ -159,6 +161,8 @@ enum RisePages {
         """, world: .named("Rise.Magnify"), mainFrameOnly: true, handlers: ["riseMagnified"])
     }
     private var magnified = false
+    /// A private window's page; any window it opens is private too.
+    var isPrivate: Bool { browserView.offTheRecord }
     /// A window this page opens itself, still its popup; returns whether Rise took it.
     var onPopup: ((_ popup: ChromiumPage, URL) -> Bool)?
     nonisolated func browserView(_ browserView: RCBrowserView, adoptPopup popup: RCBrowserView, url: URL, userGesture: Bool) -> Bool {
@@ -639,8 +643,8 @@ enum RisePages {
 @MainActor final class ChromiumPreload: NSObject, RCBrowserViewDelegate {
     private let view: RCBrowserView
     private var done: ((Bool) -> Void)?
-    init(_ url: URL, size: NSSize, done: @escaping (Bool) -> Void) {
-        view = RCBrowserView(frame: NSRect(origin: .zero, size: size), url: nil)
+    init(_ url: URL, size: NSSize, isPrivate: Bool = false, done: @escaping (Bool) -> Void) {
+        view = RCBrowserView(frame: NSRect(origin: .zero, size: size), url: nil, offTheRecord: isPrivate)
         self.done = done
         super.init()
         view.scriptsDisabled = true; view.delegate = self

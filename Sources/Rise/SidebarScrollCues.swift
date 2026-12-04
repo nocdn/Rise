@@ -81,8 +81,8 @@ enum SidebarScrollCues {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         // Drawn as the chosen tab is, over the sidebar's own colour, so it's solid as the rows pass under it.
         layer?.backgroundColor = theme.background.cgColor
-        tabLook.dark = theme == .dark
-        layer?.shadowOpacity = theme == .dark ? 0.32 : 0.12
+        tabLook.dark = theme.isDark
+        layer?.shadowOpacity = theme.isDark ? 0.32 : 0.12
         CATransaction.commit()
         arrow.contentTintColor = theme.sidebarIcon
     }

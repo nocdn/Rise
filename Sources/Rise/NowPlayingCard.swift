@@ -134,12 +134,12 @@ import AppKit
         guard theme != self.theme else { return }
         self.theme = theme
         base.backgroundColor = theme.background.cgColor
-        background.dark = theme == .dark
+        background.dark = theme.isDark
         titleField.textColor = TabAppearance.text(theme, selected: true)
         artistField.textColor = theme.muted
         [elapsed, remaining].forEach { $0.textColor = theme.muted }
         let ink = TabAppearance.text(theme, selected: true)
-        let hover = theme == .dark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.05)
+        let hover = theme.isDark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.05)
         for control in [closeControl, showTabControl] {
             control.tint = ink; control.hoverBackground = hover; control.hoverHint?.appearance = theme.appearance
         }
@@ -147,8 +147,8 @@ import AppKit
         playButton.color = ink; playButton.hoverColor = hover
         audio.color = ink; audio.hoverColor = hover
         waveform.color = ink
-        artwork.placeholder = ink.withAlphaComponent(theme == .dark ? 0.08 : 0.06)
-        progress.trackColor = ink.withAlphaComponent(theme == .dark ? 0.2 : 0.14)
+        artwork.placeholder = ink.withAlphaComponent(theme.isDark ? 0.08 : 0.06)
+        progress.trackColor = ink.withAlphaComponent(theme.isDark ? 0.2 : 0.14)
         progress.fillColor = ink.withAlphaComponent(0.85)
     }
 

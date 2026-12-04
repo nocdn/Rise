@@ -105,6 +105,9 @@ import RiseChromium
         if let link = info.linkURL {
             add("Open Link") { page.load(link) }
             add("Open Link in New Tab") { openInNewTab(link) }
+            if !isPrivate, ["http", "https"].contains(link.scheme?.lowercased() ?? "") {
+                add("Open Link in Private Window") { AppDelegate.shared?.openPrivateWindow(link) }
+            }
             // As on WebKit: not from a Peek's own page.
             if page !== peekTab?.page, ["http", "https"].contains(link.scheme?.lowercased() ?? "") {
                 add("Open Link in Peek") { [weak self, weak page] in self?.showPeek(url: link, from: page?.view) }

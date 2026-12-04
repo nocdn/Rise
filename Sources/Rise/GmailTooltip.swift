@@ -265,7 +265,7 @@ final class GmailEmailRow: NSButton, CardListRow {
         self.key = key; self.theme = theme; isHidden = false
         frame.origin.x = left; self.anchorTop = anchorTop; self.maxBottom = maxBottom; tabPoint = growsFrom
         appearance = theme.appearance
-        panel.fill = theme == .dark ? theme.popup : TabAppearance.selectedFill(theme)
+        panel.fill = theme.isDark ? theme.popup : TabAppearance.selectedFill(theme)
         KeroLitEdge.apply(to: panel, theme: theme)
         if switching { rows.forEach { $0.removeFromSuperview() }; rows = []; scroll.contentView.scroll(to: .zero); scroll.hideScrollerUntilScrolled() }
         update(inbox)

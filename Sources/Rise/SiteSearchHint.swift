@@ -7,7 +7,7 @@ import AppKit
     static let gap: CGFloat = 8, keyHeight: CGFloat = 20, keyPadding: CGFloat = 6, keySize: CGFloat = 11, keyRadius: CGFloat = 5
     /// The keycap's type and fill, which a calculation's Copy pill shares.
     static let keyFont = NSFont.systemFont(ofSize: keySize, weight: .medium)
-    static func keyFill(_ theme: RiseTheme) -> NSColor { theme.text.withAlphaComponent(theme == .dark ? 0.13 : 0.08) }
+    static func keyFill(_ theme: RiseTheme) -> NSColor { theme.text.withAlphaComponent(theme.isDark ? 0.13 : 0.08) }
     /// The find bar's Ask button on iOS: quick, with a light bounce.
     static let slideDuration: CGFloat = 0.3, slideBounce: CGFloat = 0.25
     private let searchText = CATextLayer(), nameText = CATextLayer()
