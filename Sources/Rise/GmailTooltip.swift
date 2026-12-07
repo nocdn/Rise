@@ -217,9 +217,7 @@ final class GmailEmailRow: NSButton, CardListRow {
         panel.clipsToBounds = false
         clip.wantsLayer = true; clip.layer?.cornerRadius = FindBar.radius
         clip.layer?.cornerCurve = .continuous; clip.layer?.masksToBounds = true
-        scroll.drawsBackground = false; scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = false
-        scroll.verticalScroller = GmailScroller(); scroll.verticalScroller?.controlSize = .small
-        scroll.scrollerStyle = .overlay; scroll.autohidesScrollers = true
+        scroll.useCardScroller()
         scroll.documentView = stack; scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         footer.font = .systemFont(ofSize: 12)

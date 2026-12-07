@@ -58,11 +58,11 @@ struct FloatingVideoScrollInput {
     private var magnifyEvents = FloatingMagnifyDeduplicator()
     private var spaceMonitor: Any?
     private lazy var spaceShortcut = FloatingVideoSpaceShortcut(available: { [weak self] in
-        guard let self else { return false }; return self.takesSpace(at: self.pointerLocation())
+        guard let self else { return false }; return self.acceptsPointerShortcuts(at: self.pointerLocation())
     }, action: { [weak self] in self?.overlay.toggle() })
     /// F returns the video to its tab while the pointer is over it, as Space plays or pauses.
     private lazy var returnShortcut = FloatingVideoSpaceShortcut(keyCode: kVK_ANSI_F, identifier: FloatingVideoSpaceShortcut.returnIdentifier, available: { [weak self] in
-        guard let self else { return false }; return self.takesSpace(at: self.pointerLocation())
+        guard let self else { return false }; return self.acceptsPointerShortcuts(at: self.pointerLocation())
     }, action: { [weak self] in self?.overlay.returnAction?() })
     private var localPointerMonitor: Any?
     private var globalPointerMonitor: Any?
@@ -406,7 +406,7 @@ struct FloatingVideoScrollInput {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .flagsChanged { overlay.updateModifiers(event.modifierFlags) }
+        if event.type == .flagsChanged { updateMousePassThrough(modifiers: event.modifierFlags) }
         if event.type == .magnify {
             if magnifyEvents.accepts(event) { handleMagnification(event.magnification, phase: event.phase, via: "panel") }
             return
@@ -433,10 +433,11 @@ struct FloatingVideoScrollInput {
         // The panel ignores the mouse outside the video, so it never sees the
         // pointer come back over it; watch the pointer everywhere instead.
         localPointerMonitor = NSEvent.addLocalMonitorForEvents(matching: Self.pointerTypes) { [weak self] event in
-            self?.updateMousePassThrough(); self?.overlay.updateModifiers(event.modifierFlags); return event
+            self?.updateMousePassThrough(modifiers: event.modifierFlags)
+            return event
         }
         globalPointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: Self.pointerTypes) { [weak self] event in
-            MainActor.assumeIsolated { self?.updateMousePassThrough(); self?.overlay.updateModifiers(event.modifierFlags) }
+            MainActor.assumeIsolated { self?.updateMousePassThrough(modifiers: event.modifierFlags) }
         }
     }
     private static let pointerTypes: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseUp, .rightMouseUp, .otherMouseUp, .flagsChanged]
@@ -446,11 +447,12 @@ struct FloatingVideoScrollInput {
     /// keeps the current state until it is released, so a scrub or a drag that
     /// strays into the margin continues; so does a pinch or a two-finger drag,
     /// whose gesture would otherwise reach the page beneath.
-    func updateMousePassThrough() {
-        let takesKeys = takesSpace(at: pointerLocation())
-        spaceShortcut.setEnabled(takesKeys); returnShortcut.setEnabled(takesKeys)
-        refreshTuckHover()
+    func updateMousePassThrough(modifiers: NSEvent.ModifierFlags = NSEvent.modifierFlags) {
         let pointer = pointerLocation()
+        let takesKeys = acceptsPointerShortcuts(at: pointer)
+        spaceShortcut.setEnabled(takesKeys); returnShortcut.setEnabled(takesKeys)
+        overlay.setMinimizeMode(takesKeys && modifiers.contains(.shift))
+        refreshTuckHover()
         // Not for a press that began elsewhere, such as a file dragged over it.
         let edge = edgeResize?.handle ?? (NSEvent.pressedMouseButtons == 0 ? resizeHandle(at: pointer) : nil)
         FloatingResizeCursor.show(edge)
@@ -508,17 +510,17 @@ struct FloatingVideoScrollInput {
         handleMagnification(event.magnification, phase: event.phase, via: event.window === self ? "this panel" : event.window == nil ? "another app" : "Rise's key window")
         return nil
     }
-    /// Space plays or pauses while the pointer is over the video, and F returns it to its tab;
-    /// neither reaches the page behind it. Returns nil when it was handled.
     var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
-    private func takesSpace(at pointer: NSPoint) -> Bool {
+    private func acceptsPointerShortcuts(at pointer: NSPoint) -> Bool {
         videoFrame.contains(pointer) && acceptsMouse && !isDismissing && isVisible && motion.tucked == nil
     }
+    /// Space plays or pauses while the pointer is over the video, and F returns it to its tab;
+    /// neither reaches the page behind it. Returns nil when it was handled.
     func routeSpace(_ event: NSEvent) -> NSEvent? { routeSpace(event, pointer: pointerLocation()) }
     func routeSpace(_ event: NSEvent, pointer: NSPoint) -> NSEvent? {
         guard event.type == .keyDown || event.type == .keyUp, [kVK_Space, kVK_ANSI_F].contains(Int(event.keyCode)),
               event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return event }
-        guard takesSpace(at: pointer) else {
+        guard acceptsPointerShortcuts(at: pointer) else {
             // Only near the video, so ordinary Space presses elsewhere stay quiet.
             if event.type == .keyDown, videoFrame.insetBy(dx: -24, dy: -24).contains(pointer) {
                 Self.log.notice("Space reached the page beside Picture in Picture: pointer=\(pointer.debugDescription) video=\(self.videoFrame.debugDescription) dismissing=\(self.isDismissing) visible=\(self.isVisible)")

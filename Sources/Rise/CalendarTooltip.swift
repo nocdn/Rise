@@ -190,9 +190,7 @@ final class CalendarTimeline: FlippedView {
         clip.wantsLayer = true; clip.layer?.cornerRadius = FindBar.radius
         clip.layer?.cornerCurve = .continuous; clip.layer?.masksToBounds = true
         dayClip.wantsLayer = true; dayClip.layer?.masksToBounds = true
-        scroll.drawsBackground = false; scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = false
-        scroll.verticalScroller = GmailScroller(); scroll.verticalScroller?.controlSize = .small
-        scroll.scrollerStyle = .overlay; scroll.autohidesScrollers = true
+        scroll.useCardScroller()
         scroll.documentView = timeline; scroll.contentView.postsBoundsChangedNotifications = true
         scroll.interceptScroll = { [weak self] in self?.handleDayScroll($0) ?? false }
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)

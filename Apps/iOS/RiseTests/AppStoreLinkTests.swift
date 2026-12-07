@@ -128,6 +128,24 @@ final class AppStoreLinkTests: XCTestCase {
         withExtendedLifetime(window) {}
     }
 
+    /// YouTube's Open App falls back to its listing, which the store redirects to itms-appss
+    /// with the query reordered: the toast that rose for the listing stays, not replaced.
+    @MainActor func testStoreRedirectOfTheSameListingKeepsItsToast() throws {
+        let browser = BrowserViewController(startURL: nil)
+        let window = try host(browser)
+        browser.appStoreLinks.noteNavigation(to: URL(string: "https://apps.apple.com/app/apple-store/id544007664?pt=9008&ct=mweb&mt=8")!, in: browser.webView)
+        browser.updatePageToast()
+        let toast = try XCTUnwrap(browser.toast as? AppStoreToast)
+        browser.appStoreLinks.noteNavigation(to: URL(string: "itms-appss://apps.apple.com/app/apple-store/id544007664?ct=mweb&mt=8&pt=9008")!, in: browser.webView)
+        browser.updatePageToast()
+        XCTAssertIdentical(browser.toast, toast)
+        XCTAssertFalse(toast.dismissed)
+        browser.appStoreLinks.noteNavigation(to: Self.listing, in: browser.webView)
+        browser.updatePageToast()
+        XCTAssertEqual((browser.toast as? AppStoreToast)?.link.appID, "6737119425", "Another app's listing replaces it")
+        withExtendedLifetime(window) {}
+    }
+
     @MainActor func testWholeToastIncludingArtworkCanOpenAndAccessibilityCanDismiss() throws {
         let page = BrowserViewController.makeWebView(dataStore: .nonPersistent())
         let toast = AppStoreToast(link: try XCTUnwrap(AppStoreLink(Self.listing)), page: page, artwork: { _ in nil })

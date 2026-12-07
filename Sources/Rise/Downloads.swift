@@ -22,14 +22,28 @@ private final class DownloadsListView: NSView {
 
 /// The archive popover: just the list of downloads. One row at a time is highlighted,
 /// either under the pointer or, after an arrow key, by the keyboard, which ignores the
-/// pointer until it moves. Return opens the highlighted download, Space previews it and
-/// Delete clears it from the list; Command-Delete moves a completed file to the Bin.
+/// pointer until it moves. Return opens the highlighted download (or, for one still going,
+/// has it open when done), Space previews it and Delete clears it from the list;
+/// Command-Delete moves a completed file to the Bin.
+///
+/// Rows are made as they come into view, not all as the list opens: a long list opens as
+/// quickly as a short one.
 @MainActor final class DownloadsController: NSViewController, NSPopoverDelegate {
     private let list: DownloadList
-    private let stack = FlippedView(), scroll = PopoverScrollView(), listView = DownloadsListView()
+    private let stack = FlippedView(), scroll = CardScrollView(), listView = DownloadsListView()
     /// The list's edges dissolving where more rows lie past them, as the sidebar's do.
     private let fade = CAGradientLayer()
-    private(set) var rows: [DownloadRow] = []
+    /// Every download listed, in order, and the rows made so far for them.
+    private var items: [DownloadList.Item] = []
+    private var madeRows: [UUID: DownloadRow] = [:]
+    /// Each item's height to be, and its top and height as shown, on the way there.
+    private var heights: [CGFloat] = [], tops: [CGFloat] = [], shownHeights: [CGFloat] = []
+    /// Rows growing for a third line or closing up again, each on its own spring.
+    private var heightSprings: [UUID: MotionSpring] = [:]
+    private var heightLink: CADisplayLink?, lastHeightTick: CFTimeInterval?
+    private var emptyLabel: NSTextField?
+    /// The rows made so far, in order.
+    var rows: [DownloadRow] { items.compactMap { madeRows[$0.record.id] } }
     private(set) var highlightedID: UUID? { didSet { applyHighlight() } }
     private(set) var usesKeyboard = false
     /// The popover it's shown in, whose size follows its rows.
@@ -50,6 +64,7 @@ private final class DownloadsListView: NSView {
     deinit { NotificationCenter.default.removeObserver(self) }
     /// The fade at each end comes in as the list scrolls away from it, as the sidebar's does.
     @objc private func scrolled() {
+        makeVisibleRows()
         let clip = scroll.contentView
         let edges = SidebarScrollCues.Edges(offset: clip.bounds.minY, contentHeight: stack.frame.height, viewHeight: clip.bounds.height)
         SidebarScrollCues.fade(scroll, with: fade, edges: edges)
@@ -61,6 +76,8 @@ private final class DownloadsListView: NSView {
             rows.forEach { $0.holdsControls = false; $0.deletesFromDisk = shiftHeld; $0.revealsInFinder = shiftHeld }
             return
         }
+        // Closed mid-spring, the rows take their sizes, ready for next time.
+        if heightLink != nil { stopHeights(); place() }
         let completion = afterClose
         afterClose = nil
         completion?()
@@ -71,8 +88,9 @@ private final class DownloadsListView: NSView {
         listView.moved = { [weak self] in self?.pointerMoved(to: NSEvent.mouseLocation) }
         listView.modifiers = { [weak self] in self?.shiftHeld = $0.contains(.shift) }
         view = listView
-        scroll.drawsBackground = false; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay; scroll.documentView = stack
+        // The cards' scroller, out of sight until the list is scrolled.
+        scroll.useCardScroller(); scroll.hideScrollerUntilScrolled()
+        scroll.documentView = stack
         scroll.wantsLayer = true
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
@@ -86,75 +104,159 @@ private final class DownloadsListView: NSView {
         // Only now is the popover in place, so only now can a row be under the pointer.
         if usesKeyboard { reveal() } else { highlightRowUnderPointer() }
     }
+    /// Up to date while closed only once it has been made; opening brings it up to date anyway.
+    func reloadIfLoaded() { if isViewLoaded { reload() } }
+    /// Each opening starts afresh, at the top, with nothing highlighted, though the rows are kept.
+    func prepareToShow() {
+        loadViewIfNeeded()
+        errorPopover?.close(); errorPopover = nil; afterClose = nil
+        usesKeyboard = false; highlightedID = nil
+        rows.forEach { $0.holdsControls = false }
+        reload()
+        scroll.contentView.scroll(to: .zero); scroll.reflectScrolledClipView(scroll.contentView)
+        scroll.hideScrollerUntilScrolled()
+    }
     /// Restoring a preview keeps its row selected until the pointer really moves.
     func focus(_ id: UUID) {
         loadViewIfNeeded()
-        guard rows.contains(where: { $0.item.record.id == id }) else { return }
+        guard items.contains(where: { $0.record.id == id }) else { return }
         usesKeyboard = true; keyboardPointer = NSEvent.mouseLocation
         highlightedID = id
         reveal()
     }
-    /// Rebuilds the rows when downloads come or go; otherwise refreshes their progress.
+    /// Lays the list out again when downloads come or go, keeping the rows already made;
+    /// otherwise refreshes their progress, moving rows aside for a third line that came or went.
     func reload() {
         let items = list.visible
         // The initial empty list still needs its layout and empty-state label.
-        if !stack.subviews.isEmpty, items.map(\.record.id) == rows.map(\.item.record.id) {
+        if !tops.isEmpty || emptyLabel != nil, items.map(\.record.id) == self.items.map(\.record.id) {
             // Finished rows only need one final update when their ring disappears.
-            rows.filter { !$0.isFinished || !$0.progressRing.isHidden }.forEach { $0.update() }
+            rows.filter { !$0.isFinished || !$0.progressRing.isHidden || $0.showsWhenDone != $0.item.opensWhenDone }.forEach { $0.update() }
+            if items.map(DownloadRow.height(for:)) != heights { layOut(animated: true) }
             return
         }
-        stack.subviews.forEach { $0.removeFromSuperview() }
-        rows = items.map { item in
-            let row = DownloadRow(item: item)
-            row.open = { [weak self] in self?.open?($0) }
-            row.preview = { [weak self] in self?.preview?($0) }
-            row.remove = { [weak self] in self?.remove($0) }
-            row.togglePause = { [weak self] in self?.list.togglePause($0) }
-            row.cancel = { [weak self] in self?.list.cancel($0) }
-            row.reveal = { [weak self] url in
-                // Off to Finder: the list closes, and stays closed.
-                self?.dismiss?()
-                if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                else { NSWorkspace.shared.open(url.deletingLastPathComponent()) }
+        self.items = items
+        for (id, row) in madeRows where !items.contains(where: { $0 === row.item }) {
+            row.removeFromSuperview(); madeRows[id] = nil
+        }
+        rows.forEach { $0.update() }
+        emptyLabel?.removeFromSuperview(); emptyLabel = nil
+        layOut(animated: false)
+        if !items.contains(where: { $0.record.id == highlightedID }) { highlightedID = nil }
+        applyHighlight()
+        if items.isEmpty {
+            let empty = NSTextField(labelWithString: "No downloads yet")
+            empty.font = .systemFont(ofSize: 13); empty.textColor = .secondaryLabelColor; empty.alignment = .center
+            empty.frame = NSRect(x: Self.inset, y: (DownloadRow.height-17)/2, width: Self.width-2*Self.inset, height: 17)
+            stack.addSubview(empty); emptyLabel = empty
+        }
+    }
+    /// Sizes the rows to their downloads: a row taking a third line grows on the Find bar's way in,
+    /// with its bounce, and one losing it closes up on the Find bar's way out, the rows below
+    /// moving with it. Without `animated`, they take their sizes at once.
+    private func layOut(animated: Bool) {
+        let shown = Dictionary(zip(items.prefix(shownHeights.count).map(\.record.id), shownHeights)) { first, _ in first }
+        heights = items.map(DownloadRow.height(for:))
+        if animated, view.window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            for (item, height) in zip(items, heights) {
+                let id = item.record.id, target = Double(height)
+                var spring = heightSprings[id] ?? MotionSpring(Double(shown[id] ?? height))
+                if spring.target == target, heightSprings[id] != nil || spring.value == target { continue }
+                let grows = target > spring.value
+                spring.configure(response: grows ? DownloadMotion.trayInResponse : FindMotion.outResponse,
+                                 bounce: grows ? DownloadMotion.trayInBounce : DownloadMotion.trayOutBounce)
+                spring.target = target; heightSprings[id] = spring
             }
-            row.deleteFromDisk = { [weak self] in self?.remove($0, fromDisk: true) }
-            row.pointer = { [weak self] in self?.pointer($0, $1) }
-            row.deletesFromDisk = shiftHeld; row.revealsInFinder = shiftHeld
-            return row
+            if !heightSprings.isEmpty, heightLink == nil {
+                let link = view.displayLink(target: self, selector: #selector(stepHeights(_:)))
+                link.add(to: .main, forMode: .common); heightLink = link; lastHeightTick = nil
+            }
+        } else { stopHeights() }
+        place()
+    }
+    @objc private func stepHeights(_ link: CADisplayLink) {
+        let now = link.targetTimestamp, dt = min(1/30, now-(lastHeightTick ?? now-1/120))
+        lastHeightTick = now
+        for (id, var spring) in heightSprings {
+            spring.step(dt)
+            if spring.isResting(within: 0.05) { heightSprings[id] = nil } else { heightSprings[id] = spring }
         }
-        rows.forEach(stack.addSubview)
-        let inset = Self.inset, rowWidth = Self.width-2*inset
-        for (index, row) in rows.enumerated() {
-            row.frame = NSRect(x: inset, y: CGFloat(index)*DownloadRow.height, width: rowWidth, height: DownloadRow.height)
-            row.topRadius = index == 0 ? Self.outerRadius : 8
-            row.bottomRadius = index == rows.count-1 ? Self.outerRadius : 8
-        }
-        let content = CGFloat(max(1, rows.count))*DownloadRow.height
+        place()
+        if heightSprings.isEmpty { stopHeights() }
+    }
+    private func stopHeights() { heightLink?.invalidate(); heightLink = nil; heightSprings = [:] }
+    /// Places the rows made so far at their heights as shown and sizes the list and popover to
+    /// them, then makes the rows that are now in view.
+    private func place() {
+        let inset = Self.inset
+        shownHeights = zip(items, heights).map { item, height in heightSprings[item.record.id].map { CGFloat($0.value) } ?? height }
+        var y: CGFloat = 0
+        tops = shownHeights.map { height in defer { y += height }; return y }
+        let content = max(DownloadRow.height, y)
         // Five rows, or with more, five and a half: the half row says there are more to scroll to.
-        let height = rows.count > Self.visibleRows ? (CGFloat(Self.visibleRows)+0.5)*DownloadRow.height : content
+        let height = items.count > Self.visibleRows ? (CGFloat(Self.visibleRows)+0.5)*DownloadRow.height : content
+        for (index, item) in items.enumerated() {
+            guard let row = madeRows[item.record.id] else { continue }
+            row.frame = frame(at: index); shape(row, at: index)
+        }
         stack.frame = NSRect(x: 0, y: 0, width: Self.width, height: content)
         // Padding sits outside the scrolling viewport, so the rows meet the fade, not the inset.
         scroll.frame = NSRect(x: 0, y: inset, width: Self.width, height: height)
         scrolled()
         let size = NSSize(width: Self.width, height: height+2*inset)
-        if let popover, popover.isShown, popover.contentSize != size, NSEvent.modifierFlags.contains(.shift) {
-            // AppKit plays a popover's resize in slow motion while Shift is down, a debugging aid
-            // that left a ghost of the taller popover behind the bin, which is pressed with Shift.
-            // Then the new size applies at once.
+        // The popover follows the rows frame by frame, so it mustn't animate on its own; nor while
+        // Shift is down, when AppKit plays a popover's resize in slow motion (a debugging aid),
+        // which left a ghost of the taller popover behind the bin, which is pressed with Shift.
+        if let popover, popover.isShown, popover.contentSize != size, heightLink != nil || NSEvent.modifierFlags.contains(.shift) {
             let animates = popover.animates
             popover.animates = false; popover.contentSize = size; popover.animates = animates
         }
         preferredContentSize = size
-        if !rows.contains(where: { $0.item.record.id == highlightedID }) { highlightedID = nil }
-        applyHighlight()
-        if rows.isEmpty {
-            let empty = NSTextField(labelWithString: "No downloads yet")
-            empty.font = .systemFont(ofSize: 13); empty.textColor = .secondaryLabelColor; empty.alignment = .center
-            empty.frame = NSRect(x: inset, y: (DownloadRow.height-17)/2, width: rowWidth, height: 17)
-            stack.addSubview(empty)
+    }
+    private func frame(at index: Int) -> NSRect {
+        NSRect(x: Self.inset, y: tops[index], width: Self.width-2*Self.inset, height: shownHeights[index])
+    }
+    /// The list's first and last rows follow the popover's rounder corners.
+    private func shape(_ row: DownloadRow, at index: Int) {
+        row.topRadius = index == 0 ? Self.outerRadius : 8
+        row.bottomRadius = index == items.count-1 ? Self.outerRadius : 8
+    }
+    /// Makes the rows in view and a row's height past either end, so scrolling meets them made.
+    private func makeVisibleRows() {
+        guard !tops.isEmpty else { return }
+        let clip = scroll.contentView.bounds
+        let wanted = NSRect(x: 0, y: clip.minY, width: Self.width, height: scroll.frame.height).insetBy(dx: 0, dy: -DownloadRow.height)
+        for index in items.indices where madeRows[items[index].record.id] == nil {
+            let frame = frame(at: index)
+            if frame.minY > wanted.maxY { break }
+            if frame.maxY > wanted.minY { makeRow(at: index) }
         }
     }
-    private var highlightedIndex: Int? { rows.firstIndex { $0.item.record.id == highlightedID } }
+    @discardableResult private func makeRow(at index: Int) -> DownloadRow {
+        let item = items[index]
+        if let row = madeRows[item.record.id] { return row }
+        let row = DownloadRow(item: item)
+        row.open = { [weak self] in self?.open?($0) }
+        row.preview = { [weak self] in self?.preview?($0) }
+        row.remove = { [weak self] in self?.remove($0) }
+        row.togglePause = { [weak self] in self?.list.togglePause($0) }
+        row.cancel = { [weak self] in self?.list.cancel($0) }
+        row.toggleOpenWhenDone = { [weak self] in self?.list.toggleOpensWhenDone($0) }
+        row.reveal = { [weak self] url in
+            // Off to Finder: the list closes, and stays closed.
+            self?.dismiss?()
+            if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            else { NSWorkspace.shared.open(url.deletingLastPathComponent()) }
+        }
+        row.deleteFromDisk = { [weak self] in self?.remove($0, fromDisk: true) }
+        row.pointer = { [weak self] in self?.pointer($0, $1) }
+        row.deletesFromDisk = shiftHeld; row.revealsInFinder = shiftHeld
+        row.frame = frame(at: index); shape(row, at: index)
+        row.isHighlighted = item.record.id == highlightedID
+        stack.addSubview(row); madeRows[item.record.id] = row
+        return row
+    }
+    private var highlightedIndex: Int? { items.firstIndex { $0.record.id == highlightedID } }
     private func applyHighlight() { rows.forEach { $0.isHighlighted = $0.item.record.id == highlightedID } }
 
     private func pointer(_ row: DownloadRow, _ event: DownloadRow.Pointer) {
@@ -180,16 +282,17 @@ private final class DownloadsListView: NSView {
     }
     /// The row goes at once, deleting its file from disk too behind it when asked.
     private func remove(_ id: UUID, fromDisk: Bool = false) {
-        let index = rows.firstIndex { $0.item.record.id == id }
+        let index = items.firstIndex { $0.record.id == id }
         if fromDisk { list.deleteFromDisk(id) { [weak self] error in if let error { self?.showDeleteError(error, for: id) } } }
         else { list.remove(id) }
-        if usesKeyboard, let index, !rows.isEmpty { highlightedID = rows[min(index, rows.count-1)].item.record.id; reveal() }
+        if usesKeyboard, let index, !items.isEmpty { highlightedID = items[min(index, items.count-1)].record.id; reveal() }
         else if !usesKeyboard { highlightRowUnderPointer() }
     }
     /// The popover out of a download's bin when its file couldn't go to the Bin, whose row is back.
     private(set) var errorPopover: NSPopover?
     private func showDeleteError(_ error: Error, for id: UUID) {
-        guard view.window?.isVisible == true, let row = rows.first(where: { $0.item.record.id == id }) else { return }
+        guard view.window?.isVisible == true, let index = items.firstIndex(where: { $0.record.id == id }) else { return }
+        let row = makeRow(at: index)
         errorPopover?.close()
         highlightedID = id; row.holdsControls = true; row.deletesFromDisk = true
         // The list has grown back for the row: the popover takes its size now, so the message
@@ -244,20 +347,21 @@ private final class DownloadsListView: NSView {
         return "Couldn’t move it to the Bin. "+reason
     }
     private func move(by step: Int) {
-        guard !rows.isEmpty else { return }
+        guard !items.isEmpty else { return }
         usesKeyboard = true; keyboardPointer = NSEvent.mouseLocation
-        let index = highlightedIndex.map { min(max($0+step, 0), rows.count-1) } ?? (step > 0 ? 0 : rows.count-1)
-        highlightedID = rows[index].item.record.id
+        let index = highlightedIndex.map { min(max($0+step, 0), items.count-1) } ?? (step > 0 ? 0 : items.count-1)
+        highlightedID = items[index].record.id
         reveal()
     }
     private func reveal() {
         guard let index = highlightedIndex else { return }
-        stack.scrollToVisible(rows[index].frame)
+        makeRow(at: index)
+        stack.scrollToVisible(frame(at: index))
     }
     /// Arrow keys move the highlight; Return, Space and Delete act on it.
     func handle(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        let row = highlightedIndex.map { rows[$0] }
+        let row = highlightedID.flatMap { madeRows[$0] }
         if modifiers == .command, [51, 117].contains(event.keyCode) {
             row?.performDeleteFromDisk()
             return true
@@ -278,8 +382,7 @@ private final class DownloadsListView: NSView {
 
 @MainActor extension BrowserController {
     @objc func toggleDownloads() { showDownloads() }
-    func showDownloads(focusing id: UUID? = nil) {
-        if downloadsPopover.isShown { downloadsPopover.performClose(nil); return }
+    func makeDownloadsController() -> DownloadsController {
         let controller = DownloadsController(list: downloads)
         controller.open = { [weak self] url in
             self?.downloadsPopover.performClose(nil)
@@ -287,8 +390,15 @@ private final class DownloadsListView: NSView {
         }
         controller.preview = { [weak self] url in self?.quickLook(url) }
         controller.dismiss = { [weak self] in self?.downloadsPopover.performClose(nil) }
-        reloadDownloadsList = { [weak controller] in controller?.reload() }
-        downloadsPopover.contentViewController = controller; controller.popover = downloadsPopover
+        reloadDownloadsList = { [weak controller] in controller?.reloadIfLoaded() }
+        controller.popover = downloadsPopover
+        return controller
+    }
+    func showDownloads(focusing id: UUID? = nil) {
+        if downloadsPopover.isShown { downloadsPopover.performClose(nil); return }
+        let controller = downloadsController
+        controller.prepareToShow()
+        if downloadsPopover.contentViewController !== controller { downloadsPopover.contentViewController = controller }
         downloadsPopover.delegate = controller
         if let id { controller.focus(id) }
         showFromSidebarCorner(downloadsPopover)

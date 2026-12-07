@@ -325,11 +325,14 @@ import RiseCore
             guard let self, self.downloads.items.allSatisfy(\.isFinished) else { return }
             self.sidebar.archiveButton.glyph.complete()
         }
+        list.openFinished = { NSWorkspace.shared.open($0) }
         return list
     }()
     /// Refreshes the downloads popover's rows while it's open.
     var reloadDownloadsList: (() -> Void)?
     let downloadsPopover = NSPopover()
+    /// The downloads list, kept between openings so it opens without making its rows again.
+    lazy var downloadsController = makeDownloadsController()
     /// The download Quick Look is showing, while Rise controls the preview panel.
     var quickLookURL: URL?
     /// The row to restore when the download's Quick Look panel closes.
@@ -661,6 +664,11 @@ import RiseCore
         developerAddress.onCancel = { [weak self] in self?.window?.makeFirstResponder(self?.selectedTab?.page.view) }
         siteInfoPopover.behavior = .transient
         downloadsPopover.behavior = .transient
+        // The list is made once the window has settled in, so its first opening is as quick as the rest.
+        DispatchQueue.main.asyncAfter(deadline: .now()+2) { [weak self] in
+            guard let self, self.window?.isVisible == true else { return }
+            self.downloadsController.loadViewIfNeeded()
+        }
         archivedTabsPopover.behavior = .transient
         siteControlsPopover.behavior = .transient; siteControlsPopover.delegate = self
         let devActions: [(String, String, () -> Void)] = [

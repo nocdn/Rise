@@ -4,7 +4,8 @@ import QuartzCore
 import UniformTypeIdentifiers
 
 /// One download: the file's thumbnail or icon beside its name, with its size (or progress) below.
-/// Clicking a finished download opens it in its default app. While highlighted (by the
+/// Clicking a finished download opens it in its default app; clicking one still going has it open
+/// once it's done, which a third line, "Opening when done", says until a second click takes it back. While highlighted (by the
 /// pointer or the arrow keys), an eye previews it in Quick Look, for files Quick Look can
 /// show, and an X clears it from the list; with Shift held, Finder's face reveals the file
 /// in Finder instead of the eye, for any file, and a bin deletes it instead of the X.
@@ -14,6 +15,9 @@ final class DownloadRow: NSView {
     let item: DownloadList.Item
     let icon = DownloadFileIcon()
     private let title = NSTextField(labelWithString: ""), detail = NSTextField(labelWithString: "")
+    private let whenDone = NSTextField(labelWithString: "Opening when done")
+    /// The third line is in, or on its way in.
+    private(set) var showsWhenDone = false
     let progressRing = DownloadProgressRing()
     private let upper = RowFill(edge: .top), lower = RowFill(edge: .bottom)
     private(set) var previewButton: ChromeButton!, removeButton: ChromeButton!
@@ -32,7 +36,7 @@ final class DownloadRow: NSView {
     var topRadius: CGFloat = 8 { didSet { needsLayout = true } }
     var bottomRadius: CGFloat = 8 { didSet { needsLayout = true } }
     var open: ((URL) -> Void)?, preview: ((URL) -> Void)?, remove: ((UUID) -> Void)?
-    var togglePause: ((UUID) -> Void)?, cancel: ((UUID) -> Void)?
+    var togglePause: ((UUID) -> Void)?, cancel: ((UUID) -> Void)?, toggleOpenWhenDone: ((UUID) -> Void)?
     var reveal: ((URL) -> Void)?, deleteFromDisk: ((UUID) -> Void)?
     var pointer: ((DownloadRow, Pointer) -> Void)?
     /// Shift is held: a finished download's X is a bin, which deletes its file.
@@ -46,6 +50,11 @@ final class DownloadRow: NSView {
     private var previewGlyph: NSImage?
     private lazy var finderGlyph = TablerIcon.image(TablerIcon.finder, size: 17, strokeWidth: 1.5, description: "Reveal in Finder")
     static let height: CGFloat = 44, buttonSize: CGFloat = 28
+    /// The third line's height, which a row opening when done grows by.
+    static let whenDoneHeight: CGFloat = 14
+    static func height(for item: DownloadList.Item) -> CGFloat { item.opensWhenDone ? height+whenDoneHeight : height }
+    /// The third line's fade, quicker than the spring moving the rows around it (`DownloadsController.layOut`).
+    static let whenDoneFade: TimeInterval = 0.14
 
     init(item: DownloadList.Item) {
         self.item = item
@@ -71,7 +80,10 @@ final class DownloadRow: NSView {
         titleShimmer.baseColor = .secondaryLabelColor; titleShimmer.bandColor = .labelColor
         detail.font = .systemFont(ofSize: 11); detail.textColor = .secondaryLabelColor
         detail.lineBreakMode = .byTruncatingMiddle
-        [upper, lower, icon, progressRing, title, detail, previewButton, pauseButton, removeButton].forEach(addSubview)
+        whenDone.font = detail.font; whenDone.textColor = .secondaryLabelColor; whenDone.alphaValue = 0
+        // Clipped, so a third line fading out as its row closes up doesn't spill onto the next row.
+        wantsLayer = true; layer?.masksToBounds = true
+        [upper, lower, icon, progressRing, title, detail, whenDone, previewButton, pauseButton, removeButton].forEach(addSubview)
         update()
         setAccessibilityElement(true); setAccessibilityRole(.button)
         restyle()
@@ -106,7 +118,11 @@ final class DownloadRow: NSView {
     }
     func performDeleteFromDisk() { if isFinished { deleteFromDisk?(item.record.id) } }
     func performPause() { if item.canTogglePause { togglePause?(item.record.id) } }
-    func performOpen() { if isFinished { open?(item.record.url) } }
+    /// Opens a finished download; for one still going, toggles opening it once it's done.
+    func performOpen() {
+        if isFinished { open?(item.record.url) }
+        else if item.state != .cancelling { toggleOpenWhenDone?(item.record.id) }
+    }
     func update() {
         let url = item.record.url
         title.stringValue = url.lastPathComponent
@@ -141,16 +157,30 @@ final class DownloadRow: NSView {
         pauseButton.isEnabled = item.canTogglePause
         updateRemoveButton(); updatePreviewButton()
         removeButton.isEnabled = item.state != .cancelling
-        setAccessibilityLabel("\(title.stringValue), \(detail.stringValue)")
+        showWhenDone(item.opensWhenDone)
+        setAccessibilityLabel("\(title.stringValue), \(detail.stringValue)"+(item.opensWhenDone ? ", opening when done" : ""))
         var actions: [NSAccessibilityCustomAction] = []
         if canPreview { actions.append(NSAccessibilityCustomAction(name: "Quick Look") { [weak self] in self?.performPreview(); return true }) }
         if isFinished { actions.append(NSAccessibilityCustomAction(name: "Remove from List") { [weak self] in self?.performRemove(); return true }) }
         else {
+            actions.append(NSAccessibilityCustomAction(name: item.opensWhenDone ? "Don’t Open When Done" : "Open When Done") { [weak self] in self?.performOpen(); return true })
             actions.append(NSAccessibilityCustomAction(name: item.showsResume ? "Resume Download" : "Pause Download") { [weak self] in self?.performPause(); return true })
             actions.append(NSAccessibilityCustomAction(name: "Cancel Download") { [weak self] in self?.performRemove(); return true })
         }
         setAccessibilityCustomActions(actions)
         restyle()
+    }
+    /// Fades the third line in or out, at once while the row isn't on screen.
+    private func showWhenDone(_ shown: Bool) {
+        guard shown != showsWhenDone else { return }
+        showsWhenDone = shown
+        let alpha: CGFloat = shown ? 1 : 0
+        guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { whenDone.alphaValue = alpha; return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.whenDoneFade
+            context.timingFunction = CAMediaTimingFunction(name: shown ? .easeOut : .easeIn)
+            whenDone.animator().alphaValue = alpha
+        }
     }
     static func detail(for url: URL, progress: Progress?) -> String {
         let format = { (bytes: Int64) in ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
@@ -177,6 +207,7 @@ final class DownloadRow: NSView {
         let width = max(0, bounds.width-x-trailing)
         title.frame = NSRect(x: x, y: 6, width: width, height: 17)
         detail.frame = NSRect(x: x, y: 23, width: width, height: 14)
+        whenDone.frame = NSRect(x: x, y: 37, width: width, height: Self.whenDoneHeight)
     }
     override func updateTrackingAreas() {
         super.updateTrackingAreas(); removeOwnTrackingAreas()
@@ -201,7 +232,7 @@ final class DownloadRow: NSView {
         if inside { performOpen() }
     }
     override func accessibilityPerformPress() -> Bool {
-        guard isFinished else { return false }
+        guard isFinished || item.state != .cancelling else { return false }
         performOpen(); return true
     }
     /// The highlight changes immediately, without fading.

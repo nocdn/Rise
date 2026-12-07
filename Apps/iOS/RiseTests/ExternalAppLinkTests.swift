@@ -76,11 +76,29 @@ final class ExternalAppLinkTests: XCTestCase {
         let browser = BrowserViewController(startURL: nil)
         var opened: [URL] = []
         browser.openExternalURL = { url, completion in opened.append(url); completion(true) }
-        let probe = try await fixture(browser)
-        try await browser.webView.evaluateJavaScript("location.href = '\(Self.invitation)'")
+        // On its own, well after any tap: WebKit carries a tap through timers of up to a second.
+        let probe = try await fixture(browser, body: "<script>setTimeout(() => location.href = '\(Self.invitation)', 1500)</script>")
         try await waitForAppLink(probe)
         XCTAssertEqual(probe.appPolicy, .cancel)
         XCTAssertTrue(opened.isEmpty)
+    }
+
+    /// YouTube's Open App is a link to `vnd.youtube://` whose click handler sets `location`
+    /// to it instead, which WebKit calls a navigation of type other, made by the tap.
+    @MainActor func testATappedButtonsOwnScriptNavigationOpensItsApp() async throws {
+        let browser = BrowserViewController(startURL: nil)
+        var opened: [URL] = []
+        browser.openExternalURL = { url, completion in opened.append(url); completion(true) }
+        let probe = try await fixture(browser, body: """
+            <a id='open' href='\(Self.invitation)?from=href'>Open App</a>
+            <script>document.getElementById('open').onclick = event => { event.preventDefault(); location.href = '\(Self.invitation)' }</script>
+            """)
+        // evaluateJavaScript runs as the user's own gesture, as a tap does.
+        try await browser.webView.evaluateJavaScript("document.getElementById('open').click()")
+        try await waitForAppLink(probe)
+        XCTAssertEqual(probe.appPolicy, .cancel)
+        XCTAssertEqual(opened, [Self.invitation])
+        XCTAssertEqual(browser.tabs.count, 1)
     }
 
     @MainActor func testNewWindowAppLinkDoesNotCreateBlankTabWhenPopupsAreAllowed() async throws {

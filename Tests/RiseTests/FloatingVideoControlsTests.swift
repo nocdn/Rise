@@ -110,10 +110,10 @@ final class FloatingVideoControlsTests: XCTestCase {
         XCTAssertTrue(popover.isShown)
         let text = try XCTUnwrap(popover.contentViewController?.view.subviews.first as? NSTextField)
         XCTAssertEqual(text.stringValue, "Close Picture in Picture and pause video")
-        close.updateModifiers(.shift)
+        close.setMinimizeMode(true)
         XCTAssertTrue(closeHint.popover === popover && popover.isShown, "Shift updates the same native popover")
         XCTAssertEqual(text.stringValue, "Hide Picture in Picture and keep playing")
-        close.updateModifiers([])
+        close.setMinimizeMode(false)
         XCTAssertEqual(text.stringValue, "Close Picture in Picture and pause video")
         popover.animates = false
         try hover(close, .mouseExited)
@@ -133,38 +133,39 @@ final class FloatingVideoControlsTests: XCTestCase {
         XCTAssertFalse(popover.isShown, "Removing a custom glyph anchor cancels a pending hint")
     }
 
-    @MainActor func testShiftMorphsOnlyTheHoveredXIntoAStationaryBar() throws {
+    @MainActor func testShiftOverThePictureMorphsTheXIntoAStationaryBar() throws {
         _ = NSApplication.shared
         let panel = FloatingVideoWindow(aspectRatio: 16.0/9, screen: try XCTUnwrap(NSScreen.main))
+        let outside = NSPoint(x: panel.videoFrame.minX-20, y: panel.videoFrame.midY)
+        var pointer = outside
+        panel.pointerLocation = { pointer }
         defer { panel.closeImmediately() }
-        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.present(); panel.contentView?.layoutSubtreeIfNeeded()
         let close = try XCTUnwrap(panel.overlay.subviews.compactMap { $0 as? FloatingVideoControl }.first)
         let body = try XCTUnwrap(close.layer?.sublayers?.first)
         let strokes = try XCTUnwrap(body.sublayers?.compactMap { $0 as? CAShapeLayer })
-        func hover(_ type: NSEvent.EventType, modifiers: NSEvent.ModifierFlags = []) throws {
-            let event = try XCTUnwrap(NSEvent.enterExitEvent(with: type, location: .zero, modifierFlags: modifiers,
-                timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
-            if type == .mouseEntered { close.mouseEntered(with: event) } else { close.mouseExited(with: event) }
+        func sendFlags(_ modifiers: NSEvent.ModifierFlags) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: modifiers,
+                timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56))
+            panel.sendEvent(event)
         }
-        panel.overlay.updateModifiers(.shift)
-        XCTAssertFalse(close.minimizesInBackground, "Holding Shift elsewhere does not change the X")
-        try hover(.mouseEntered)
+        try sendFlags(.shift)
+        XCTAssertFalse(close.minimizesInBackground, "Holding Shift outside the picture does not change the X")
+        pointer = NSPoint(x: panel.videoFrame.midX, y: panel.videoFrame.midY)
+        panel.updateMousePassThrough(modifiers: .shift)
+        XCTAssertTrue(close.minimizesInBackground, "Entering the picture with Shift already held also works")
+        try sendFlags([])
+        XCTAssertFalse(close.minimizesInBackground, "Releasing Shift restores the X")
         let positions = strokes.map(\.position)
-        let flags = try XCTUnwrap(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: .shift,
-            timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56))
-        panel.sendEvent(flags)
-        XCTAssertTrue(close.minimizesInBackground, "Shift changes it without moving the pointer")
+        try sendFlags(.shift)
+        XCTAssertTrue(close.minimizesInBackground, "Shift changes it while the pointer stays at the center of the picture")
         XCTAssertEqual(strokes.first?.path?.boundingBoxOfPath.height, 0)
         XCTAssertEqual(strokes.map(\.position), positions)
         XCTAssertTrue(strokes.allSatisfy { $0.animation(forKey: "hover") == nil }, "The bar has no downward hover motion")
         XCTAssertEqual(close.accessibilityLabel(), "Hide Picture in Picture and keep playing")
-        panel.overlay.updateModifiers([])
-        XCTAssertFalse(close.minimizesInBackground)
-        try hover(.mouseExited)
-        try hover(.mouseEntered, modifiers: .shift)
-        XCTAssertTrue(close.minimizesInBackground, "Entering while Shift is already held also works")
-        try hover(.mouseExited, modifiers: .shift)
-        XCTAssertFalse(close.minimizesInBackground)
+        pointer = outside
+        panel.updateMousePassThrough(modifiers: .shift)
+        XCTAssertFalse(close.minimizesInBackground, "Moving off the picture restores the X")
     }
 
     @MainActor func testSlowScrubbingContinuesThroughNativeMomentumAndCommitsPrecisely() {

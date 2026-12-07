@@ -57,10 +57,10 @@ enum DownloadGlyph {
         context.addPath(arrow(center: center)); context.strokePath()
     }
     /// The icon as a picture, for the stand-in a download lands on.
-    static func image(state: State, tint: NSColor, spin: Double = 0, size: CGFloat = 28) -> NSImage {
+    static func image(state: State, tint: NSColor, spin: Double = 0, faint: Double? = nil, size: CGFloat = 28) -> NSImage {
         NSImage(size: NSSize(width: size, height: size), flipped: true) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            draw(in: context, rect: rect, state: state, tint: tint, spin: spin); return true
+            draw(in: context, rect: rect, state: state, tint: tint, spin: spin, faint: faint); return true
         }
     }
 }
@@ -77,6 +77,14 @@ final class DownloadGlyphView: FlippedView {
     /// A finished download's closing, under way: from when, and from the track's faintness and
     /// the fraction shown as it began.
     private var closing: (start: CFTimeInterval, faint: Double, shown: Double)?
+    /// A download starting while none ran: when, as the track fades from the icon's grey to its faint grey.
+    private var opening: CFTimeInterval?
+    /// Started while hidden under a download's flight, whose stand-in shows the track still in
+    /// the icon's grey: it fades once the icon shows again, where it can be seen.
+    private var opensWhenShown = false
+    /// The fraction shown as a flight hid the icon, which its stand-in shows meanwhile: shown
+    /// again, the ring glides on from there rather than jumping.
+    private var shownWhenHidden: Double?
     /// Finished while hidden under a download's flight: closes once it shows again.
     private var closesWhenShown = false
     private var completing: Bool { closing != nil || closesWhenShown }
@@ -86,6 +94,11 @@ final class DownloadGlyphView: FlippedView {
     /// rest of the way round (a whole turn taking `closeFill`), and the full ring turns from
     /// blue back to the icon's grey.
     static let closeFade = 0.12, closeFill = 0.38, closeBlend = 0.2
+    /// A download starting turns the track faint smoothly, with the same easing as a finished ring
+    /// turning from blue back to grey but a little longer, alongside the blue filling in, never
+    /// holding it up.
+    static let openFade = 0.35
+    private static func easeInOut(_ t: Double) -> Double { t < 0.5 ? 4*t*t*t : 1-pow(-2*t+2, 3)/2 }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func setState(_ state: DownloadGlyph.State) {
@@ -101,9 +114,18 @@ final class DownloadGlyphView: FlippedView {
             } else { shown = fraction; from = fraction; to = fraction }
         }
         if state == .indeterminate, self.state != .indeterminate { spinStart = CACurrentMediaTime() }
+        if state == .idle || !animated { opening = nil; opensWhenShown = false }
+        else if self.state == .idle { if isHidden { opensWhenShown = true } else { opening = CACurrentMediaTime() } }
         self.state = state
         needsDisplay = true
-        if animated && (state == .indeterminate || from != to) { startLink() } else { stopLink() }
+        if animated && (state == .indeterminate || from != to || opening != nil) { startLink() } else { stopLink() }
+    }
+    /// A download's card has hit the icon's stand-in, whose track fades from `time`: the icon's
+    /// own fade runs from then too, rather than waiting to be shown.
+    func beginTrackFade(at time: CFTimeInterval) {
+        guard opensWhenShown || opening != nil else { return }
+        opensWhenShown = false; opening = time
+        needsDisplay = true; startLink()
     }
     /// Even a transfer which finishes before the first display frame fills
     /// smoothly before returning to the idle icon. A new transfer can take over.
@@ -119,14 +141,36 @@ final class DownloadGlyphView: FlippedView {
         case .progress: faint = 1; from = shown
         case .indeterminate: faint = 1; from = DownloadGlyph.unknownLength
         }
-        closesWhenShown = false
+        // Finished under its flight before its track had turned faint: that fade runs now, as
+        // the blue goes round.
+        if opensWhenShown { opening = CACurrentMediaTime() }
+        closesWhenShown = false; opensWhenShown = false
         closing = (CACurrentMediaTime(), faint, min(1, max(0, from)))
         state = .progress(1); shown = closing!.shown
         needsDisplay = true
         startLink()
     }
     override var isHidden: Bool {
-        didSet { if !isHidden, closesWhenShown { beginClosing() } }
+        didSet {
+            guard isHidden != oldValue else { return }
+            if isHidden {
+                // Its stand-in has the icon as it was a moment ago: the rest of the track's fade
+                // and the ring's glide wait for the icon to show again.
+                if opening != nil { opening = nil; opensWhenShown = true }
+                if case .progress = state { shownWhenHidden = shown }
+                return
+            }
+            let resumed = shownWhenHidden
+            shownWhenHidden = nil
+            if closesWhenShown { beginClosing(); return }
+            guard window != nil else { return }
+            if opensWhenShown { opensWhenShown = false; opening = CACurrentMediaTime() }
+            if let resumed, case .progress = state, closing == nil {
+                shown = resumed; from = resumed; glideStart = CACurrentMediaTime()
+            }
+            needsDisplay = true
+            if opening != nil || from != to || state == .indeterminate { startLink() }
+        }
     }
     /// Where a closing is at `now`: the track's faintness, the fraction shown, how far the ring
     /// has turned grey, and whether it's over.
@@ -137,16 +181,28 @@ final class DownloadGlyphView: FlippedView {
         let fill = Self.closeFill*(1-closing.shown)
         func progress(_ from: Double, _ duration: Double) -> Double { duration > 0 ? min(1, max(0, (elapsed-from)/duration)) : (elapsed >= from ? 1 : 0) }
         let easeOut = { (t: Double) in 1-pow(1-t, 3) }
-        let easeInOut = { (t: Double) in t < 0.5 ? 4*t*t*t : 1-pow(-2*t+2, 3)/2 }
+        let easeInOut = Self.easeInOut
         let faint = closing.faint+(1-closing.faint)*easeOut(progress(0, fade))
         let shown = closing.shown+(1-closing.shown)*easeInOut(progress(fade, fill))
         let blend = easeInOut(progress(fade+fill, Self.closeBlend))
-        return (faint, shown, blend, elapsed >= fade+fill+Self.closeBlend)
+        // Finished before its track was all the way faint, its fade goes on as the ring fills.
+        return (openingFaint(at: now).map { min($0, faint) } ?? faint, shown, blend, elapsed >= fade+fill+Self.closeBlend)
+    }
+    /// How faint the track has turned since a download started, while it's still turning.
+    private func openingFaint(at now: CFTimeInterval) -> Double? {
+        guard let opening else { return nil }
+        let t = (now-opening)/Self.openFade
+        return t < 1 ? Self.easeInOut(max(0, t)) : nil
+    }
+    /// How far the track has gone from the icon's grey to its faint grey, as drawn now.
+    var trackFaintness: Double {
+        let now = CACurrentMediaTime()
+        return closingPose(at: now)?.faint ?? (opensWhenShown ? 0 : nil) ?? openingFaint(at: now) ?? (state == .idle ? 0 : 1)
     }
     /// What it shows now, for a stand-in to copy.
-    var displayed: (state: DownloadGlyph.State, spin: Double) {
-        if case .progress = state { return (.progress(shown), 0) }
-        return (state, spin)
+    var displayed: (state: DownloadGlyph.State, spin: Double, faint: Double) {
+        if case .progress = state { return (.progress(shown), 0, trackFaintness) }
+        return (state, spin, trackFaintness)
     }
     private var spin: Double { (CACurrentMediaTime()-spinStart)/DownloadGlyph.spinPeriod }
     private func startLink() {
@@ -158,17 +214,18 @@ final class DownloadGlyphView: FlippedView {
         if let pose = closingPose(at: CACurrentMediaTime()) {
             shown = pose.shown
             needsDisplay = true
-            if pose.over { closing = nil; state = .idle; stopLink() }
+            if pose.over { closing = nil; opening = nil; state = .idle; stopLink() }
             return
         }
-        let t = min(1, (CACurrentMediaTime()-glideStart)/Self.glide)
+        let now = CACurrentMediaTime(), t = min(1, (now-glideStart)/Self.glide)
         shown = from+(to-from)*(1-pow(1-t, 3))
         needsDisplay = true
-        if state != .indeterminate, t >= 1 { stopLink() }
+        if opening != nil, openingFaint(at: now) == nil { opening = nil }
+        if state != .indeterminate, t >= 1, opening == nil { stopLink() }
     }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { stopLink(); if completing { closing = nil; closesWhenShown = false; state = .idle } }
+        if window == nil { stopLink(); opening = nil; opensWhenShown = false; if completing { closing = nil; closesWhenShown = false; state = .idle } }
         else if state == .indeterminate || from != to { startLink() }
     }
     override func draw(_ dirtyRect: NSRect) {
@@ -179,7 +236,8 @@ final class DownloadGlyphView: FlippedView {
             DownloadGlyph.draw(in: context, rect: bounds, state: .progress(pose.shown), tint: tint, faint: pose.faint, closing: pose.blend)
             return
         }
-        DownloadGlyph.draw(in: context, rect: bounds, state: shownState, tint: tint, spin: spin)
+        DownloadGlyph.draw(in: context, rect: bounds, state: shownState, tint: tint, spin: spin,
+                           faint: opensWhenShown ? 0 : openingFaint(at: CACurrentMediaTime()))
     }
 }
 

@@ -81,6 +81,57 @@ final class DownloadFlightTests: XCTestCase {
         XCTAssertEqual(glyph.state, .idle)
     }
 
+    /// A download starting turns the track from the icon's grey to its faint grey over 0.35 s,
+    /// eased as a finished ring turns from blue back to grey, not at once, and the blue fills meanwhile.
+    @MainActor func testAStartingDownloadFadesTheTrackRatherThanSnapping() async throws {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Reduce Motion") }
+        let browser = browser(); defer { clean(browser) }
+        browser.window?.setFrameOrigin(NSPoint(x: 80, y: 80))
+        let glyph = browser.sidebar.archiveButton.glyph
+        XCTAssertEqual(glyph.trackFaintness, 0, "Idle, the track is the icon's grey")
+        glyph.setState(.progress(0.2))
+        XCTAssertLessThan(glyph.trackFaintness, 0.1, "It doesn't snap faint")
+        try await Task.sleep(for: .milliseconds(175))
+        XCTAssertGreaterThan(glyph.trackFaintness, 0.2); XCTAssertLessThan(glyph.trackFaintness, 0.95)
+        guard case .progress(let filled) = glyph.displayed.state else { return XCTFail("No progress") }
+        XCTAssertGreaterThan(filled, 0.2*0.9, "The blue has filled in meanwhile")
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(glyph.trackFaintness, 1, "Faint within 0.35 s")
+        glyph.setState(.progress(0.5))
+        XCTAssertEqual(glyph.trackFaintness, 1, "Progress along the way leaves it faint")
+        glyph.setState(.idle); glyph.setState(.indeterminate)
+        XCTAssertLessThan(glyph.trackFaintness, 0.1, "An unknown size fades in too")
+        glyph.setState(.idle)
+    }
+
+    /// A download's flight hides the icon under a stand-in the moment the download starts: the
+    /// stand-in shows the track still in the icon's grey. Its card's impact starts the fade
+    /// (the live downloads menu check); without one, the fade waits until the icon shows again,
+    /// where it can be seen, with the ring gliding on from where the stand-in had it.
+    @MainActor func testTheTrackFadesOnceTheFlightHasLandedNotUnderIt() async throws {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Reduce Motion") }
+        let browser = browser(); defer { clean(browser) }
+        browser.window?.setFrameOrigin(NSPoint(x: 80, y: 80))
+        let button = browser.sidebar.archiveButton, glyph = button.glyph
+        // As a download begins: the icon takes its progress, then the flight takes its picture and hides it.
+        glyph.setState(.progress(0.6))
+        XCTAssertLessThan(glyph.displayed.faint, 0.1, "The stand-in is drawn with the track still grey")
+        button.isGlyphHidden = true
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(glyph.trackFaintness, 0, "Under the flight, the fade waits")
+        button.isGlyphHidden = false
+        XCTAssertLessThan(glyph.trackFaintness, 0.1, "Landed, it starts from grey")
+        guard case .progress(let fraction) = glyph.displayed.state else { return XCTFail("No progress") }
+        XCTAssertLessThan(fraction, 0.2, "The ring glides on from the stand-in's, rather than jumping")
+        try await Task.sleep(for: .milliseconds(175))
+        XCTAssertGreaterThan(glyph.trackFaintness, 0.2); XCTAssertLessThan(glyph.trackFaintness, 0.95)
+        guard case .progress(let filled) = glyph.displayed.state else { return XCTFail("No progress") }
+        XCTAssertGreaterThan(filled, 0.6*0.9, "The blue doesn't wait for the fade")
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(glyph.trackFaintness, 1)
+        glyph.setState(.idle)
+    }
+
     @MainActor func testCompletionUnderAFlightClosesTheRingOnceTheIconShowsAgainWithinThreeQuartersOfASecond() async throws {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Reduce Motion") }
         let browser = browser(); defer { clean(browser) }

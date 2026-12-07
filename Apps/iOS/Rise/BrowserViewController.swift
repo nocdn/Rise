@@ -926,7 +926,8 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         let offersLink = link != nil && !appStoreLinks.isDismissed(for: page)
         let file = offersLink ? nil : fileDocuments.offer(for: page)
         if let current = toast as? AppStoreToast, !current.dismissed {
-            if current.page === page, current.link == link, offersLink { return }
+            // The store's own redirect reorders the listing's query: it's still the same app.
+            if current.page === page, current.link.appID == link?.appID, offersLink { return }
             current.dismiss(animated: false)
         } else if let current = toast as? FileSaveToast, !current.dismissed {
             // Saved stays to say so until it leaves.

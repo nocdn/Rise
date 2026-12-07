@@ -104,6 +104,7 @@ For more about the engine, see [Engine/README.md](Engine/README.md). For passkey
 
 - ⭐ **Find and Ask**: press ⌘F to find text. Type a question instead, and the AI answers it about the page. This also works in PDFs: Find counts and steps through the matches on every page, and the AI reads the whole PDF and the text that you selected in it.
 - **Annotations**: select text and press ⌃⌘A to ask about it. The answer stays on the page as a numbered note, also after a reload.
+- ⭐ **Translate on Page**: select text that isn't in English, right-click it and choose Translate on Page. The text is translated into English where it is on the page, on your Mac.
 - ⭐ **Link summaries**: hold ⌥ over a link to see a short summary of the page that it opens.
 - **AI chat**: press ⌘E to open a chat beside the page. It can read and use your tabs, and you can mention a tab by its name. Choose the AI provider and model in Settings → AI.
 - ⭐ **Local times**: select a time in another time zone, such as "3pm PST", and right-click it. The menu shows that time in your own time zone. Press ⌥⌘T to change all the times on a page to your time zone, and again to change them back.
@@ -201,7 +202,7 @@ The iPhone app uses Apple's WebKit engine. To build it, see [Apps/iOS/README.md]
 - ⭐ **Link previews**: touch and hold a link to see a live preview of the page.
 - **Explain and ask**: select text and choose Explain in Context, or ask a question about the page. You can change the AI's prompts in AI Options.
 - ⭐ **Font info**: select text and choose Font info to see its font and size.
-- ⭐ **Translation**: on a page that isn't in English, tap the translate button in More. The page is translated on your iPhone.
+- ⭐ **Translation**: on a page that isn't in English, tap the translate button in More. The page is translated on your iPhone. To translate only some text, select it and choose Translate; it's translated where it is on the page.
 - ⭐ **Local times**: select a time in another time zone, such as "11pm PST". The menu shows it in your own time, and you can copy it or add it to Calendar.
 - **Unit conversion**: select a weight, distance, temperature or speed in other units, such as "5 km" or "75°F". The menu shows it in your own units instead of the system's conversion, and can change all the measurements on the page to them. Choose metric, US or UK in More → Site settings → App settings.
 - ⭐ **Events**: select an event, such as an invitation's date, time and place. You can add it to Calendar or Reminders.

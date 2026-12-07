@@ -6,6 +6,8 @@ enum DownloadMotion {
     static let trayInResponse = 0.3, trayInBounce = 0.28, trayOutResponse = 0.3, trayOutBounce = 0.0
     /// With the sidebar hidden, the tile stays this long after the last download lands.
     static let trayHold = 0.5
+    /// A download starting turns the icon's track faint a moment after its card hits the icon.
+    static let trackFadeDelay = 0.05
 }
 
 /// The iOS app's download flight (`MobileDownloadFlightPath`), mirrored to arc over the
@@ -79,6 +81,8 @@ struct DownloadFlightPath {
     private weak var source: DownloadGlyphView?
     private let theme: RiseTheme, tint: NSColor
     private var endTime: CFTimeInterval = 0, endWork: DispatchWorkItem?
+    /// The icon the stand-in shows, and how faint its track is there.
+    private var standIn: (state: DownloadGlyph.State, spin: Double, faint: Double) = (.idle, 0, 0)
     var finished: (() -> Void)?
     var usesTray: Bool { button == nil }
     private(set) var flights = 0
@@ -144,6 +148,9 @@ struct DownloadFlightPath {
             guard self?.window != nil else { return }
             NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
         }
+        DispatchQueue.main.asyncAfter(deadline: .now()+path.duration+DownloadMotion.trackFadeDelay) { [weak self] in
+            self?.fadeTrack()
+        }
         scheduleEnd(after: start+path.totalDuration)
     }
 
@@ -152,8 +159,9 @@ struct DownloadFlightPath {
         landing.frame = target
         glyph.frame = landing.bounds.insetBy(dx: (target.width-28)/2, dy: (target.height-28)/2)
         glyph.contentsScale = scale; glyph.contentsGravity = .resize
-        let shown = source?.displayed ?? (.idle, 0)
-        glyph.contents = DownloadGlyph.image(state: shown.state, tint: tint, spin: shown.spin)
+        let shown = source?.displayed ?? (.idle, 0, 0)
+        standIn = shown
+        glyph.contents = DownloadGlyph.image(state: shown.state, tint: tint, spin: shown.spin, faint: shown.faint)
         if let button {
             button.isGlyphHidden = true
             landing.backgroundColor = nil; landing.shadowOpacity = 0; landing.borderWidth = 0
@@ -168,6 +176,25 @@ struct DownloadFlightPath {
             landing.shadowRadius = 3; landing.shadowOffset = CGSize(width: 0, height: 1)
             slideTile(in: true)
         }
+    }
+    /// Just after the card hits it, a download starting turns the icon's track faint: the stand-in
+    /// fades to it, and the icon itself, under it until the flight ends, goes on from the same moment.
+    private func fadeTrack() {
+        guard window != nil, standIn.faint < 1, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let start = CACurrentMediaTime()
+        source?.beginTrackFade(at: start)
+        let scale = glyph.contentsScale
+        let faint = DownloadGlyph.image(state: standIn.state, tint: tint, spin: standIn.spin, faint: 1).layerContents(forContentsScale: scale)
+        standIn.faint = 1
+        let fade = CABasicAnimation(keyPath: "contents")
+        fade.fromValue = glyph.presentation()?.contents ?? glyph.contents; fade.toValue = faint
+        fade.duration = DownloadGlyphView.openFade
+        // The icon's own ease in and out (a cubic), as its ring turns from blue back to grey.
+        fade.timingFunction = CAMediaTimingFunction(controlPoints: 0.65, 0, 0.35, 1)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        glyph.contents = faint
+        glyph.add(fade, forKey: "track")
+        CATransaction.commit()
     }
     /// The tile springs in from beyond the window's left edge, slightly overshooting.
     private func slideTile(in coming: Bool, completion: (() -> Void)? = nil) {

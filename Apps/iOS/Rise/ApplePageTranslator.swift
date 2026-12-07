@@ -5,12 +5,13 @@ import UIKit
 /// Apple handles model downloads and their consent UI. Page text stays on the device.
 @available(iOS 18.0, *)
 @MainActor enum ApplePageTranslator {
-    static func translate(_ texts: [String], from language: String, in presenter: UIViewController) async throws -> [String] {
-        let source = Locale.Language(identifier: language), target = Locale.Language(identifier: "en")
+    static func translate(_ texts: [String], from language: String?, in presenter: UIViewController) async throws -> [String] {
+        // Without a language, the system tells it, as it can only when asked through SwiftUI.
+        let source = language.map { Locale.Language(identifier: $0) }, target = Locale.Language(identifier: "en")
         let availability: LanguageAvailability
         if #available(iOS 26.4, *) { availability = LanguageAvailability(preferredStrategy: .highFidelity) }
         else { availability = LanguageAvailability() }
-        if #available(iOS 26.0, *), await availability.status(from: source, to: target) == .installed {
+        if #available(iOS 26.0, *), let source, await availability.status(from: source, to: target) == .installed {
             let session: TranslationSession
             if #available(iOS 26.4, *) { session = TranslationSession(installedSource: source, target: target, preferredStrategy: .highFidelity) }
             else { session = TranslationSession(installedSource: source, target: target) }
@@ -46,7 +47,7 @@ import UIKit
         let configuration: TranslationSession.Configuration
         private var continuation: CheckedContinuation<[String], Error>?
         private var result: Result<[String], Error>?
-        init(texts: [String], source: Locale.Language, target: Locale.Language) {
+        init(texts: [String], source: Locale.Language?, target: Locale.Language) {
             self.texts = texts
             if #available(iOS 26.4, *) { configuration = .init(source: source, target: target, preferredStrategy: .highFidelity) }
             else { configuration = .init(source: source, target: target) }

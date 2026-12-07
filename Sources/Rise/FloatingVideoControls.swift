@@ -61,9 +61,8 @@ import AppKit
         guard let window, window.isVisible else { setControlsVisible(false); return }
         setControlsVisible(bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)))
         playButton.refreshGrowth()
-        updateModifiers(NSEvent.modifierFlags)
     }
-    func updateModifiers(_ modifiers: NSEvent.ModifierFlags) { closeControl.updateModifiers(modifiers) }
+    func setMinimizeMode(_ minimize: Bool) { closeControl.setMinimizeMode(minimize) }
     func hideHoverHints() { closeControl.hideHoverHint(); returnControl.hideHoverHint() }
     private func setControlsVisible(_ visible: Bool) {
         guard visible != controlsVisible else { return }
@@ -100,7 +99,7 @@ import AppKit
 
 /// A white glyph with no background, over the scrim's darker top edge, in a
 /// 30pt square that keeps the controls' spacing. The return arrows spread apart
-/// on hover; the X morphs into a stationary bar while Shift is held over it.
+/// on hover; the X morphs into a stationary bar while Shift is held over the video.
 @MainActor final class FloatingVideoControl: NSView {
     enum Glyph { case cross, arrows }
     var action: (() -> Void)?
@@ -112,12 +111,11 @@ import AppKit
     private let glyph: Glyph
     private let title: String
     private(set) var hoverHint: ButtonHoverHint?
-    private var shiftHeld = false
     private(set) var minimizesInBackground = false
     /// Holds the glyph, so the whole button shrinks slightly while pressed.
     private let body = CALayer()
     private var hovering = false {
-        didSet { updateCloseMode(); updateGlyph(); applyHoverBackground(); hoverHint?.setHovered(hovering) }
+        didSet { updateGlyph(); applyHoverBackground(); hoverHint?.setHovered(hovering) }
     }
     private var pressed = false {
         didSet {
@@ -230,11 +228,7 @@ import AppKit
         path.addLine(to: CGPoint(x: bounds.midX+dx, y: bounds.midY+dy))
         return path
     }
-    func updateModifiers(_ modifiers: NSEvent.ModifierFlags) {
-        shiftHeld = modifiers.contains(.shift); updateCloseMode()
-    }
-    private func updateCloseMode() {
-        let minimize = glyph == .cross && hovering && shiftHeld && alternateAction != nil
+    func setMinimizeMode(_ minimize: Bool) {
         guard minimize != minimizesInBackground else { return }
         minimizesInBackground = minimize
         let label = minimize ? "Hide Picture in Picture and keep playing" : title
@@ -285,9 +279,9 @@ import AppKit
         layer.add(animation, forKey: "hover")
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseEntered(with event: NSEvent) { updateModifiers(event.modifierFlags); hovering = true }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
-    override func mouseDown(with event: NSEvent) { hoverHint?.hide(); updateModifiers(event.modifierFlags); pressed = true }
+    override func mouseDown(with event: NSEvent) { hoverHint?.hide(); pressed = true }
     override func mouseDragged(with event: NSEvent) { pressed = bounds.contains(convert(event.locationInWindow, from: nil)) }
     override func mouseUp(with event: NSEvent) {
         let inside = bounds.contains(convert(event.locationInWindow, from: nil))

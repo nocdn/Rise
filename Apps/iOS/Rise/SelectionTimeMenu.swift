@@ -43,6 +43,7 @@ final class RiseWebView: WKWebView {
         SelectionTimeMenu.build(builder, in: self)
         SelectionCurrencyMenu.build(builder, in: self)
         SelectionMeasurementMenu.build(builder, in: self)
+        SelectionTranslationMenu.build(builder, in: self)
         SelectionExplanation.build(builder, in: self)
         SelectionFontInfo.build(builder, in: self)
         SelectionTimeNativeMenu.removeCopyLinkWithHighlight(from: builder)

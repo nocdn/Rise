@@ -20,6 +20,12 @@ extension BrowserViewController {
         }
     }
 
+    /// WebKit's own word on whether a tap or key press is behind a navigation, as Safari asks
+    /// before opening an app from a script; WebKit doesn't make it public.
+    static func isUserInitiated(_ action: WKNavigationAction) -> Bool {
+        action.responds(to: NSSelectorFromString("_isUserInitiated")) && action.value(forKey: "_isUserInitiated") as? Bool == true
+    }
+
     static func isExternalAppURL(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased() else { return false }
         // Keep browser documents and Rise's own routes out of UIApplication.open.
@@ -28,11 +34,12 @@ extension BrowserViewController {
     }
 
     /// Consume app schemes before WebKit tries to load them as web documents.
-    /// Only a tapped link in the visible page can hand control to another app.
+    /// Only a tap in the visible page can hand control to another app: a link, or a page's
+    /// own handler for the tap, as YouTube's Open App sets `location` to `vnd.youtube://`.
     func handleExternalAppLink(_ action: WKNavigationAction, in page: WKWebView) -> Bool {
         guard let url = action.request.url, Self.isExternalAppURL(url) else { return false }
         guard page === webView, !isPanelOpen, presentedViewController == nil,
-              action.navigationType == .linkActivated, action.sourceFrame.isMainFrame,
+              action.navigationType == .linkActivated || Self.isUserInitiated(action), action.sourceFrame.isMainFrame,
               action.targetFrame?.isMainFrame != false, !action.shouldPerformDownload,
               action.request.httpMethod == "GET" else { return true }
 

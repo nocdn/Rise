@@ -128,11 +128,8 @@ private final class PassthroughView: FlippedView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        scroll.drawsBackground = false; scroll.borderType = .noBorder
-        scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true; scroll.scrollerStyle = .overlay
+        scroll.useCardScroller(); scroll.borderType = .noBorder
         scroll.verticalScrollElasticity = .allowed; scroll.horizontalScrollElasticity = .none
-        // The calendar card's scroller: a thin, light bar with no track, darker under the pointer.
-        scroll.verticalScroller = GmailScroller(); scroll.verticalScroller?.controlSize = .small
         scroll.documentView = stack
         scroll.contentView.postsBoundsChangedNotifications = true
         // At once, rather than queued, to tell the user's scrolls from the conversation's own.

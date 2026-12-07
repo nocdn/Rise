@@ -23,6 +23,8 @@ struct DownloadRecord: Codable, Equatable {
         fileprivate(set) var state: State
         fileprivate(set) var receivedBytes: Int64 = 0, totalBytes: Int64 = 0
         fileprivate(set) var bytesPerSecond: Double = 0
+        /// Clicked while still downloading: its file opens as soon as it's done.
+        fileprivate(set) var opensWhenDone = false
         private var previousBytes: Int64 = 0
         private var previousTime = ProcessInfo.processInfo.systemUptime
         fileprivate var resumeBase: Int64 = 0
@@ -59,6 +61,8 @@ struct DownloadRecord: Codable, Equatable {
     private var timer: Timer?
     var onChange: (() -> Void)?
     var onFinish: ((Item) -> Void)?
+    /// Opens a finished download's file, for one asked to open when done.
+    var openFinished: ((URL) -> Void)?
     static let limit = 200
 
     init(storeURL: URL) {
@@ -82,6 +86,11 @@ struct DownloadRecord: Codable, Equatable {
         transfers[id] = make(item, self)
     }
     func togglePause(_ id: UUID) { transfers[id]?.togglePause() }
+    /// Whether a download still going opens its file once it's done, wherever Rise is by then.
+    func toggleOpensWhenDone(_ id: UUID) {
+        guard let item = items.first(where: { $0.record.id == id }), !item.isFinished, item.state != .cancelling else { return }
+        item.opensWhenDone.toggle(); changed()
+    }
     func cancel(_ id: UUID) { transfers[id]?.cancel() }
     func setState(_ state: Item.State, for id: UUID) {
         guard let item = items.first(where: { $0.record.id == id }), !item.isFinished else { return }
@@ -96,7 +105,10 @@ struct DownloadRecord: Codable, Equatable {
     func finish(_ id: UUID) {
         guard let item = items.first(where: { $0.record.id == id }), !item.isFinished else { return }
         item.readProgress(); item.progress = nil; item.state = .finished; item.bytesPerSecond = 0
+        let opens = item.opensWhenDone
+        item.opensWhenDone = false
         transfers[id] = nil; save(); onFinish?(item); changed()
+        if opens { openFinished?(item.record.url) }
     }
     /// Clears the list entry only; the completed file stays on disk.
     func remove(_ id: UUID) {

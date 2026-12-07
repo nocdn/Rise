@@ -63,6 +63,11 @@ import WebKit
         super.init()
         load()
         liveActivities = DownloadLiveActivities()
+        // A download deleted meanwhile in Settings › General › iPhone Storage › Rise, or in
+        // Files, leaves the list as Rise comes back.
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.forgetDeletedFiles() }
+        }
     }
     #if DEBUG
     /// Real WebKit download audits use an isolated directory, leaving saved downloads intact.
@@ -130,6 +135,12 @@ import WebKit
 
     /// Clears the list, cancelling any downloads still going. Finished files stay in Downloads.
     func removeAll() { remove(Set(items.map(\.id))) }
+
+    /// Takes finished downloads whose files have gone, deleted outside Rise, off the list.
+    func forgetDeletedFiles() {
+        let gone = items.filter { $0.state == .finished && !FileManager.default.fileExists(atPath: $0.url.path) }
+        if !gone.isEmpty { remove(Set(gone.map(\.id))) }
+    }
 
     // MARK: WKDownloadDelegate
 

@@ -76,6 +76,30 @@ final class ReviewFixesTests: XCTestCase {
         XCTAssertTrue(MobileDownloads(directory: directory).items.isEmpty)
     }
 
+    /// Deleted in Settings › iPhone Storage or in Files while Rise was away, a download leaves
+    /// the list as Rise comes back; the others stay, listed and saved.
+    @MainActor func testDownloadsDeletedOutsideRiseLeaveTheList() throws {
+        let directory = URL.temporaryDirectory.appending(path: "RiseDeletedOutside-\(UUID())")
+        let folder = directory.appending(path: "Downloads", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let gone = folder.appending(path: "Comic.cbz"), kept = folder.appending(path: "Song.mp4")
+        for url in [gone, kept] { try Data("fixture".utf8).write(to: url) }
+        let records: [[String: Any]] = [gone, kept].map { ["id": UUID().uuidString, "name": $0.lastPathComponent, "date": 0] }
+        try JSONSerialization.data(withJSONObject: records).write(to: directory.appending(path: "Downloads.json"))
+        let downloads = MobileDownloads(directory: directory)
+        var changes = 0
+        downloads.onListChange = { changes += 1 }
+        downloads.forgetDeletedFiles()
+        XCTAssertEqual(changes, 0, "Nothing gone, nothing changes")
+        try FileManager.default.removeItem(at: gone)
+        downloads.forgetDeletedFiles()
+        XCTAssertEqual(downloads.items.map(\.name), ["Song.mp4"])
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(MobileDownloads(directory: directory).items.map(\.name), ["Song.mp4"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.path))
+    }
+
     @MainActor func testDeletionFailureKeepsRow() throws {
         let directory = URL.temporaryDirectory.appending(path: "RiseDeleteFailure-\(UUID())")
         let folder = directory.appending(path: "Downloads")

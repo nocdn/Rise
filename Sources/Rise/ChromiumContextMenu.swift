@@ -156,6 +156,11 @@ import RiseChromium
         if !selection.isEmpty, info.linkURL == nil {
             group()
             if !info.editable {
+                if SelectionTranslation.offers(selection) {
+                    add("Translate on Page") { [weak self, weak page] in
+                        if let page { self?.translateSelection(in: page) }
+                    }
+                }
                 add("Ask About Selection…") { [weak self, weak page] in
                     if let page { self?.annotations.create(in: page, fallback: selection) }
                 }
