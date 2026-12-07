@@ -78,6 +78,11 @@ import RiseCore
     func makeTabMenu(_ id: UUID) -> NSMenu? {
         guard let tab = tabs.first(where: { $0.id == id }) else { return nil }
         let menu = NSMenu()
+        menu.autoenablesItems = false
+        let link = tab.url.flatMap { $0.absoluteString == "about:blank" ? nil : $0 }
+        let copy = menuItem("Copy Link") { [weak self] in if let link { self?.copyLink(link) } }
+        copy.isEnabled = link != nil
+        menu.addItem(copy)
         let pin = menuItem(tab.pinned ? "Unpin Tab" : "Pin Tab") { [weak self] in self?.togglePin(id) }
         pin.isEnabled = tab.pinned || canPinTab && !splitGroups.contains { $0.contains(id) }
         menu.addItem(pin)

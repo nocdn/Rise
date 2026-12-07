@@ -420,14 +420,16 @@ import RiseCore
             }
         }
         // The sidebar, back, forward and reload buttons take developer mode's red, as its own buttons have it.
-        let red = min(1, max(0, developerProgress))
-        let navigationTint = red > 0 ? (shownInk.strong.blended(withFraction: red, of: Self.developerRed) ?? Self.developerRed) : shownInk.strong
-        for button in navigation {
-            if button.contentTintColor != navigationTint { button.contentTintColor = navigationTint }
-            button.hoverColor = shownInk.hover
-        }
+        for button in navigation where button.superview === self { applyNavigationInk(to: button) }
         for case let notice as BarNotice in subviews { notice.tint(noticeInk) }
         updateText()
+    }
+
+    func applyNavigationInk(to button: ChromeButton) {
+        let red = min(1, max(0, developerProgress))
+        let navigationTint = red > 0 ? (shownInk.strong.blended(withFraction: red, of: Self.developerRed) ?? Self.developerRed) : shownInk.strong
+        if button.contentTintColor != navigationTint { button.contentTintColor = navigationTint }
+        if button.hoverColor != shownInk.hover { button.hoverColor = shownInk.hover }
     }
 
     private func updateText() {
@@ -497,8 +499,8 @@ import RiseCore
         }
         addressHost.frame = bounds
         layoutProgress()
-        for (button, centre) in zip(navigation, navigationCentres) {
-            button.frame = NSRect(x: centre-14, y: mid-14, width: 28, height: 28)
+        for (button, centre) in zip(navigation, navigationCentres) where button.superview === self {
+            button.frame = Self.navigationButtonFrame(centredAt: centre)
         }
         for (index, button) in trailingButtons.enumerated() where trailingButtonProgress > 0 {
             let centre = bounds.width-Metrics.extensionInset-trailingRoom+Metrics.extensionStride*CGFloat(index+1)
@@ -671,6 +673,9 @@ import RiseCore
     /// Where developer mode's buttons can run to: up to the pinned extensions.
     var developerControlsMaxX: CGFloat { extensionButtons.isEmpty ? bounds.width : extensionCentre(0)-14 }
     lazy var fullscreenSlide = FullscreenNavigationSlide(view: self)
+    static func navigationButtonFrame(centredAt centre: CGFloat) -> NSRect {
+        NSRect(x: centre-14, y: Metrics.midY-14, width: 28, height: 28)
+    }
     private(set) var isFullscreenHidden = false
     func setFullscreenHidden(_ hidden: Bool, animated: Bool) {
         if hidden != isFullscreenHidden {

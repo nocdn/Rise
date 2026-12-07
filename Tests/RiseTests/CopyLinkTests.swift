@@ -73,6 +73,24 @@ final class CopyLinkTests: XCTestCase {
         XCTAssertEqual(browser.navBar.notice?.text, "Copied Link")
         XCTAssertFalse(browser.navBar.copyButton.isShowingConfirmation, "That's for the page's own address")
     }
+
+    @MainActor func testTabMenuCopiesTheClickedTabsLinkAbovePinAndUnpin() throws {
+        let browser = browser(); defer { clean(browser) }
+        let tab = browser.addTab(), other = browser.addTab()
+        tab.requestedURL = URL(string: "https://example.org/other?one=two#section")
+        XCTAssertEqual(browser.selectedID, other.id)
+        for pin in ["Pin Tab", "Unpin Tab"] {
+            let menu = try XCTUnwrap(browser.makeTabMenu(tab.id))
+            XCTAssertEqual(Array(menu.items.prefix(2).map(\.title)), ["Copy Link", pin])
+            XCTAssertTrue(menu.items[0].isEnabled)
+            menu.performActionForItem(at: 0)
+            XCTAssertEqual(browser.linkPasteboard.string(forType: .string), tab.url?.absoluteString)
+            XCTAssertEqual(browser.selectedID, other.id)
+            if pin == "Pin Tab" { browser.togglePin(tab.id) }
+        }
+        XCTAssertFalse(try XCTUnwrap(browser.makeTabMenu(other.id)?.items.first).isEnabled, "A blank tab has no link to copy")
+    }
+
     @MainActor func testRightClickingTheAddressOffersCopyingPastingAndEditing() throws {
         let browser = browser(); defer { clean(browser) }
         let oldMenu = NSApp.mainMenu; defer { NSApp.mainMenu = oldMenu }

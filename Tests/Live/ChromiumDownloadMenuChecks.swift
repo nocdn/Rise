@@ -231,13 +231,28 @@ private final class DownloadMenuServer {
         check(browser.downloads.items.count == count && server.requests.count == requests, "A stale menu cannot download with a later document's context")
 
         // Other items used the same empty bridge, so cover those call sites too.
-        let links = try html("links", "<a id=link href='/clip.mp4?linked=1' download='linked-video.mp4'>Linked video</a><br><audio controls src='/clip.mp4' style='width:500px'></audio><br><img id=image src='/image.png' width=80 height=80>")
+        let inlineGIF = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+        let links = try html("links", """
+        <a id=link href='/clip.mp4?linked=1' download='linked-video.mp4'>Linked video</a><br>
+        <audio controls src='/clip.mp4' style='width:500px'></audio><br>
+        <img id=image src='/image.png' width=80 height=80>
+        <img id=gif src='/image.GIF?animated=1' width=80 height=80>
+        <img id=inline-gif src='data:image/gif;base64,\(inlineGIF)' width=80 height=80>
+        """)
         let imageData = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1kAAAAASUVORK5CYII=")!
         try imageData.write(to: folder.appendingPathComponent("image.png"))
+        let gifData = Data(base64Encoded: inlineGIF)!
+        try gifData.write(to: folder.appendingPathComponent("image.GIF"))
         let linksPage = browser.addTab(url: links).page as! ChromiumPage
         try await wait("The link, audio and image fixture loads") { linksPage.title == "links" && !linksPage.isLoading }
-        for (selector, title, expected) in [("#link", "Download Linked File", clip), ("audio", "Download Audio", clip), ("#image", "Download Image", imageData)] {
+        for (selector, title, expected) in [("#link", "Download Linked File", clip), ("audio", "Download Audio", clip),
+                                             ("#image", "Download Image", imageData), ("#gif", "Download GIF", gifData),
+                                             ("#inline-gif", "Download GIF", gifData)] {
             let (menu, _) = try await menu(in: linksPage, locate: "const r=document.querySelector('\(selector)').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]")
+            if title == "Download GIF" {
+                check(["Copy GIF", "Copy GIF Address"].allSatisfy { title in menu.items.contains { $0.title == title && $0.isEnabled } },
+                      "A GIF offers Copy GIF and Copy GIF Address: \(menu.items.map(\.title))")
+            }
             let item = try await download(title, from: menu, page: linksPage)
             check(try Data(contentsOf: item.record.url) == expected, "\(title) saves the exact resource")
             if selector == "#link" { check(item.record.url.lastPathComponent == "linked-video.mp4", "The link's suggested filename is retained") }

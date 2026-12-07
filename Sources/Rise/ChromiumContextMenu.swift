@@ -134,14 +134,19 @@ import RiseChromium
         }
         if let source = info.sourceURL, info.mediaKind != .none {
             group()
-            let noun = info.mediaKind == .image ? "Image" : info.mediaKind == .video ? "Video" : "Audio"
+            let noun: String
+            switch info.mediaKind {
+            case .image: noun = Self.isGIFSource(source) ? "GIF" : "Image"
+            case .video: noun = "Video"
+            default: noun = "Audio"
+            }
             add("Open \(noun) in New Tab") { openInNewTab(source) }
             add("Download \(noun)") {
                 guard info.mediaKind == .video else { info.download(source); return }
                 Task { info.download(await ContextMenuVideoSource.resolve(source, in: page)) }
             }
             add("Copy \(noun) Address") { copy(source) }
-            if info.mediaKind == .image { add("Copy Image", enabled: info.hasImageContents) { info.copyImage() } }
+            if info.mediaKind == .image { add("Copy \(noun)", enabled: info.hasImageContents) { info.copyImage() } }
             // The file itself rather than its address, which a link's own AirDrop above would send.
             if AirDropMenuItem.canSend([source]) {
                 let video = info.mediaKind == .video
@@ -212,6 +217,14 @@ import RiseChromium
             }
         }
         return menu.separatingIconSections()
+    }
+
+    private static func isGIFSource(_ source: URL) -> Bool {
+        if source.scheme?.lowercased() == "data" {
+            let header = source.absoluteString.dropFirst("data:".count).prefix { $0 != ";" && $0 != "," }
+            return header.lowercased() == "image/gif"
+        }
+        return source.pathExtension.lowercased() == "gif"
     }
 
     /// An extension's entry, or one of the page's own (as DevTools gives), as a menu item.

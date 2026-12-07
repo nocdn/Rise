@@ -140,6 +140,55 @@ final class SidebarShadowView: NSView {
         float.edge.isHidden = sidebarVisible || float.isOut
         return PageAppearance.inset+(width-PageAppearance.inset)*dock
     }
+
+    /// The sliding sidebar picks up the page bar's button when its titlebar slot reaches it.
+    /// The button crosses the page in the root view, then takes clicks in the native titlebar.
+    func placeSidebarToggle(beside plus: NSRect) -> NSRect? {
+        guard let button = toolbarButtons.first else { return nil }
+        let float = sidebarFloat
+        let pageFrame = PlainNavBar.navigationButtonFrame(centredAt: navBar.navigationCentres[0])
+        let slot = sidebar.minimalNewTab ? plus.offsetBy(dx: -(plus.width+2), dy: 0) : plus
+        let home = root.convert(pageFrame, from: navBar)
+        let target = root.convert(slot, from: toolbarHost)
+        let docking = sidebarVisible && float.dockProgress < 1 && !float.slidesDocked
+        let sliding = !sidebarVisible && float.isVisible && !float.slidesDocked && target.minX > home.minX
+
+        let parent: NSView, frame: NSRect
+        if isSidebarFloating && float.link == nil {
+            parent = toolbarHost; frame = slot
+        } else if docking || sliding {
+            parent = root
+            if docking {
+                let reach = 1-float.dockProgress
+                frame = home.offsetBy(dx: (target.minX-home.minX)*reach, dy: (target.minY-home.minY)*reach)
+            } else {
+                let travel = target.minX-home.minX
+                let distance = travel+SidebarFloatAppearance.inset-sidebar.frame.minX
+                let reach = min(1, travel/max(1, distance))
+                frame = home.offsetBy(dx: travel, dy: (target.minY-home.minY)*reach)
+            }
+        } else {
+            parent = navBar; frame = pageFrame
+        }
+        let moved = button.superview !== parent
+        if moved {
+            button.hoverHint?.setHovered(false)
+            if parent === root { root.addSubview(button, positioned: .above, relativeTo: sidebar) }
+            else { parent.addSubview(button) }
+        }
+        if button.frame != frame { button.frame = frame }
+        if parent === navBar {
+            if moved { navBar.applyNavigationInk(to: button); button.hoverHint?.appearance = nil }
+        } else {
+            if button.contentTintColor != theme.sidebarIcon { button.contentTintColor = theme.sidebarIcon }
+            let hover = theme.text.withAlphaComponent(0.07)
+            if button.hoverColor != hover { button.hoverColor = hover }
+            if button.hoverHint?.appearance != theme.appearance { button.hoverHint?.appearance = theme.appearance }
+        }
+        if moved { button.refreshHoverState() }
+        return parent === navBar ? nil : slot
+    }
+
     private var trafficLights: [NSButton] {
         [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { window?.standardWindowButton($0) }
     }

@@ -109,7 +109,7 @@ enum SidebarRollMotion {
         let w = bounds.width
         bookmarksPane.frame = NSRect(x: 0, y: SidebarBookmarksPane.top, width: w, height: max(0, bounds.height-44-SidebarBookmarksPane.top))
         let line = ceil(bookmarksTitle.intrinsicContentSize.height)
-        let end = minimalNewTab ? downloadsCentreX-14-6 : w-12
+        let end = bookmarksTitleTrailing ?? w-12
         let start = bookmarksTitleLeading
         bookmarksTitle.frame = NSRect(x: start, y: round(bookmarksTitleMidY-line/2), width: max(0, end-start), height: line)
     }

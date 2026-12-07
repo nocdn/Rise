@@ -51,6 +51,7 @@ import RiseCore
     let bookmarksTitle = NSTextField(labelWithString: "Bookmarks")
     var showsBookmarks = false
     var bookmarksTitleLeading: CGFloat = 78, bookmarksTitleMidY: CGFloat = 26
+    var bookmarksTitleTrailing: CGFloat? { didSet { if bookmarksTitleTrailing != oldValue { needsLayout = true } } }
     /// The minimal New Tab: a plus in the titlebar, level with the traffic lights and over the
     /// downloads button, in place of the New Tab row. The titlebar holds it, as it takes clicks
     /// there (`BrowserController.placeTitlebarNewTab`).

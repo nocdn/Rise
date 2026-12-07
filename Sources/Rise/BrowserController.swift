@@ -750,7 +750,6 @@ import RiseCore
         let room = sidebarVisible && sidebarFloat.dockProgress == 1 ? 0 : SidebarFloatAppearance.inset
         toolbarHost.frame.size.width = shown ? max(112, sidebar.frame.width-toolbarX-8)+room : 28
         carryTitlebarControls(by: carry)
-        placeTitlebarNewTab()
         placeBookmarksTitle()
         // The chat takes the window's right side, and the selected tab's DevTools go beside it.
         let chatRoom = layoutAIChat(in: b, pageLeft: pageLeft)
@@ -823,6 +822,7 @@ import RiseCore
         }
         layoutPeek()
         layoutFullscreenNavigation()
+        placeTitlebarNewTab()
         layoutLinkStatus()
         layoutTabScrollArrow()
         annotations.layout()
