@@ -119,10 +119,58 @@ import AppKit
 
     func testTheEdgeDoesNothingWhileTheSidebarIsDocked() {
         let browser = BrowserController(sessionURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), restore: false)
+        var clicks = 0
+        browser.sidebarFloat.revealClick = { clicks += 1 }
         XCTAssertTrue(browser.sidebarFloat.edge.isHidden)
+        browser.sidebarEdgeTouched(isKey: true)
         browser.revealFloatingSidebar()
         XCTAssertFalse(browser.isSidebarFloating)
+        XCTAssertEqual(clicks, 0)
         XCTAssertEqual(browser.sidebar.frame.minX, 0)
         browser.window?.close()
+    }
+
+    func testTouchingTheLeftEdgeGivesHapticFeedbackWhenOpening() {
+        let browser = collapsedBrowser()
+        defer { browser.window?.close() }
+        var clicks = 0
+        var floatingAtClick = false
+        browser.sidebarFloat.revealClick = {
+            clicks += 1
+            floatingAtClick = browser.isSidebarFloating
+        }
+
+        // Inactive window or open palette ignores the edge without a tap.
+        browser.sidebarEdgeTouched(isKey: false)
+        XCTAssertFalse(browser.isSidebarFloating)
+        XCTAssertEqual(clicks, 0)
+
+        browser.newTab()
+        browser.sidebarEdgeTouched(isKey: true)
+        XCTAssertFalse(browser.isSidebarFloating)
+        XCTAssertEqual(clicks, 0)
+        browser.hidePalette()
+
+        // Entering the edge opens the sidebar and taps once as it starts opening.
+        browser.sidebarEdgeTouched(isKey: true)
+        XCTAssertTrue(browser.isSidebarFloating)
+        XCTAssertTrue(floatingAtClick)
+        XCTAssertEqual(clicks, 1)
+
+        // Repeated edge events while already out do not tap again.
+        browser.sidebarEdgeTouched(isKey: true)
+        XCTAssertEqual(clicks, 1)
+
+        // Tucking doesn't tap; returning to the edge after it tucks taps again.
+        browser.tuckFloatingSidebar()
+        XCTAssertEqual(clicks, 1)
+        browser.sidebarEdgeTouched(isKey: true)
+        XCTAssertEqual(clicks, 2)
+
+        // Non-edge reveals (e.g. shortcuts) do not fire the edge haptic.
+        browser.tuckFloatingSidebar()
+        browser.revealFloatingSidebar()
+        XCTAssertTrue(browser.isSidebarFloating)
+        XCTAssertEqual(clicks, 2)
     }
 }

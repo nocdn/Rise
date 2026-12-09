@@ -58,6 +58,8 @@ final class SidebarShadowView: NSView {
     fileprivate var carried = NSPoint.zero
     let edge = SidebarEdgeView()
     let shadow = SidebarShadowView()
+    /// Subtle tap on the trackpad as the pointer reaches the left edge and starts opening the sidebar.
+    var revealClick: () -> Void = { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
     /// The sidebar is out, or on its way out.
     var isOut: Bool { slide.target > 0 }
     /// Still on screen, including on its way back in.
@@ -228,10 +230,11 @@ final class SidebarShadowView: NSView {
             if button.frame.origin != origin { button.setFrameOrigin(origin) }
         }
     }
-    func sidebarEdgeTouched() {
-        guard !sidebarVisible, !sidebarFloat.isOut, window?.isKeyWindow == true, NSEvent.pressedMouseButtons == 0,
+    func sidebarEdgeTouched(isKey: Bool? = nil) {
+        guard !sidebarVisible, !sidebarFloat.isOut, isKey ?? (window?.isKeyWindow == true), NSEvent.pressedMouseButtons == 0,
               !palette.isPresented, !isSwitchingTabs else { return }
         revealFloatingSidebar()
+        sidebarFloat.revealClick()
     }
     func revealFloatingSidebar() {
         guard !sidebarVisible else { return }
