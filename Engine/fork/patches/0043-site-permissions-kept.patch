@@ -15,10 +15,10 @@ index 550c19f235..5f7931de65 100644
  + (void)shutdown;
  @end
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
-index 01c45e3711..e2cbd13717 100644
+index 525b186260..ecdd463087 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
-@@ -1463,15 +1463,15 @@ void Decide(bool allowed) {
+@@ -1467,15 +1467,15 @@ void Decide(bool allowed) {
          allowed_types.push_back(request->GetContentSettingsType());
        }
        bool element = delegate->GetEmbeddedPromptFlowModel() != nullptr;
@@ -38,7 +38,7 @@ index 01c45e3711..e2cbd13717 100644
        // An element's request asks macOS in its own next step.
        if (!element) {
          AskSystemForLocation(allowed_types);
-@@ -1941,6 +1941,36 @@ + (void)setNotificationPermission:(NSInteger)permission
+@@ -1945,6 +1945,36 @@ + (void)setNotificationPermission:(NSInteger)permission
    }];
  }
  

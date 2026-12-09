@@ -412,6 +412,34 @@ final class AddressSuggestionsTests: XCTestCase {
         XCTAssertEqual(editor.string, filled, "And what was typed comes back, filled in as it was")
         XCTAssertEqual(editor.selectedRange(), filledRange); XCTAssertEqual(palette.offeredSite?.name, "Hacker News")
     }
+    @MainActor func testArrowKeysHeldStopAtEitherEndAndPressedAgainGoRound() throws {
+        let browser = browser(); defer { browser.hidePalette(); clean(browser) }
+        for index in 0..<4 { browser.browsingHistory.record(URL(string: "https://document\(index).example.com/")!, title: "Document \(index)") }
+        browser.showWindow(nil); browser.newTab()
+        let palette = browser.palette, editor = try XCTUnwrap(palette.input.currentEditor() as? NSTextView)
+        editor.insertText("document", replacementRange: editor.selectedRange())
+        let last = palette.suggestions.count-1
+        XCTAssertGreaterThan(last, 0)
+        var held = false
+        palette.isKeyRepeat = { held }
+        palette.selectResult(-1)
+        held = true
+        for _ in 0...last+3 { editor.doCommand(by: #selector(NSResponder.moveDown(_:))) }
+        XCTAssertEqual(palette.selectedIndex, last, "Held, ↓ stops at the last row")
+        held = false
+        editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        XCTAssertEqual(palette.selectedIndex, 0, "Pressed again, it goes round to the first")
+        XCTAssertEqual(editor.string, AddressPalette.fieldText(for: palette.suggestions[0]))
+        held = true
+        for _ in 0...last+3 { editor.doCommand(by: #selector(NSResponder.moveUp(_:))) }
+        XCTAssertEqual(palette.selectedIndex, -1, "Held, ↑ stops at the field")
+        XCTAssertEqual(editor.string.hasPrefix("document"), true, "with what was typed back")
+        held = false
+        editor.doCommand(by: #selector(NSResponder.moveUp(_:)))
+        XCTAssertEqual(palette.selectedIndex, last, "Pressed again, it goes round to the last row")
+        editor.doCommand(by: #selector(NSResponder.moveUp(_:)))
+        XCTAssertEqual(palette.selectedIndex, last-1, "and on up from there")
+    }
     @MainActor func testArrowingOntoACommandShowsWhatWasTypedAndTheCommandsIcon() throws {
         let browser = browser(); defer { browser.hidePalette(); clean(browser) }
         for _ in 0..<3 { browser.browsingHistory.record(URL(string: "https://zoom.us/")!, title: "Zoom") }

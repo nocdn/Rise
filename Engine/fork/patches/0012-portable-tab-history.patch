@@ -14,10 +14,10 @@ index d14b130a57..52aa3aac33 100644
  @property (nonatomic, readonly, nullable) NSURL *hoveredURL;
  /// Under something else, such as a Peek: the page takes no hover and sets no cursor, though
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
-index 3043c6adb0..951ed89674 100644
+index 96b86f46f7..bc23cce74f 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
-@@ -2034,6 +2034,48 @@ - (void)loadFailed:(NSInteger)code text:(NSString*)text url:(NSURL*)url {
+@@ -2038,6 +2038,48 @@ - (void)loadFailed:(NSInteger)code text:(NSString*)text url:(NSURL*)url {
  // What a saved history starts with, to tell it from another engine's.
  const char kHistoryFormat[] = "rise-fork-history-1";
  

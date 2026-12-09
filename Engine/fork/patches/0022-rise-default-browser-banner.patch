@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/resources/settings/BUILD.gn b/chrome/browser/resources/settings/BUILD.gn
-index 49c4b0f876..42c8add0ce 100644
+index 155ada441b..f336c061a5 100644
 --- a/chrome/browser/resources/settings/BUILD.gn
 +++ b/chrome/browser/resources/settings/BUILD.gn
-@@ -395,6 +395,8 @@ build_webui("build") {
+@@ -412,6 +412,8 @@ build_webui("build") {
      "reset_page/reset_profile_banner.ts",
      "reset_page/reset_profile_dialog.html.ts",
      "reset_page/reset_profile_dialog.ts",
@@ -194,11 +194,11 @@ index 0000000000..311feed332
 +
 +customElements.define(
 +    RiseDefaultBrowserBannerElement.is, RiseDefaultBrowserBannerElement);
-diff --git a/chrome/browser/resources/settings/settings_main/settings_main.html b/chrome/browser/resources/settings/settings_main/settings_main.html
-index 0176cc60d6..87066119a2 100644
---- a/chrome/browser/resources/settings/settings_main/settings_main.html
-+++ b/chrome/browser/resources/settings/settings_main/settings_main.html
-@@ -11,6 +11,10 @@ ${this.showResetProfileBanner_ ? html`
+diff --git a/chrome/browser/resources/settings/settings_main/settings_main.html.ts b/chrome/browser/resources/settings/settings_main/settings_main.html.ts
+index 00d61690a7..bdecdce62a 100644
+--- a/chrome/browser/resources/settings/settings_main/settings_main.html.ts
++++ b/chrome/browser/resources/settings/settings_main/settings_main.html.ts
+@@ -21,6 +21,10 @@ ${this.showResetProfileBanner_ ? html`
    </settings-reset-profile-banner>
  ` : ''}
  
@@ -207,10 +207,10 @@ index 0176cc60d6..87066119a2 100644
 +` : ''}
 +
  <cr-view-manager id="switcher" ?show-all="${this.shouldShowAll_()}">
-   ${this.showPage_(this.pageVisibility_?.people) ? html`
-     <div slot="view" id="people">
+   ${this.settingsRefresh2026Enabled_ &&
+           this.showPage_(this.pageVisibility_?.home) ?
 diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/chrome/browser/resources/settings/settings_main/settings_main.ts
-index c7ced58b7e..1f0e71f031 100644
+index 381ff199e6..3a64bdd441 100644
 --- a/chrome/browser/resources/settings/settings_main/settings_main.ts
 +++ b/chrome/browser/resources/settings/settings_main/settings_main.ts
 @@ -17,6 +17,7 @@ import '../on_startup_page/on_startup_page.js';

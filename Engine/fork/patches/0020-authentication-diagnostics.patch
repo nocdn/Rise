@@ -55,10 +55,10 @@ index 14562bbd56..90494e9e4e 100644
      VLOG(1) << "Closing native messaging channel: " << error_message;
  #if BUILDFLAG(IS_POSIX)
 diff --git a/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc b/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
-index 6c8b888328..9000aac1a7 100644
+index 0c2fe5124a..9aa1d20f32 100644
 --- a/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
 +++ b/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
-@@ -108,6 +108,7 @@
+@@ -106,6 +106,7 @@
  #endif
  
  #if BUILDFLAG(IS_MAC)
@@ -66,7 +66,7 @@ index 6c8b888328..9000aac1a7 100644
  #include "chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.h"
  #include "device/fido/mac/credential_metadata.h"
  #include "ui/views/widget/widget.h"
-@@ -130,6 +131,14 @@ using TransportAvailabilityInfo =
+@@ -128,6 +129,14 @@ using TransportAvailabilityInfo =
  
  namespace {
  
@@ -81,7 +81,7 @@ index 6c8b888328..9000aac1a7 100644
  ChromeAuthenticatorRequestDelegate::TestObserver* g_observer = nullptr;
  
  static constexpr char kGoogleRpId[] = "google.com";
-@@ -434,6 +443,9 @@ ChromeAuthenticatorRequestDelegate::ChromeAuthenticatorRequestDelegate(
+@@ -432,6 +441,9 @@ ChromeAuthenticatorRequestDelegate::ChromeAuthenticatorRequestDelegate(
            GetRenderFrameHost())),
        barrier_(
            std::make_unique<UiReadinessBarrier>(this, dialog_model_.get())) {
@@ -91,7 +91,7 @@ index 6c8b888328..9000aac1a7 100644
    dialog_model_->observers.AddObserver(this);
    if (g_observer) {
      g_observer->Created(this);
-@@ -443,6 +455,10 @@ ChromeAuthenticatorRequestDelegate::ChromeAuthenticatorRequestDelegate(
+@@ -441,6 +453,10 @@ ChromeAuthenticatorRequestDelegate::ChromeAuthenticatorRequestDelegate(
  ChromeAuthenticatorRequestDelegate::~ChromeAuthenticatorRequestDelegate() {
    // Currently, completion of the request is indicated by //content destroying
    // this delegate.
@@ -102,7 +102,7 @@ index 6c8b888328..9000aac1a7 100644
    dialog_model_->OnRequestComplete();
    dialog_model_->observers.RemoveObserver(this);
  
-@@ -502,6 +518,10 @@ void ChromeAuthenticatorRequestDelegate::SetUIPresentation(
+@@ -494,6 +510,10 @@ void ChromeAuthenticatorRequestDelegate::SetAmbientChipOnly(
  
  bool ChromeAuthenticatorRequestDelegate::DoesBlockRequestOnFailure(
      InterestingFailureReason reason) {
@@ -113,7 +113,7 @@ index 6c8b888328..9000aac1a7 100644
    if (!webauthn_ui_enabled()) {
      return false;
    }
-@@ -574,6 +594,11 @@ void ChromeAuthenticatorRequestDelegate::OnTransactionSuccessful(
+@@ -566,6 +586,11 @@ void ChromeAuthenticatorRequestDelegate::OnTransactionSuccessful(
    if (request_source != RequestSource::kWebAuthentication) {
      return;
    }
@@ -125,7 +125,7 @@ index 6c8b888328..9000aac1a7 100644
    MaybeRecordHybridPasskeyOutcome(
        authenticator_type == device::AuthenticatorType::kPhone
            ? HybridPasskeyOutcome::kSuccess
-@@ -1049,6 +1074,9 @@ void ChromeAuthenticatorRequestDelegate::OnStepTransition() {
+@@ -1034,6 +1059,9 @@ void ChromeAuthenticatorRequestDelegate::OnStepTransition() {
  }
  
  void ChromeAuthenticatorRequestDelegate::OnCancelRequest() {
@@ -136,7 +136,7 @@ index 6c8b888328..9000aac1a7 100644
        HybridPasskeyTerminationReason::kUserCancelled);
  
 diff --git a/chrome/browser/webauthn/chrome_web_authentication_delegate.cc b/chrome/browser/webauthn/chrome_web_authentication_delegate.cc
-index 96d1263f90..6788729c45 100644
+index 442e6a20a9..61fe02591c 100644
 --- a/chrome/browser/webauthn/chrome_web_authentication_delegate.cc
 +++ b/chrome/browser/webauthn/chrome_web_authentication_delegate.cc
 @@ -81,6 +81,7 @@

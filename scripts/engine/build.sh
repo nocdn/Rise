@@ -49,5 +49,9 @@ elif ! grep -qxF "$sdk_arg" "$OUT_DIR/args.gn"; then
   { grep -v '^mac_sdk_path' "$OUT_DIR/args.gn"; echo "$sdk_arg"; } > "$OUT_DIR/args.gn.new"
   mv "$OUT_DIR/args.gn.new" "$OUT_DIR/args.gn"
 fi
+# From Chromium 159, Blink's bindings come from about ten separate steps, and each one starts a
+# Python worker per CPU and loads the whole IDL database into every worker. Several at once ran to
+# about a hundred Python processes and 20 GB of swap. So those steps go first, one at a time.
+autoninja -C "$OUT_DIR" -j 1 phony/third_party/blink/renderer/bindings/generate_bindings_all "$@"
 autoninja -C "$OUT_DIR" -j "$jobs" chrome "$@"
 echo "Engine built: $OUT_DIR/Chromium.app"

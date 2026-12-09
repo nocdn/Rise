@@ -1,49 +1,5 @@
-diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
---- a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
-+++ b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
-@@ -399,6 +399,22 @@ - (void)setCommandDispatcherDelegate:(id<CommandDispatcherDelegate>)delegate {
-   [_commandDispatcher setDelegate:delegate];
- }
- 
-+// Rise: resizes the way an edge drag does with AsyncLiveResize. The compositor
-+// is told the new size first and the window takes the frame with the first
-+// compositor frame drawn at that size, so a programmatic resize (Rise's pinch)
-+// never shows the old picture beside a gutter while the content catches up.
-+// A request made while one is pending replaces the one queued behind it. A
-+// window that isn't on screen (hidden, covered, or the screen locked) draws no
-+// frames, so it would never take the frame; it resizes at once instead.
-+- (void)riseResizeToFrameWhenDrawn:(NSRect)frame {
-+  if (_bridge && [self isVisible] &&
-+      ([self occlusionState] & NSWindowOcclusionStateVisible)) {
-+    _bridge->OnLiveResizeToFrame(frame);
-+  } else {
-+    [self setFrame:frame display:YES];
-+  }
-+}
-+
- - (void)setWindowTouchBarDelegate:(id<WindowTouchBarDelegate>)delegate {
-   _touchBarDelegate = delegate;
- }
-diff --git a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm b/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
---- a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
-+++ b/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
-@@ -2102,6 +2102,15 @@ NSUInteger CountBridgedWindows(NSArray* child_windows) {
-               display:YES
-               animate:NO];
- 
-+    // Rise: send the window server the new frame and the layer host's new
-+    // context now, and let the content's commit (held by its fence) go with
-+    // them. Otherwise they wait for the implicit transaction, which commits
-+    // only once the run loop idles; while a pinch keeps it busy the window
-+    // showed at its new size around the last size's content, beside black.
-+    disabler.reset();
-+    fence_mach_port.reset();
-+    [CATransaction flush];
-+
-     // If a subsequent resize came in, send the new size to the host now.
-     live_resize_.pending_window_frame = std::nullopt;
-     auto pending_frame =
 diff --git a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
+index 28997e208b..f35df4fb26 100644
 --- a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
 +++ b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
 @@ -37,6 +37,7 @@
@@ -77,7 +33,55 @@ diff --git a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view
  }
  
  void PictureInPictureBrowserFrameView::AddedToWidget() {
+diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
+index 3676d824d9..0b567b604a 100644
+--- a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
++++ b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
+@@ -417,6 +417,22 @@ - (void)setCommandDispatcherDelegate:(id<CommandDispatcherDelegate>)delegate {
+   [_commandDispatcher setDelegate:delegate];
+ }
+ 
++// Rise: resizes the way an edge drag does with AsyncLiveResize. The compositor
++// is told the new size first and the window takes the frame with the first
++// compositor frame drawn at that size, so a programmatic resize (Rise's pinch)
++// never shows the old picture beside a gutter while the content catches up.
++// A request made while one is pending replaces the one queued behind it. A
++// window that isn't on screen (hidden, covered, or the screen locked) draws no
++// frames, so it would never take the frame; it resizes at once instead.
++- (void)riseResizeToFrameWhenDrawn:(NSRect)frame {
++  if (_bridge && [self isVisible] &&
++      ([self occlusionState] & NSWindowOcclusionStateVisible)) {
++    _bridge->OnLiveResizeToFrame(frame);
++  } else {
++    [self setFrame:frame display:YES];
++  }
++}
++
+ - (void)setWindowTouchBarDelegate:(id<WindowTouchBarDelegate>)delegate {
+   _touchBarDelegate = delegate;
+ }
+diff --git a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm b/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
+index bf4c9024d0..81fec72213 100644
+--- a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
++++ b/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
+@@ -2125,6 +2125,15 @@ NSUInteger CountBridgedWindows(NSArray* child_windows) {
+               display:YES
+               animate:NO];
+ 
++    // Rise: send the window server the new frame and the layer host's new
++    // context now, and let the content's commit (held by its fence) go with
++    // them. Otherwise they wait for the implicit transaction, which commits
++    // only once the run loop idles; while a pinch keeps it busy the window
++    // showed at its new size around the last size's content, beside black.
++    disabler.reset();
++    fence_mach_port.reset();
++    [CATransaction flush];
++
+     // If a subsequent resize came in, send the new size to the host now.
+     live_resize_.pending_window_frame = std::nullopt;
+     auto pending_frame =
 diff --git a/content/browser/renderer_host/delegated_frame_host.cc b/content/browser/renderer_host/delegated_frame_host.cc
+index bae6522a45..5efe2d0c39 100644
 --- a/content/browser/renderer_host/delegated_frame_host.cc
 +++ b/content/browser/renderer_host/delegated_frame_host.cc
 @@ -380,9 +380,22 @@ void DelegatedFrameHost::EmbedSurface(

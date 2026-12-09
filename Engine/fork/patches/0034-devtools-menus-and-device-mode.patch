@@ -47,7 +47,7 @@ index 2b98af4ea7..7ad590c7ae 100644
  - (void)browserView:(RCBrowserView *)browserView
      showContextMenu:(RCContextMenu *)menu NS_SWIFT_NAME(browserView(_:showContextMenu:));
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
-index 188e73ed91..0719f8ab20 100644
+index f3630bfcbb..572fee8aa6 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
 @@ -23,6 +23,7 @@
@@ -58,7 +58,7 @@ index 188e73ed91..0719f8ab20 100644
  #include "base/pickle.h"
  #include "base/files/file_enumerator.h"
  #include "base/strings/string_util.h"
-@@ -1347,7 +1348,17 @@ explicit DevToolsFrontend(RCBrowserView* frontend) : frontend_(frontend) {}
+@@ -1351,7 +1352,17 @@ explicit DevToolsFrontend(RCBrowserView* frontend) : frontend_(frontend) {}
    void ActivateWindow() override {}
    void CloseWindow() override { Close(); }
    void Inspect(scoped_refptr<content::DevToolsAgentHost> host) override {}
@@ -77,7 +77,7 @@ index 188e73ed91..0719f8ab20 100644
    void InspectElementCompleted() override {}
    void SetIsDocked(bool is_docked) override {}
    void OpenInNewTab(const std::string& url) override {
-@@ -2654,14 +2665,20 @@ - (void)evaluateConsoleExpression:(NSString*)expression
+@@ -2658,14 +2669,20 @@ - (void)evaluateConsoleExpression:(NSString*)expression
  
  - (RCBrowserView*)makeDevToolsView {
    // DevTools opens on the panel it last showed; Rise's opens on Elements.
@@ -102,7 +102,7 @@ index 188e73ed91..0719f8ab20 100644
    frontend->_inspected = self;
    _devToolsFrontend = frontend;
    _devToolsLoaded = NO;
-@@ -3215,16 +3232,100 @@ void ExecuteCommand(int command_id, int event_flags) override {
+@@ -3219,16 +3236,100 @@ void ExecuteCommand(int command_id, int event_flags) override {
    extensions::ContextMenuMatcher matcher_;
  };
  
@@ -205,7 +205,7 @@ index 188e73ed91..0719f8ab20 100644
    int _command;
  }
  @synthesize title = _title;
-@@ -3236,8 +3337,9 @@ @implementation RCExtensionMenuItem {
+@@ -3240,8 +3341,9 @@ @implementation RCExtensionMenuItem {
  
  // What `model` holds, as Rise's entries.
  + (NSArray<RCExtensionMenuItem*>*)itemsOf:(ui::MenuModel*)model
@@ -217,7 +217,7 @@ index 188e73ed91..0719f8ab20 100644
    NSMutableArray<RCExtensionMenuItem*>* items = [NSMutableArray array];
    for (size_t i = 0; model && i < model->GetItemCount(); ++i) {
      if (model->GetTypeAt(i) == ui::MenuModel::TYPE_SEPARATOR ||
-@@ -3252,7 +3354,8 @@ @implementation RCExtensionMenuItem {
+@@ -3256,7 +3358,8 @@ @implementation RCExtensionMenuItem {
  
  - (instancetype)initWithModel:(ui::MenuModel*)model
                          index:(size_t)index
@@ -227,7 +227,7 @@ index 188e73ed91..0719f8ab20 100644
    if (!(self = [super init])) {
      return nil;
    }
-@@ -3288,6 +3391,7 @@ @implementation RCContextMenu {
+@@ -3292,6 +3395,7 @@ @implementation RCContextMenu {
    int _x;
    int _y;
    std::shared_ptr<ExtensionEntries> _extensionEntries;
@@ -235,7 +235,7 @@ index 188e73ed91..0719f8ab20 100644
  }
  @synthesize point = _point;
  @synthesize linkURL = _linkURL;
-@@ -3313,6 +3417,9 @@ - (instancetype)initWithParams:(const content::ContextMenuParams&)params
+@@ -3317,6 +3421,9 @@ - (instancetype)initWithParams:(const content::ContextMenuParams&)params
    _downloadName = params.suggested_filename;
    _view = view;
    _extensionEntries = std::make_shared<ExtensionEntries>(frame, params);
@@ -245,7 +245,7 @@ index 188e73ed91..0719f8ab20 100644
    _x = params.x;
    _y = params.y;
    _point = NSMakePoint(params.x, params.y);
-@@ -3450,6 +3557,16 @@ - (void)inspect {
+@@ -3454,6 +3561,16 @@ - (void)inspect {
                                      entries:_extensionEntries]
               : @[];
  }

@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
-index a75aff82fe..0ec5b45515 100644
+index 607ecb4c2b..874b3a5aec 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
-@@ -932,6 +932,17 @@ explicit RiseTabHooks(RCBrowserView* view)
+@@ -936,6 +936,17 @@ explicit RiseTabHooks(RCBrowserView* view)
    // Rise loads a crashed page again itself.
    bool ShowsCrashedPages() override { return true; }
  
@@ -21,10 +21,10 @@ index a75aff82fe..0ec5b45515 100644
    bool UpdateTargetURL(const GURL& url) override {
      RCBrowserView* view = view_;
 diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
-index 3fc4f14c87..8038a4853f 100644
+index 5d7fb5f6be..ed9a732fa8 100644
 --- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
 +++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
-@@ -836,6 +836,10 @@ void BrowserWebContentsDelegate::ActivateContents(
+@@ -861,6 +861,10 @@ void BrowserWebContentsDelegate::ActivateContents(
  
  bool BrowserWebContentsDelegate::IsContentsActive(
      content::WebContents* contents) {
@@ -66,10 +66,10 @@ index 649f77cbb4..f139ef3a9c 100644
    virtual bool RunFileChooser(content::RenderFrameHost* frame,
                                scoped_refptr<content::FileSelectListener> listener,
 diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
-index a2638c29d4..06899eb2a0 100644
+index 861b89ba9b..4a3a3cbf51 100644
 --- a/content/browser/web_contents/web_contents_impl.cc
 +++ b/content/browser/web_contents/web_contents_impl.cc
-@@ -9114,7 +9114,11 @@ void WebContentsImpl::EnumerateDirectory(
+@@ -9189,7 +9189,11 @@ void WebContentsImpl::EnumerateDirectory(
    absl::Cleanup cancel_chooser = [&listener] {
      listener->FileSelectionCanceled();
    };
@@ -82,7 +82,7 @@ index a2638c29d4..06899eb2a0 100644
      // Do not allow background or occluded tab to open file chooser.
      return;
    }
-@@ -9946,7 +9950,11 @@ void WebContentsImpl::RunFileChooser(
+@@ -10021,7 +10025,11 @@ void WebContentsImpl::RunFileChooser(
    absl::Cleanup cancel_chooser = [&listener] {
      listener->FileSelectionCanceled();
    };

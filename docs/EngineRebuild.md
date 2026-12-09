@@ -28,7 +28,8 @@ built it before then. A small rebuild won't do it. Read this before building.
    and the link are normal; tens of thousands of steps mean something regenerated, so stop and
    find out why first.
 3. **Build with at most 6 jobs:** `RISE_CHROMIUM_JOBS=6 ./scripts/engine/build.sh`. The default is
-   4. More than 6 can run the Mac out of memory: 14 jobs caused a kernel panic on a 24 GB Mac.
+   4. More than 6 can run the Mac out of memory: 14 jobs caused a kernel panic on a 24 GB Mac, and
+   8 jobs on Chromium 159 reached 20 GB of swap. Siso itself holds about 3.5 GB.
    Before the final link, which uses a lot of memory, check `memory_pressure` and
    `sysctl vm.swapusage`.
 4. **Then rebuild Rise:** `./scripts/restart.sh`.

@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/resources/settings/BUILD.gn b/chrome/browser/resources/settings/BUILD.gn
-index e7c0e9ad41..49c4b0f876 100644
+index d6e6237fa5..155ada441b 100644
 --- a/chrome/browser/resources/settings/BUILD.gn
 +++ b/chrome/browser/resources/settings/BUILD.gn
-@@ -399,6 +399,8 @@ build_webui("build") {
+@@ -416,6 +416,8 @@ build_webui("build") {
      "rise_page/rise_page.ts",
      "rise_page/rise_settings_rows.html.ts",
      "rise_page/rise_settings_rows.ts",
@@ -644,10 +644,10 @@ index 0000000000..ab8f676204
 +customElements.define(
 +    SettingsRiseSiteSearchPageElement.is, SettingsRiseSiteSearchPageElement);
 diff --git a/chrome/browser/resources/settings/route.ts b/chrome/browser/resources/settings/route.ts
-index 8f3644c2da..97fb4f88a2 100644
+index 542eea959d..7d8805e067 100644
 --- a/chrome/browser/resources/settings/route.ts
 +++ b/chrome/browser/resources/settings/route.ts
-@@ -219,6 +219,8 @@ function createRoutes(): SettingsRoutes {
+@@ -256,6 +256,8 @@ function createRoutes(): SettingsRoutes {
    // Rise's own sections, whose rows come from Rise.
    r.RISE_TABS = r.BASIC.createSection('/tabs', 'riseTabs', 'Tabs');
    r.RISE_AI = r.BASIC.createSection('/assistant', 'riseAi', 'AI');
@@ -657,10 +657,10 @@ index 8f3644c2da..97fb4f88a2 100644
    if (visibility.yourSavedInfo !== false) {
      r.AUTOFILL = r.BASIC.createSection(
 diff --git a/chrome/browser/resources/settings/router.ts b/chrome/browser/resources/settings/router.ts
-index b8502a6555..897a39a748 100644
+index 82cc308a12..410be71c22 100644
 --- a/chrome/browser/resources/settings/router.ts
 +++ b/chrome/browser/resources/settings/router.ts
-@@ -54,6 +54,7 @@ export interface SettingsRoutes {
+@@ -57,6 +57,7 @@ export interface SettingsRoutes {
    PRIVACY_GUIDE: Route;
    RESET: Route;
    RISE_AI: Route;
@@ -668,11 +668,11 @@ index b8502a6555..897a39a748 100644
    RISE_TABS: Route;
    RESET_DIALOG: Route;
    SAFETY_HUB: Route;
-diff --git a/chrome/browser/resources/settings/settings_main/settings_main.html b/chrome/browser/resources/settings/settings_main/settings_main.html
-index 0176cc60d6..31b4dc1121 100644
---- a/chrome/browser/resources/settings/settings_main/settings_main.html
-+++ b/chrome/browser/resources/settings/settings_main/settings_main.html
-@@ -87,6 +87,13 @@ ${this.showResetProfileBanner_ ? html`
+diff --git a/chrome/browser/resources/settings/settings_main/settings_main.html.ts b/chrome/browser/resources/settings/settings_main/settings_main.html.ts
+index 00d61690a7..2c6ad03eaf 100644
+--- a/chrome/browser/resources/settings/settings_main/settings_main.html.ts
++++ b/chrome/browser/resources/settings/settings_main/settings_main.html.ts
+@@ -110,6 +110,13 @@ ${this.showResetProfileBanner_ ? html`
      ` : ''}
    </div>
  
@@ -684,10 +684,10 @@ index 0176cc60d6..31b4dc1121 100644
 +  </div>
 +
  <if expr="not is_chromeos">
-   ${this.showPage_(this.pageVisibility_?.defaultBrowser) ? html`
-     <div slot="view" id="defaultBrowser">
+   ${!this.settingsRefresh2026Enabled_ &&
+           this.showPage_(this.pageVisibility_?.defaultBrowser) ?
 diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/chrome/browser/resources/settings/settings_main/settings_main.ts
-index c7ced58b7e..0282f54e16 100644
+index 381ff199e6..92d8c8a832 100644
 --- a/chrome/browser/resources/settings/settings_main/settings_main.ts
 +++ b/chrome/browser/resources/settings/settings_main/settings_main.ts
 @@ -18,6 +18,7 @@ import '../people_page/people_page_index.js';
@@ -698,20 +698,33 @@ index c7ced58b7e..0282f54e16 100644
  import '../reset_page/reset_profile_banner.js';
  import '../search_page/search_page_index.js';
  // <if expr="not is_chromeos">
-diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html b/chrome/browser/resources/settings/settings_menu/settings_menu.html
-index 957244162d..de1f8e874e 100644
---- a/chrome/browser/resources/settings/settings_menu/settings_menu.html
-+++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html
-@@ -66,6 +66,12 @@
-           <span class="menu-label">$i18n{searchPageTitle}</span>
-           <cr-ripple></cr-ripple>
-         </a>
-+        <a role="menuitem" id="riseSiteSearch" href="/siteSearch"
-+            class="cr-nav-menu-item">
-+          <cr-icon icon="settings:travel-explore"></cr-icon>
-+          <span class="menu-label">Site search</span>
-+          <cr-ripple></cr-ripple>
-+        </a>
+diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
+index 7cca4bfb61..a6306772e3 100644
+--- a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
++++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
+@@ -85,6 +85,12 @@ export function getHtml(this: SettingsMenuElement) {
+         <span class="menu-label">$i18n{searchPageTitle}</span>
+         <cr-ripple></cr-ripple>
+       </a>
++      <a role="menuitem" id="riseSiteSearch" href="/siteSearch"
++          class="cr-nav-menu-item">
++        <cr-icon icon="settings:travel-explore"></cr-icon>
++        <span class="menu-label">Site search</span>
++        <cr-ripple></cr-ripple>
++      </a>
  <if expr="not is_chromeos">
-         <a role="menuitem" id="defaultBrowser" class="cr-nav-menu-item"
-           href="/defaultBrowser"
+       <a role="menuitem" id="defaultBrowser" class="cr-nav-menu-item"
+           href="/defaultBrowser" ?hidden="${
+@@ -131,6 +137,12 @@ export function getHtml(this: SettingsMenuElement) {
+         <span class="menu-label">$i18n{searchPageTitle}</span>
+         <cr-ripple></cr-ripple>
+       </a>
++      <a role="menuitem" id="riseSiteSearch" href="/siteSearch"
++          class="cr-nav-menu-item">
++        <cr-icon icon="settings:travel-explore"></cr-icon>
++        <span class="menu-label">Site search</span>
++        <cr-ripple></cr-ripple>
++      </a>
+       <a role="menuitem" id="general" href="/general" class="cr-nav-menu-item"
+           ?hidden="${this.shouldHideMenuItem_(this.pageVisibility_?.general)}">
+         <cr-icon icon="cr:settings-filled"></cr-icon>

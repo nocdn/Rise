@@ -54,7 +54,8 @@ import RiseChromium
         let browser = BrowserController(sessionURL: folder.appendingPathComponent("session.json"), restore: false, preferences: preferences)
         defer { browser.saveWork?.cancel(); browser.window?.orderOut(nil) }
         browser.window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
-        let page = GmailPageReader.makeCompanion(in: browser.window!.contentView!)
+        // Of an ordinary tab's profile, as a card for one of the window's tabs.
+        let page = GmailPageReader.makeCompanion(in: browser.window!.contentView!, like: browser.addTab().page)
         defer { GmailPageReader.close(page) }
         func value(_ body: String) async -> Any? { try? await page.evaluate(body, arguments: [:], in: nil, world: .page) }
         func counts() async -> (frames: Int, ticks: Int) {

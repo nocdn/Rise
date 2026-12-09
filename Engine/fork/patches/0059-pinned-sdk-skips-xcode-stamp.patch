@@ -1,4 +1,5 @@
 diff --git a/build/config/mac/BUILD.gn b/build/config/mac/BUILD.gn
+index 7114fd817a..d8c22f6eab 100644
 --- a/build/config/mac/BUILD.gn
 +++ b/build/config/mac/BUILD.gn
 @@ -29,7 +29,12 @@ config("compiler") {
@@ -16,6 +17,7 @@ diff --git a/build/config/mac/BUILD.gn b/build/config/mac/BUILD.gn
    asmflags = common_mac_flags
    cflags = common_mac_flags
 diff --git a/build/config/mac/mac_sdk.gni b/build/config/mac/mac_sdk.gni
+index 77b97b5dc9..814641fc89 100644
 --- a/build/config/mac/mac_sdk.gni
 +++ b/build/config/mac/mac_sdk.gni
 @@ -110,6 +110,10 @@ if (use_system_xcode) {

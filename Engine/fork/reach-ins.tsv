@@ -12,6 +12,7 @@
 #   it; a page's picture-in-picture window is Chrome's own and floats.
 # - Settings (Chromium 158) tells Chrome's window element when a setting changes, such as the search
 #   engine or clearing browsing data, and CHECKed that the element was there; patched to skip it.
+#   From Chromium 159 only clearing browsing data still CHECKs (0051); the search engine's skips it.
 chrome/browser/accessibility/ax_main_node_annotator_controller.cc	AnnounceToScreenReader	checked	harmless	Checks for the window first
 chrome/browser/content_settings/chrome_content_settings_utils.cc	UpdateLocationBarUiForWebContents	unchecked	harmless	Only for picture-in-picture windows, which are Chrome's own windows, with their own BrowserView
 chrome/browser/contextual_tasks/contextual_tasks_side_panel_coordinator.cc	ContextualTasksSidePanelCoordinator::ShowPageInfoBubble	checked	unreached	Contextual tasks side panel
@@ -93,7 +94,6 @@ chrome/browser/ui/views/javascript_app_modal_event_blocker_aura.cc	JavascriptApp
 chrome/browser/ui/views/media_router/cast_browser_controller.cc	CastBrowserController::GetToolbarButton	checked	unreached	Chrome's Cast toolbar button
 chrome/browser/ui/views/media_router/cast_dialog_coordinator.cc	CastDialogCoordinator::ShowDialogCenteredForBrowserWindow	unchecked	unreached	Toolbar and window-centred Cast; Cast from a page anchors to the page
 chrome/browser/ui/views/media_router/cast_dialog_coordinator.cc	CastDialogCoordinator::ShowDialogWithToolbarAction	unchecked	unreached	Toolbar and window-centred Cast; Cast from a page anchors to the page
-chrome/browser/ui/views/media_router/media_remoting_dialog_view.cc	MediaRemotingDialogCoordinatorViews::Show	checked	harmless	Checks for the window first
 chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc	MediaRouterDialogControllerViews::CreateMediaRouterDialog	checked	harmless	Anchors to the page without Chrome's window
 chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc	MediaRouterDialogControllerViews::GetMediaButton	checked	harmless	Anchors to the page without Chrome's window
 chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc	MediaRouterDialogControllerViews::ShowGlobalMediaControlsDialog	checked	harmless	Anchors to the page without Chrome's window
@@ -126,3 +126,8 @@ chrome/browser/ui/views/global_error_bubble_view.cc	GlobalErrorBubbleViewBase::S
 chrome/browser/ui/views/session_crashed_bubble_view.cc	ShowBubbleImpl	checked	harmless	Chrome's session-crashed bubble, skipped without the window; Rise restores its own windows
 chrome/browser/ui/views/upgrade_notification_controller.cc	UpgradeNotificationController::OnCriticalUpgradeInstalled	unchecked	unreached	Windows only; Sparkle updates Rise
 chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.cc	GetExtensionsButtonAnchor	checked	unreached	Chrome's WebUI toolbar, which Rise doesn't show
+chrome/browser/ui/signin/dice_web_signin_interceptor_delegate.cc	ShowSigninInterceptionBubble	checked	harmless	Checks for the window first; Rise has no Chrome sign-in to intercept
+chrome/browser/ui/views/context_hub/memory_banks_hotkey_manager.cc	GetFocusManager	checked	harmless	Checks for the window first
+chrome/browser/ui/views/context_hub/memory_banks_palette_bubble_controller.cc	MemoryBanksPaletteBubbleController::ShowBubble	checked	harmless	Checks for the window first
+chrome/browser/ui/views/glic/glic_button_interface.cc	GlicButtonInterface::IsVisible	unchecked	unreached	Gemini in Chrome (Glic): its contextual cueing only starts for a Glic-eligible, signed-in profile
+chrome/browser/ui/views/zoom/zoom_view_interactive_ui_tests.cc	(file)	checked	unreached	A test

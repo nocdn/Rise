@@ -68,7 +68,8 @@ import RiseChromium
             changed?()
             if tab.isLoading && !wasLoading { starts += 1 }
             wasLoading = tab.isLoading
-            let sweeping = browser.sidebar.rows[tab.id]?.loadingBackground.loading == true
+            // Loading shows along the page bar (the sidebar's tab sweep went with the old themes).
+            let sweeping = browser.navBar.isLoading
             if sweeping && !wasSweeping { sweepStarts += 1 }
             wasSweeping = sweeping
         }
@@ -79,7 +80,7 @@ import RiseChromium
             guard page.url == url, !page.isLoading else { return false }
             return (await value("return document.readyState")) as? String == "complete"
         }
-        check(starts > 0 && sweepStarts > 0, "Real navigation starts the tab loading sweep")
+        check(starts > 0 && sweepStarts > 0, "Real navigation starts the page bar's loading")
         let before = starts, sweepsBefore = sweepStarts
         for step in 1...6 {
             let expected = (await value("return window.framesLoaded")) as? Int ?? 0
@@ -90,7 +91,7 @@ import RiseChromium
         let scrollStarts = starts-before, scrollSweeps = sweepStarts-sweepsBefore
         print("OBSERVED scroll-triggered loading starts:", scrollStarts, "sweeps:", scrollSweeps)
         check(starts == before, "Scrolling and same/cross-origin frame loads do not mark the tab as loading")
-        check(sweepStarts == sweepsBefore, "Scrolling never restarts the sidebar loading gradient")
+        check(sweepStarts == sweepsBefore, "Scrolling never restarts the page bar's loading")
         let beforeSameDocument = starts
         _ = await value("history.pushState({}, '', '#reading'); return true")
         try await Task.sleep(for: .milliseconds(150))

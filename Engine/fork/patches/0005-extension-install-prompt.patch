@@ -56,7 +56,7 @@ index 7edcac89ef..c6f72d2492 100644
    // TODO(devlin): This method is yucky - callers probably only care about one
    // prompt type. We just need to comb through and figure out what it is.
 diff --git a/chrome/browser/ui/views/extensions/extension_install_dialog_view.cc b/chrome/browser/ui/views/extensions/extension_install_dialog_view.cc
-index 396b18bf34..0cefab7fc8 100644
+index 0bb3d4505a..1db1bc62b4 100644
 --- a/chrome/browser/ui/views/extensions/extension_install_dialog_view.cc
 +++ b/chrome/browser/ui/views/extensions/extension_install_dialog_view.cc
 @@ -762,5 +762,8 @@ END_METADATA

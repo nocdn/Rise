@@ -1,18 +1,5 @@
-diff --git a/chrome/browser/rise/rise_browser_window.h b/chrome/browser/rise/rise_browser_window.h
-index be29f01..e112879 100644
---- a/chrome/browser/rise/rise_browser_window.h
-+++ b/chrome/browser/rise/rise_browser_window.h
-@@ -200,8 +200,6 @@ class RiseBrowserWindow : public BrowserWindow,
-   web_modal::WebContentsModalDialogHost* GetWebContentsModalDialogHostFor(
-       content::WebContents* web_contents) override;
-   void ShowAvatarBubbleFromAvatarButton(bool is_source_keyboard) override {}
--  void MaybeShowProfileSwitchIPH() override {}
--  void MaybeShowSupervisedUserProfileSignInIPH() override {}
- 
- #if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || \
-     BUILDFLAG(IS_LINUX)
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
-index e2cbd13..4b44da0 100644
+index ecdd463087..d6bdc2d4af 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
 @@ -96,6 +96,7 @@
@@ -23,7 +10,7 @@ index e2cbd13..4b44da0 100644
  #include "extensions/common/extension.h"
  #include "extensions/common/extension_l10n_util.h"
  #include "extensions/common/manifest.h"
-@@ -526,7 +527,7 @@ void CloseContents(content::WebContents* source) override {
+@@ -530,7 +531,7 @@ void CloseContents(content::WebContents* source) override {
        content::WebContents* source,
        const content::OpenURLParams& params,
        base::OnceCallback<void(content::NavigationHandle&)> callback) override {
@@ -32,7 +19,7 @@ index e2cbd13..4b44da0 100644
        source->GetController().LoadURLWithParams(
            content::NavigationController::LoadURLParams(params));
        return source;
-@@ -1105,17 +1106,17 @@ void OverrideWebPreferences(blink::web_pref::WebPreferences& prefs) override {
+@@ -1109,17 +1110,17 @@ void OverrideWebPreferences(blink::web_pref::WebPreferences& prefs) override {
    OpenURLResult OpenURL(const content::OpenURLParams& params) override {
      RCOpenDisposition disposition;
      switch (params.disposition) {
@@ -55,7 +42,7 @@ index e2cbd13..4b44da0 100644
          return OpenURLResult::kChrome;
        default:
          disposition = RCOpenDispositionForegroundTab;
-@@ -1136,7 +1137,7 @@ bool AddNewContents(std::unique_ptr<content::WebContents>& contents,
+@@ -1140,7 +1141,7 @@ bool AddNewContents(std::unique_ptr<content::WebContents>& contents,
                        const blink::mojom::WindowFeatures& features,
                        bool user_gesture) override {
      // A page's picture-in-picture window is Chrome's own, floating.
@@ -64,7 +51,7 @@ index e2cbd13..4b44da0 100644
        return false;
      }
      RCBrowserView* view = view_;
-@@ -4550,7 +4551,7 @@ - (void)runInTab:(RCBrowserView*)tab {
+@@ -4554,7 +4555,7 @@ - (void)runInTab:(RCBrowserView*)tab {
    args.Append(std::move(tab_value));
    auto event = std::make_unique<extensions::Event>(
        extensions::events::COMMANDS_ON_COMMAND, "commands.onCommand",
@@ -73,11 +60,24 @@ index e2cbd13..4b44da0 100644
    event->user_gesture = extensions::EventRouter::UserGestureState::kEnabled;
    extensions::EventRouter::Get(profile)->DispatchEventToExtension(
        extension->id(), std::move(event));
+diff --git a/chrome/browser/rise/rise_browser_window.h b/chrome/browser/rise/rise_browser_window.h
+index be29f012bb..e112879261 100644
+--- a/chrome/browser/rise/rise_browser_window.h
++++ b/chrome/browser/rise/rise_browser_window.h
+@@ -200,8 +200,6 @@ class RiseBrowserWindow : public BrowserWindow,
+   web_modal::WebContentsModalDialogHost* GetWebContentsModalDialogHostFor(
+       content::WebContents* web_contents) override;
+   void ShowAvatarBubbleFromAvatarButton(bool is_source_keyboard) override {}
+-  void MaybeShowProfileSwitchIPH() override {}
+-  void MaybeShowSupervisedUserProfileSignInIPH() override {}
+ 
+ #if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || \
+     BUILDFLAG(IS_LINUX)
 diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
-index 8038a48..7feb46e 100644
+index ed9a732fa8..42e92c3ce1 100644
 --- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
 +++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
-@@ -583,13 +583,13 @@ content::WebContents* BrowserWebContentsDelegate::OpenURLFromTab(
+@@ -618,13 +618,13 @@ content::WebContents* BrowserWebContentsDelegate::OpenURLFromTab(
  
    // An embedder's tab opening something elsewhere (a new tab or window).
    if (EmbedderTabHooks* hooks = EmbedderTabHooks::FromWebContents(source);

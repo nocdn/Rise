@@ -81,10 +81,10 @@ index ac1b8a3978..4b7495e341 100644
  /// and, for a prompt, the text.
  - (void)browserView:(RCBrowserView *)browserView
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
-index 79d2befaa9..b5415484bb 100644
+index 2aa2cd99a2..5a71936ac2 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
-@@ -889,6 +889,32 @@ bool HandleKeyboardEvent(
+@@ -893,6 +893,32 @@ bool HandleKeyboardEvent(
      return [NSApp.mainMenu performKeyEquivalent:key];
    }
  

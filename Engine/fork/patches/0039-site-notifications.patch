@@ -1,21 +1,33 @@
 diff --git a/chrome/browser/notifications/mac/notification_platform_bridge_mac.cc b/chrome/browser/notifications/mac/notification_platform_bridge_mac.cc
-index 967672e97b..498e69c1e9 100644
+index 49af479e94..5af9ae9266 100644
 --- a/chrome/browser/notifications/mac/notification_platform_bridge_mac.cc
 +++ b/chrome/browser/notifications/mac/notification_platform_bridge_mac.cc
-@@ -133,9 +133,11 @@ void NotificationPlatformBridgeMac::Display(
-                                   outcome);
+@@ -176,9 +176,10 @@ void NotificationPlatformBridgeMac::Display(
+     }
    }
  
+-  bool is_alert = IsAlertNotificationMac(notification);
+-  NotificationDispatcherMac* dispatcher =
+-      is_alert ? alert_dispatcher_.get() : banner_dispatcher_.get();
 +  // Rise shows every site's notifications from its own process, as Rise's:
 +  // alerts would come from Chromium's helper app, under its name and icon. How
 +  // long they stay is up to Rise's setting in macOS's Notifications settings.
-   if (!dispatcher) {
++  NotificationDispatcherMac* dispatcher = banner_dispatcher_.get();
+   dispatcher->DisplayNotification(notification_type, profile, notification,
+                                   base::DoNothing());
+   CloseImpl(profile, notification.id(), {dispatcher});
+@@ -283,9 +284,8 @@ void NotificationPlatformBridgeMac::OnAttributedNotificationDisplayed(
+   if (!should_fallback) {
+     CloseImpl(profile.get(), notification.id(), {web_app_dispatcher});
+   } else {
 -    bool is_alert = IsAlertNotificationMac(notification);
--    dispatcher = is_alert ? alert_dispatcher_.get() : banner_dispatcher_.get();
-+    dispatcher = banner_dispatcher_.get();
-   }
-   dispatcher->DisplayNotification(notification_type, profile, notification);
-   CloseImpl(profile, notification.id(), dispatcher);
+-    NotificationDispatcherMac* fallback_dispatcher =
+-        is_alert ? alert_dispatcher_.get() : banner_dispatcher_.get();
++    // A banner from Rise's own process, as every site's (Display above).
++    NotificationDispatcherMac* fallback_dispatcher = banner_dispatcher_.get();
+     fallback_dispatcher->DisplayNotification(notification_type, profile.get(),
+                                              notification, base::DoNothing());
+     // Avoid calling `CloseNotificationWithId` on `web_app_dispatcher` when the
 diff --git a/chrome/browser/rise/RiseChromium.h b/chrome/browser/rise/RiseChromium.h
 index 775bd6ff23..184913de9f 100644
 --- a/chrome/browser/rise/RiseChromium.h
@@ -45,10 +57,10 @@ index 775bd6ff23..184913de9f 100644
  
  /// A dialog a page asks for: `alert()`, `confirm()`, `prompt()`, or, leaving or reloading a page
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
-index b0d5b489fa..0586f23b0c 100644
+index 5594f6a2bf..360f46aecc 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
-@@ -1295,6 +1295,9 @@ bool RunFileChooser(content::RenderFrameHost* frame,
+@@ -1299,6 +1299,9 @@ bool RunFileChooser(content::RenderFrameHost* frame,
          case permissions::RequestType::kGeolocation:
            asked |= RCPermissionLocation;
            break;
@@ -58,7 +70,7 @@ index b0d5b489fa..0586f23b0c 100644
          default:
            others = true;
        }
-@@ -1443,6 +1446,14 @@ void Decide(bool allowed) {
+@@ -1447,6 +1450,14 @@ void Decide(bool allowed) {
          allowed_types.push_back(request->GetContentSettingsType());
        }
        bool element = delegate->GetEmbeddedPromptFlowModel() != nullptr;
@@ -73,7 +85,7 @@ index b0d5b489fa..0586f23b0c 100644
        delegate->AcceptThisTime(prompt_options);
        // An element's request asks macOS in its own next step.
        if (!element) {
-@@ -1881,6 +1892,46 @@ + (BOOL)isRunning {
+@@ -1885,6 +1896,46 @@ + (BOOL)isRunning {
  
  + (void)shutdown {}
  

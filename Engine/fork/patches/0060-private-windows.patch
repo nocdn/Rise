@@ -1,4 +1,5 @@
 diff --git a/chrome/browser/rise/RiseChromium.h b/chrome/browser/rise/RiseChromium.h
+index 44371193d1..51c5222460 100644
 --- a/chrome/browser/rise/RiseChromium.h
 +++ b/chrome/browser/rise/RiseChromium.h
 @@ -331,7 +331,13 @@ RC_EXPORT @interface RCContextMenu : NSObject
@@ -31,6 +32,7 @@ diff --git a/chrome/browser/rise/RiseChromium.h b/chrome/browser/rise/RiseChromi
  /// The window's id, as extensions see it.
  @property (nonatomic, readonly) NSInteger windowID;
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
+index d071a6ebe9..9949575f7e 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
 @@ -189,6 +189,8 @@

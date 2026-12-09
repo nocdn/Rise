@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/resources/settings/about_page/about_page.ts b/chrome/browser/resources/settings/about_page/about_page.ts
-index 30855eca88..87dbedf3ca 100644
+index 0390827104..b8113bee73 100644
 --- a/chrome/browser/resources/settings/about_page/about_page.ts
 +++ b/chrome/browser/resources/settings/about_page/about_page.ts
-@@ -230,12 +230,8 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
+@@ -234,12 +234,8 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
  
    // <if expr="not is_chromeos">
    private updateShowUpdateStatus_() {
@@ -18,10 +18,10 @@ index 30855eca88..87dbedf3ca 100644
  
    protected shouldShowLearnMoreLink_(): boolean {
 diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
-index b2aaf8dca5..1519e61bc6 100644
+index 8755288ddf..837275c620 100644
 --- a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
 +++ b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
-@@ -49,6 +49,7 @@ export function getHtml(this: SettingsAppearancePageElement) {
+@@ -48,6 +48,7 @@ export function getHtml(this: SettingsAppearancePageElement) {
        </div>
  </if>
      </div>
@@ -29,7 +29,7 @@ index b2aaf8dca5..1519e61bc6 100644
      <div id="toolbarRow" class="settings-row">
        <cr-link-row id="customizeToolbar" label="$i18n{customizeToolbar}"
            @click="${this.onCustomizeToolbarClick_}" external>
-@@ -79,6 +80,7 @@ export function getHtml(this: SettingsAppearancePageElement) {
+@@ -78,6 +79,7 @@ export function getHtml(this: SettingsAppearancePageElement) {
          `)}
        </select>
      </div>
@@ -37,7 +37,7 @@ index b2aaf8dca5..1519e61bc6 100644
      <div class="hr"
          ?hidden="${!this.showHr_(
              this.pageVisibility_.setTheme, this.pageVisibility_.homeButton)}">
-@@ -144,6 +146,7 @@ export function getHtml(this: SettingsAppearancePageElement) {
+@@ -143,6 +145,7 @@ export function getHtml(this: SettingsAppearancePageElement) {
        </div>
      ` : ''}
  
@@ -45,7 +45,7 @@ index b2aaf8dca5..1519e61bc6 100644
  <if expr="is_macosx">
      ${this.showGlassEffectEnabled_ ? html`
        <div class="cr-row hr">
-@@ -265,6 +268,7 @@ export function getHtml(this: SettingsAppearancePageElement) {
+@@ -264,6 +267,7 @@ export function getHtml(this: SettingsAppearancePageElement) {
          </settings-dropdown-menu>
        </div>
      </div>
@@ -53,7 +53,7 @@ index b2aaf8dca5..1519e61bc6 100644
      ${!this.showHoverCardImagesOption_ ? html`
        <div class="hr" ?hidden="${!this.pageVisibility_.hoverCard}"></div>
        <settings-toggle-button id="hoverCardMemoryUsageToggle"
-@@ -302,7 +306,7 @@ export function getHtml(this: SettingsAppearancePageElement) {
+@@ -301,7 +305,7 @@ export function getHtml(this: SettingsAppearancePageElement) {
          label="$i18n{showWindowDecorations}" inverted>
      </settings-toggle-button>
  </if>
@@ -62,7 +62,7 @@ index b2aaf8dca5..1519e61bc6 100644
        <div class="flex cr-padded-text" aria-hidden="true">
          $i18n{fontSize}
        </div>
-@@ -333,11 +337,14 @@ export function getHtml(this: SettingsAppearancePageElement) {
+@@ -332,15 +336,19 @@ export function getHtml(this: SettingsAppearancePageElement) {
      <settings-toggle-button class="hr" pref-key="webkit.webprefs.tabs_to_links"
          label="$i18n{tabsToLinks}">
      </settings-toggle-button>
@@ -76,20 +76,17 @@ index b2aaf8dca5..1519e61bc6 100644
 +  ${this.pageVisibility_.browserUi !== false ? html`
    <settings-toggle-button class="hr" id="splitViewDragAndDrop"
        pref-key="browser.split_view_drag_and_drop_enabled"
-       label="${this.i18n(
-@@ -345,6 +352,7 @@ export function getHtml(this: SettingsAppearancePageElement) {
-               'allowSplitViewDragAndDropHorizontal' :
-               'allowSplitViewDragAndDrop')}">
+       label="$i18n{allowSplitViewDragAndDrop}">
    </settings-toggle-button>
 +  ` : ''}
  </settings-section>
  ${this.showManagedThemeDialog_ ? html`
    <managed-dialog @close="${this.onManagedDialogClose_}"
 diff --git a/chrome/browser/resources/settings/page_visibility.ts b/chrome/browser/resources/settings/page_visibility.ts
-index feff9bdf64..0f310babbc 100644
+index dc95893096..5e8b70cb8f 100644
 --- a/chrome/browser/resources/settings/page_visibility.ts
 +++ b/chrome/browser/resources/settings/page_visibility.ts
-@@ -28,6 +28,9 @@ export interface PageVisibility {
+@@ -30,6 +30,9 @@ export interface PageVisibility {
  
  export interface AppearancePageVisibility {
    bookmarksBar: boolean;
@@ -99,7 +96,7 @@ index feff9bdf64..0f310babbc 100644
    homeButton: boolean;
    hoverCard: boolean;
    pageZoom: boolean;
-@@ -44,7 +47,7 @@ export interface PrivacyPageVisibility {
+@@ -46,7 +49,7 @@ export interface PrivacyPageVisibility {
  
  function createPageVisibility(): PageVisibility|undefined {
    if (!loadTimeData.getBoolean('isGuest')) {
@@ -108,7 +105,7 @@ index feff9bdf64..0f310babbc 100644
    }
  
    // <if expr="not is_chromeos">
-@@ -99,6 +102,45 @@ function createPageVisibility(): PageVisibility|undefined {
+@@ -106,6 +109,45 @@ function createPageVisibility(): PageVisibility|undefined {
    return pageVisibility;
  }
  

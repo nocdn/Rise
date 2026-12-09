@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/resources/settings/BUILD.gn b/chrome/browser/resources/settings/BUILD.gn
-index 480df5a9f2..e7c0e9ad41 100644
+index 5bbc68b047..d6e6237fa5 100644
 --- a/chrome/browser/resources/settings/BUILD.gn
 +++ b/chrome/browser/resources/settings/BUILD.gn
-@@ -395,6 +395,10 @@ build_webui("build") {
+@@ -412,6 +412,10 @@ build_webui("build") {
      "reset_page/reset_profile_banner.ts",
      "reset_page/reset_profile_dialog.html.ts",
      "reset_page/reset_profile_dialog.ts",
@@ -14,11 +14,11 @@ index 480df5a9f2..e7c0e9ad41 100644
      "router.ts",
      "safety_hub/extensions_module.html.ts",
 diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
-index 1519e61bc6..08c2724486 100644
+index 837275c620..8afe66a0a0 100644
 --- a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
 +++ b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
-@@ -353,6 +353,7 @@ export function getHtml(this: SettingsAppearancePageElement) {
-               'allowSplitViewDragAndDrop')}">
+@@ -349,6 +349,7 @@ export function getHtml(this: SettingsAppearancePageElement) {
+       label="$i18n{allowSplitViewDragAndDrop}">
    </settings-toggle-button>
    ` : ''}
 +  <rise-settings-rows section="appearance"></rise-settings-rows>
@@ -26,7 +26,7 @@ index 1519e61bc6..08c2724486 100644
  ${this.showManagedThemeDialog_ ? html`
    <managed-dialog @close="${this.onManagedDialogClose_}"
 diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.ts b/chrome/browser/resources/settings/appearance_page/appearance_page.ts
-index c8a96291d0..5b04ac38c6 100644
+index 775ff04ac2..76fb2d3816 100644
 --- a/chrome/browser/resources/settings/appearance_page/appearance_page.ts
 +++ b/chrome/browser/resources/settings/appearance_page/appearance_page.ts
 @@ -12,6 +12,7 @@ import '../controls/settings_toggle_button.js';
@@ -38,10 +38,10 @@ index c8a96291d0..5b04ac38c6 100644
  import {PrefService} from '/shared/settings/prefs2/pref_service.js';
  import {PrefServiceObserverMixinLit} from '/shared/settings/prefs2/pref_service_observer_mixin_lit.js';
 diff --git a/chrome/browser/resources/settings/icons.html.ts b/chrome/browser/resources/settings/icons.html.ts
-index 62409b0bd7..8451d7f55d 100644
+index b8bed977db..1e7e9a43f6 100644
 --- a/chrome/browser/resources/settings/icons.html.ts
 +++ b/chrome/browser/resources/settings/icons.html.ts
-@@ -113,6 +113,8 @@ NOTE: Chrome OS icons go in ./chromeos/os_icons.html.
+@@ -111,6 +111,8 @@ NOTE: Chrome OS icons go in ./chromeos/os_icons.html.
  <cr-iconset name="settings" size="24">
    <svg>
      <defs>
@@ -50,7 +50,7 @@ index 62409b0bd7..8451d7f55d 100644
        <!-- Domain verification GM3 icon -->
        <g id="domain-verification">
          <path d="M4.2 19.2c-.497 0-.919-.177-1.27-.528a1.747 1.747 0 0 1-.532-1.274V6.594c0-.496.18-.918.532-1.27a1.74 1.74 0 0 1 1.27-.523h15.6c.497 0 .919.176 1.27.527.352.356.532.777.532 1.274v10.804c0 .496-.18.918-.532 1.27a1.74 1.74 0 0 1-1.27.523Zm0-1.802h15.6v-9H4.2Zm6.75-3.546 3.6-3.602a.87.87 0 0 1 .637-.273.87.87 0 0 1 .637.273c.184.184.278.39.278.625a.862.862 0 0 1-.278.625l-4.25 4.25a.864.864 0 0 1-.636.273.87.87 0 0 1-.637-.273l-2.125-2.125a.816.816 0 0 1-.262-.637.914.914 0 0 1 .285-.636.88.88 0 0 1 .637-.278c.242 0 .457.094.64.278ZM4.2 17.398V6.602Zm0 0"></path>
-@@ -349,6 +351,8 @@ NOTE: Chrome OS icons go in ./chromeos/os_icons.html.
+@@ -346,6 +348,8 @@ NOTE: Chrome OS icons go in ./chromeos/os_icons.html.
  <cr-iconset name="settings" size="24">
    <svg>
      <defs>
@@ -59,20 +59,20 @@ index 62409b0bd7..8451d7f55d 100644
        <!-- Domain verification GM3 icon -->
        <g id="domain-verification" viewBox="0 -960 960 960">
          <path d="M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h640q33 0 56.5 23.5T880-720v480q0 33-23.5 56.5T800-160H160Zm0-80h640v-400H160v400Zm278-58L296-440l58-58 84 84 168-168 58 58-226 226Zm-278 58v-480 480Z"></path>
-diff --git a/chrome/browser/resources/settings/privacy_page/privacy_page.html b/chrome/browser/resources/settings/privacy_page/privacy_page.html
-index 71101c5712..cf631f2324 100644
---- a/chrome/browser/resources/settings/privacy_page/privacy_page.html
-+++ b/chrome/browser/resources/settings/privacy_page/privacy_page.html
-@@ -42,6 +42,7 @@
-         sub-label="$i18n{siteSettingsSublabel}"
-         @click="${this.onSiteSettingsLinkRowClick_}"
-         role-description="$i18n{subpageArrowRoleDescription}"></cr-link-row>
-+    <rise-settings-rows section="privacy"></rise-settings-rows>
-     <cr-toast id="deleteBrowsingDataToast" duration="5000">
-       <div>${this.dbdDeletionConfirmationToastLabel_}</div>
-     </cr-toast>
+diff --git a/chrome/browser/resources/settings/privacy_page/privacy_page.html.ts b/chrome/browser/resources/settings/privacy_page/privacy_page.html.ts
+index 6ab1a26f1e..95ce7fabdf 100644
+--- a/chrome/browser/resources/settings/privacy_page/privacy_page.html.ts
++++ b/chrome/browser/resources/settings/privacy_page/privacy_page.html.ts
+@@ -50,6 +50,7 @@ export function getHtml(this: SettingsPrivacyPageElement) {
+       @click="${this.onSiteSettingsLinkRowClick_}"
+       role-description="$i18n{subpageArrowRoleDescription}">
+   </cr-link-row>
++  <rise-settings-rows section="privacy"></rise-settings-rows>
+   <cr-toast id="deleteBrowsingDataToast" duration="5000">
+     <div>${this.dbdDeletionConfirmationToastLabel_}</div>
+   </cr-toast>
 diff --git a/chrome/browser/resources/settings/privacy_page/privacy_page.ts b/chrome/browser/resources/settings/privacy_page/privacy_page.ts
-index b3ecabfb8f..6aed8f6403 100644
+index 3d6dba860b..1106213e95 100644
 --- a/chrome/browser/resources/settings/privacy_page/privacy_page.ts
 +++ b/chrome/browser/resources/settings/privacy_page/privacy_page.ts
 @@ -14,6 +14,7 @@ import '../icons.html.js';
@@ -413,10 +413,10 @@ index 0000000000..eb78412338
 +
 +customElements.define(RiseSettingsRowsElement.is, RiseSettingsRowsElement);
 diff --git a/chrome/browser/resources/settings/route.ts b/chrome/browser/resources/settings/route.ts
-index 257eee5f0e..8f3644c2da 100644
+index ebc2df151c..542eea959d 100644
 --- a/chrome/browser/resources/settings/route.ts
 +++ b/chrome/browser/resources/settings/route.ts
-@@ -216,6 +216,10 @@ function createRoutes(): SettingsRoutes {
+@@ -253,6 +253,10 @@ function createRoutes(): SettingsRoutes {
      r.FONTS = r.APPEARANCE.createChild('/fonts');
    }
  
@@ -428,10 +428,10 @@ index 257eee5f0e..8f3644c2da 100644
      r.AUTOFILL = r.BASIC.createSection(
          '/autofill', 'yourSavedInfo',
 diff --git a/chrome/browser/resources/settings/router.ts b/chrome/browser/resources/settings/router.ts
-index 47b4a045f3..b8502a6555 100644
+index 69edaad2ff..82cc308a12 100644
 --- a/chrome/browser/resources/settings/router.ts
 +++ b/chrome/browser/resources/settings/router.ts
-@@ -53,6 +53,8 @@ export interface SettingsRoutes {
+@@ -56,6 +56,8 @@ export interface SettingsRoutes {
    PRIVACY: Route;
    PRIVACY_GUIDE: Route;
    RESET: Route;
@@ -440,11 +440,11 @@ index 47b4a045f3..b8502a6555 100644
    RESET_DIALOG: Route;
    SAFETY_HUB: Route;
    SEARCH: Route;
-diff --git a/chrome/browser/resources/settings/settings_main/settings_main.html b/chrome/browser/resources/settings/settings_main/settings_main.html
-index a7e073c70e..0176cc60d6 100644
---- a/chrome/browser/resources/settings/settings_main/settings_main.html
-+++ b/chrome/browser/resources/settings/settings_main/settings_main.html
-@@ -66,6 +66,20 @@ ${this.showResetProfileBanner_ ? html`
+diff --git a/chrome/browser/resources/settings/settings_main/settings_main.html.ts b/chrome/browser/resources/settings/settings_main/settings_main.html.ts
+index 790d5b23e8..00d61690a7 100644
+--- a/chrome/browser/resources/settings/settings_main/settings_main.html.ts
++++ b/chrome/browser/resources/settings/settings_main/settings_main.html.ts
+@@ -89,6 +89,20 @@ ${this.showResetProfileBanner_ ? html`
      </div>
    ` : ''}
  
@@ -466,7 +466,7 @@ index a7e073c70e..0176cc60d6 100644
      ${this.renderPlugin_(this.routes_.SEARCH) ? html`
        <settings-search-page-index ?in-search-mode="${this.inSearchMode_}">
 diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/chrome/browser/resources/settings/settings_main/settings_main.ts
-index 924de638e8..c7ced58b7e 100644
+index 5aabe7982d..381ff199e6 100644
 --- a/chrome/browser/resources/settings/settings_main/settings_main.ts
 +++ b/chrome/browser/resources/settings/settings_main/settings_main.ts
 @@ -17,6 +17,7 @@ import '../on_startup_page/on_startup_page.js';
@@ -477,38 +477,38 @@ index 924de638e8..c7ced58b7e 100644
  import '../reset_page/reset_profile_banner.js';
  import '../search_page/search_page_index.js';
  // <if expr="not is_chromeos">
-diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html b/chrome/browser/resources/settings/settings_menu/settings_menu.html
-index c35c985ddf..957244162d 100644
---- a/chrome/browser/resources/settings/settings_menu/settings_menu.html
-+++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html
-@@ -51,6 +51,16 @@
-           <span class="menu-label">$i18n{appearancePageTitle}</span>
-           <cr-ripple></cr-ripple>
-         </a>
-+        <a role="menuitem" id="riseTabs" href="/tabs" class="cr-nav-menu-item">
-+          <cr-icon icon="settings:web-asset"></cr-icon>
-+          <span class="menu-label">Tabs</span>
-+          <cr-ripple></cr-ripple>
-+        </a>
-+        <a role="menuitem" id="riseAi" href="/assistant" class="cr-nav-menu-item">
-+          <cr-icon icon="settings:pen-spark"></cr-icon>
-+          <span class="menu-label">AI</span>
-+          <cr-ripple></cr-ripple>
-+        </a>
-         <a role="menuitem" id="search" href="/search" class="cr-nav-menu-item">
-           <cr-icon icon="settings:search"></cr-icon>
-           <span class="menu-label">$i18n{searchPageTitle}</span>
-@@ -123,7 +133,7 @@
-         </a>
-         <a role="menuitem" id="about-menu" href="/help"
-             class="cr-nav-menu-item">
--          <cr-icon icon="cr:chrome-product"></cr-icon>
-+          <cr-icon icon="settings:rise-product"></cr-icon>
-           <span class="menu-label">$i18n{aboutPageTitle}</span>
-           <cr-ripple></cr-ripple>
-         </a>
+diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
+index a2dd519d23..7cca4bfb61 100644
+--- a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
++++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
+@@ -69,6 +69,16 @@ export function getHtml(this: SettingsMenuElement) {
+       <span class="menu-label">$i18n{appearancePageTitle}</span>
+       <cr-ripple></cr-ripple>
+     </a>
++    <a role="menuitem" id="riseTabs" href="/tabs" class="cr-nav-menu-item">
++      <cr-icon icon="settings:web-asset"></cr-icon>
++      <span class="menu-label">Tabs</span>
++      <cr-ripple></cr-ripple>
++    </a>
++    <a role="menuitem" id="riseAi" href="/assistant" class="cr-nav-menu-item">
++      <cr-icon icon="settings:pen-spark"></cr-icon>
++      <span class="menu-label">AI</span>
++      <cr-ripple></cr-ripple>
++    </a>
+     ${!this.settingsRefresh2026Enabled_ ? html`
+       <a role="menuitem" id="search" href="/search" class="cr-nav-menu-item">
+         <cr-icon icon="settings:search"></cr-icon>
+@@ -157,7 +167,7 @@ export function getHtml(this: SettingsMenuElement) {
+       <cr-ripple></cr-ripple>
+     </a>
+     <a role="menuitem" id="about-menu" href="/help" class="cr-nav-menu-item">
+-      <cr-icon icon="cr:chrome-product"></cr-icon>
++      <cr-icon icon="settings:rise-product"></cr-icon>
+       <span class="menu-label">$i18n{aboutPageTitle}</span>
+       <cr-ripple></cr-ripple>
+     </a>
 diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b/chrome/browser/resources/settings/system_page/system_page.html.ts
-index 55d344cd54..0dedae6b4a 100644
+index 6d5a782149..065a5cc108 100644
 --- a/chrome/browser/resources/settings/system_page/system_page.html.ts
 +++ b/chrome/browser/resources/settings/system_page/system_page.html.ts
 @@ -131,6 +131,8 @@ export function getHtml(this: SettingsSystemPageElement) {
@@ -521,7 +521,7 @@ index 55d344cd54..0dedae6b4a 100644
      <relaunch-confirmation-dialog .restartType="${RestartType.RESTART}"
          @close="${this.onRelaunchDialogClose}">
 diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chrome/browser/resources/settings/system_page/system_page.ts
-index 62c47ec508..9e1fd7efca 100644
+index 5a1fc7e8de..97b384a8ab 100644
 --- a/chrome/browser/resources/settings/system_page/system_page.ts
 +++ b/chrome/browser/resources/settings/system_page/system_page.ts
 @@ -8,6 +8,7 @@

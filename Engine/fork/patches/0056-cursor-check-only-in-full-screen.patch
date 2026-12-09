@@ -1,16 +1,16 @@
 diff --git a/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm b/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm
-index 4b3d4e8..919d7c9 100644
+index 2ad9bf6fa5..b59e105417 100644
 --- a/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm
 +++ b/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm
-@@ -22,6 +22,7 @@
+@@ -23,6 +23,7 @@
  #include "base/numerics/safe_conversions.h"
  #include "base/strings/string_util.h"
  #include "base/strings/sys_string_conversions.h"
 +#include "base/time/time.h"
  #include "base/trace_event/trace_event.h"
  #include "components/input/web_input_event_builders_mac.h"
- #include "components/remote_cocoa/app_shim/immersive_mode_controller_cocoa.h"
-@@ -1172,9 +1173,19 @@ - (void)mouseEvent:(NSEvent*)theEvent {
+ #import "components/remote_cocoa/app_shim/bridged_content_view.h"
+@@ -1234,9 +1235,19 @@ - (void)mouseEvent:(NSEvent*)theEvent {
    if (type == NSEventTypeMouseMoved || type == NSEventTypeLeftMouseDragged ||
        type == NSEventTypeRightMouseDragged ||
        type == NSEventTypeOtherMouseDragged) {

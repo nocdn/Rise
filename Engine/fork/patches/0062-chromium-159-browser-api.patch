@@ -1,0 +1,111 @@
+diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
+index 80e901cdb0..0e106bd64b 100644
+--- a/chrome/browser/rise/rise_bridge.mm
++++ b/chrome/browser/rise/rise_bridge.mm
+@@ -1607,7 +1607,8 @@ void SetInspectedPageBounds(const gfx::Rect& rect) override {
+   }
+   void InspectElementCompleted() override {}
+   void SetIsDocked(bool is_docked) override {}
+-  void OpenInNewTab(const std::string& url) override {
++  void OpenInNewTab(const std::string& url,
++                    const std::optional<std::string>& initiator_id) override {
+     NSURL* address = ToNSURL(GURL(url));
+     if (address) {
+       [[frontend_ inspectedView] openURL:address
+@@ -4791,6 +4792,48 @@ - (instancetype)initWithExtension:(const extensions::Extension*)extension
+                      clicksButton:(BOOL)clicksButton;
+ @end
+ 
++namespace {
++
++// Tells an extension its command ran, with the tab it ran in (if it ran in one
++// and that tab is still there).
++void DispatchExtensionCommand(base::WeakPtr<Profile> profile,
++                              const std::string& extension_id,
++                              const std::string& command,
++                              bool in_tab,
++                              base::WeakPtr<content::WebContents> contents) {
++  if (!profile || (in_tab && !contents)) {
++    return;
++  }
++  const extensions::Extension* extension =
++      ToolbarExtension(profile.get(), extension_id);
++  if (!extension) {
++    return;
++  }
++  base::ListValue args;
++  args.Append(command);
++  base::Value tab_value;
++  if (contents) {
++    tab_value = base::Value(
++        extensions::ExtensionTabUtil::CreateTabObject(
++            contents.get(),
++            extensions::ExtensionTabUtil::GetScrubTabBehavior(
++                extension, extensions::mojom::ContextType::kPrivilegedExtension,
++                contents.get()),
++            extension)
++            .ToValue());
++  }
++  args.Append(std::move(tab_value));
++  auto event = std::make_unique<extensions::Event>(
++      extensions::events::COMMANDS_ON_COMMAND, "commands.onCommand",
++      base::MakeRefCounted<extensions::EventArgs>(std::move(args)),
++      profile.get());
++  event->user_gesture = extensions::EventRouter::UserGestureState::kEnabled;
++  extensions::EventRouter::Get(profile.get())
++      ->DispatchEventToExtension(extension->id(), std::move(event));
++}
++
++}  // namespace
++
+ @implementation RCExtensionShortcut {
+   NSString* _extensionID;
+   std::string _command;
+@@ -4821,30 +4864,24 @@ - (void)runInTab:(RCBrowserView*)tab {
+   if (!extension || _clicksButton) {
+     return;
+   }
+-  base::ListValue args;
+-  args.Append(_command);
+-  base::Value tab_value;
+-  if (content::WebContents* contents = [tab contents]) {
+-    if (auto* granter =
+-            extensions::ActiveTabPermissionGranter::FromWebContents(contents)) {
+-      granter->GrantIfRequested(extension);
+-    }
+-    tab_value = base::Value(
+-        extensions::ExtensionTabUtil::CreateTabObject(
+-            contents,
+-            extensions::ExtensionTabUtil::GetScrubTabBehavior(
+-                extension, extensions::mojom::ContextType::kPrivilegedExtension,
+-                contents),
+-            extension)
+-            .ToValue());
++  content::WebContents* contents = [tab contents];
++  auto* granter =
++      contents
++          ? extensions::ActiveTabPermissionGranter::FromWebContents(contents)
++          : nullptr;
++  if (!granter) {
++    DispatchExtensionCommand(profile->GetWeakPtr(), extension->id(), _command,
++                             contents != nullptr,
++                             contents ? contents->GetWeakPtr()
++                                      : base::WeakPtr<content::WebContents>());
++    return;
+   }
+-  args.Append(std::move(tab_value));
+-  auto event = std::make_unique<extensions::Event>(
+-      extensions::events::COMMANDS_ON_COMMAND, "commands.onCommand",
+-      base::MakeRefCounted<extensions::EventArgs>(std::move(args)), profile);
+-  event->user_gesture = extensions::EventRouter::UserGestureState::kEnabled;
+-  extensions::EventRouter::Get(profile)->DispatchEventToExtension(
+-      extension->id(), std::move(event));
++  // As Chrome's own shortcuts do from 159: the extension hears its command
++  // once the tab's grant has taken effect everywhere, so it can use it at once.
++  granter->GrantIfRequested(
++      extension,
++      base::BindOnce(&DispatchExtensionCommand, profile->GetWeakPtr(),
++                     extension->id(), _command, true, contents->GetWeakPtr()));
+ }
+ @end
+ 

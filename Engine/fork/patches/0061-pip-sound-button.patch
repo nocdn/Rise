@@ -1,7 +1,8 @@
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
+index 9949575f7e..80e901cdb0 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
-@@ -1795,6 +1795,9 @@
+@@ -1795,6 +1795,9 @@ void DidFinishLoad(content::RenderFrameHost* frame,
      }
    }
    void OnAudioStateChanged(bool audible) override { Changed(); }
@@ -12,9 +13,10 @@ diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridg
      if (!navigation->IsInPrimaryMainFrame() || navigation->IsSameDocument()) {
        return;
 diff --git a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
+index f6ef596e63..0f86d842ac 100644
 --- a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
 +++ b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
-@@ -278,6 +278,18 @@
+@@ -278,6 +278,18 @@ PictureInPictureBrowserFrameView::PictureInPictureBrowserFrameView(
    if (browser_view->GetIsPictureInPictureType()) {
      const std::optional<blink::mojom::PictureInPictureWindowOptions>
          pip_options = browser_view->GetDocumentPictureInPictureOptions();
@@ -33,7 +35,7 @@ diff --git a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view
      if (!pip_options.has_value() || !pip_options->disallow_return_to_opener) {
        // Rise's, with the floating video's arrows.
        back_to_tab_button_ = button_container_view_->AddChildView(
-@@ -337,7 +349,8 @@
+@@ -337,7 +349,8 @@ PictureInPictureBrowserFrameView::PictureInPictureBrowserFrameView(
    // paints the window-control buttons to layers so their opacity can be
    // animated, and starts in the active state. Mirrors DocumentPipFrameView.
    animation_controller_ = std::make_unique<PipTopBarAnimationController>(
@@ -43,7 +45,7 @@ diff --git a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view
  
    if (browser_view->GetIsPictureInPictureType()) {
      // If the window manager wants us to display an overlay, get it.  In
-@@ -470,7 +483,10 @@
+@@ -470,7 +483,10 @@ int PictureInPictureBrowserFrameView::NonClientHitTest(
    // Allow interacting with the buttons.
    if (GetLocationIconViewBounds().Contains(point) ||
        GetBackToTabControlsBounds().Contains(point) ||
@@ -55,7 +57,7 @@ diff --git a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view
      return HTCLIENT;
    }
  
-@@ -509,6 +525,9 @@
+@@ -509,6 +525,9 @@ void PictureInPictureBrowserFrameView::UpdateWindowIcon() {
    // set, so that we can update the icon and title based on WebContents.
    location_icon_view_->Update(/*suppress_animations=*/false);
    window_title_->SetText(location_bar_model_->GetURLForDisplay());
@@ -65,7 +67,7 @@ diff --git a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view
  }
  
  // Minimum size refers to the minimum size for the window inner bounds.
-@@ -581,6 +600,9 @@
+@@ -581,6 +600,9 @@ void PictureInPictureBrowserFrameView::AddedToWidget() {
    // update together and in sync with the display. Requires the Widget, so it
    // is deferred from the ctor to here. Mirrors DocumentPipFrameView.
    animation_controller_->SetUpAnimationContainer(GetWidget());
@@ -76,20 +78,21 @@ diff --git a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view
    // TODO(crbug.com/40279642): Don't force dark mode once we support a
    // light mode window.
 diff --git a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.h b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.h
+index 3af7f11d2d..e610617fea 100644
 --- a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.h
 +++ b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.h
-@@ -34,6 +34,10 @@
- 
+@@ -35,6 +35,10 @@
  class PictureInPictureBoundsChangeAnimation;
  class PictureInPictureTucker;
-+
+ 
 +namespace rise_pip {
 +class SoundButton;
 +}  // namespace rise_pip
- 
++
  namespace views {
  class Label;
-@@ -271,6 +275,8 @@
+ class View;
+@@ -271,6 +275,8 @@ class PictureInPictureBrowserFrameView
  
    raw_ptr<views::View> close_image_button_ = nullptr;
    raw_ptr<views::View> back_to_tab_button_ = nullptr;
@@ -99,6 +102,7 @@ diff --git a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view
    base::ScopedObservation<views::Widget, views::WidgetObserver>
        widget_observation_{this};
 diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.cc b/chrome/browser/ui/views/frame/rise_pip_top_bar.cc
+index b4f24acf09..72ef66f593 100644
 --- a/chrome/browser/ui/views/frame/rise_pip_top_bar.cc
 +++ b/chrome/browser/ui/views/frame/rise_pip_top_bar.cc
 @@ -5,10 +5,15 @@
@@ -117,7 +121,7 @@ diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.cc b/chrome/browser/
  #include "third_party/skia/include/core/SkPath.h"
  #include "third_party/skia/include/core/SkPathBuilder.h"
  #include "third_party/skia/include/core/SkRRect.h"
-@@ -33,7 +38,6 @@
+@@ -33,7 +38,6 @@ namespace {
  // macOS rounds the window's corners to 16 points.
  constexpr float kWindowRadius = 16;
  constexpr float kButtonRadius = 6;
@@ -125,7 +129,7 @@ diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.cc b/chrome/browser/
  // The glyphs of the floating video's 30-point buttons, at this size.
  constexpr float kGlyphPointSize = 11.5f;
  constexpr float kGlyphScale = kGlyphPointSize / 13;
-@@ -42,9 +46,123 @@
+@@ -42,9 +46,123 @@ constexpr float kCrossArmX = 4.05f * kGlyphScale, kCrossArmY = 4.36f * kGlyphSca
  constexpr float kCrossWidth = 1.9f * kGlyphScale;
  constexpr float kArrowsSpread = 1.5f * kGlyphScale;
  
@@ -250,7 +254,7 @@ diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.cc b/chrome/browser/
  SkColor Foreground(const views::View& view) {
    return view.GetColorProvider()->GetColor(kColorPipWindowForeground);
  }
-@@ -63,11 +181,15 @@
+@@ -63,11 +181,15 @@ Motion::Motion(float value, base::RepeatingClosure on_step)
  
  Motion::~Motion() = default;
  
@@ -268,7 +272,7 @@ diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.cc b/chrome/browser/
    Start(target, /*spring=*/false, duration);
  }
  
-@@ -76,7 +198,8 @@
+@@ -76,7 +198,8 @@ void Motion::Start(float target, bool spring, base::TimeDelta duration) {
    from_ = value_;
    to_ = target;
    spring_ = spring;
@@ -278,7 +282,7 @@ diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.cc b/chrome/browser/
      value_ = to_;
      on_step_.Run();
      return;
-@@ -93,24 +216,26 @@
+@@ -93,24 +216,26 @@ void Motion::AnimationProgressed(const gfx::Animation* animation) {
      // The step response of an underdamped spring starting at rest.
      const double t = progress * kSpringDuration.InSecondsF();
      const double omega = std::sqrt(kSpringStiffness);
@@ -309,7 +313,7 @@ diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.cc b/chrome/browser/
        scale_(1, base::BindRepeating(&ButtonStyle::ApplyScale,
                                      base::Unretained(this))) {
    // The background replaces the ink drop, which fades in.
-@@ -149,7 +274,7 @@
+@@ -149,7 +274,7 @@ void ButtonStyle::StateChanged() {
    }
    pressed_ = pressed;
    if (pressed) {
@@ -318,12 +322,10 @@ diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.cc b/chrome/browser/
    } else {
      scale_.SpringTo(1);
    }
-@@ -350,6 +475,121 @@
- }
- 
+@@ -352,4 +477,119 @@ void GlyphButton::OnThemeChanged() {
  BEGIN_METADATA(GlyphButton)
-+END_METADATA
-+
+ END_METADATA
+ 
 +SoundButton::SoundButton(
 +    const gfx::RoundedCornersF& corners,
 +    base::RepeatingCallback<content::WebContents*()> window_contents)
@@ -437,10 +439,11 @@ diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.cc b/chrome/browser/
 +}
 +
 +BEGIN_METADATA(SoundButton)
- END_METADATA
- 
++END_METADATA
++
  }  // namespace rise_pip
 diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.h b/chrome/browser/ui/views/frame/rise_pip_top_bar.h
+index 770c89542f..107b676f69 100644
 --- a/chrome/browser/ui/views/frame/rise_pip_top_bar.h
 +++ b/chrome/browser/ui/views/frame/rise_pip_top_bar.h
 @@ -10,10 +10,14 @@
@@ -458,7 +461,7 @@ diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.h b/chrome/browser/u
  #include "ui/gfx/geometry/rounded_corners_f.h"
  #include "ui/gfx/image/image_skia.h"
  #include "ui/gfx/native_ui_types.h"
-@@ -42,14 +46,17 @@
+@@ -42,14 +46,17 @@ inline constexpr int kEdgeInset = (kTopBarHeight - kButtonSize) / 2;
  gfx::RoundedCornersF ButtonCorners(bool top_left, bool top_right);
  
  // A value moving to its target the way Rise's buttons move: an underdamped
@@ -479,7 +482,7 @@ diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.h b/chrome/browser/u
    float value() const { return value_; }
  
   private:
-@@ -61,6 +68,8 @@
+@@ -61,6 +68,8 @@ class Motion : public gfx::AnimationDelegate {
    base::RepeatingClosure on_step_;
    float from_ = 0, to_ = 0, value_ = 0;
    bool spring_ = false;
@@ -488,7 +491,7 @@ diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.h b/chrome/browser/u
  };
  
  // Rise's background and press for one of the bar's buttons: the background
-@@ -68,7 +77,10 @@
+@@ -68,7 +77,10 @@ class Motion : public gfx::AnimationDelegate {
  // shrinks a touch while pressed and springs back on release.
  class ButtonStyle {
   public:
@@ -500,7 +503,7 @@ diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.h b/chrome/browser/u
    ~ButtonStyle();
  
    void PaintBackground(gfx::Canvas* canvas) const;
-@@ -79,6 +91,7 @@
+@@ -79,6 +91,7 @@ class ButtonStyle {
  
    const raw_ref<views::Button> button_;
    const gfx::RoundedCornersF corners_;
@@ -508,7 +511,7 @@ diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.h b/chrome/browser/u
    bool pressed_ = false;
    Motion scale_;
    base::CallbackListSubscription state_subscription_;
-@@ -158,6 +171,46 @@
+@@ -158,6 +171,46 @@ class GlyphButton : public views::Button {
    gfx::ImageSkia arrows_;
  };
  
@@ -556,9 +559,10 @@ diff --git a/chrome/browser/ui/views/frame/rise_pip_top_bar.h b/chrome/browser/u
  // from its first frame ("RisePictureInPictureWillShow", posted with the
  // NSWindow).
 diff --git a/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_controller.cc b/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_controller.cc
+index 242b5d6da5..bbfd8c992d 100644
 --- a/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_controller.cc
 +++ b/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_controller.cc
-@@ -59,10 +59,12 @@
+@@ -59,10 +59,12 @@ PipTopBarAnimationController::PipTopBarAnimationController(
      views::View* back_to_tab_button,
      views::View* close_button,
      std::vector<raw_ptr<ContentSettingImageView, VectorExperimental>>
@@ -572,7 +576,7 @@ diff --git a/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_co
        content_setting_views_(std::move(content_setting_views)),
        top_bar_color_animation_(this),
        move_camera_button_to_left_animation_(kCameraSpringDuration,
-@@ -112,6 +114,10 @@
+@@ -112,6 +114,10 @@ PipTopBarAnimationController::PipTopBarAnimationController(
    }
    close_image_button_->SetPaintToLayer();
    close_image_button_->layer()->SetFillsBoundsOpaquely(false);
@@ -583,18 +587,18 @@ diff --git a/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_co
  
    // Configure the top-bar animations, mirroring
    // PictureInPictureBrowserFrameView. Start in the active state (1.0) because
-@@ -338,6 +344,10 @@
-     if (back_to_tab_button_) {
+@@ -339,6 +345,10 @@ void PipTopBarAnimationController::AnimationProgressed(
        close_and_back_to_tab_button_combined_widths +=
            back_to_tab_button_->width() + 2;
-+    }
+     }
 +    if (sound_button_) {
 +      close_and_back_to_tab_button_combined_widths +=
 +          sound_button_->width() + 2;
-     }
++    }
      for (ContentSettingImageView* view : content_setting_views_) {
        view->SetX(std::round(camera_offset_ *
-@@ -354,10 +364,8 @@
+                             close_and_back_to_tab_button_combined_widths));
+@@ -354,10 +364,8 @@ void PipTopBarAnimationController::AnimationProgressed(
      if (animation == &hide_all_buttons_animation_) {
        animation_current_value = 1.0 - animation_current_value;
      }
@@ -607,7 +611,7 @@ diff --git a/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_co
      return;
    }
  
-@@ -371,11 +379,28 @@
+@@ -371,11 +379,28 @@ void PipTopBarAnimationController::AnimationProgressed(
    if (animation == &show_back_to_tab_button_animation_ ||
        animation == &hide_back_to_tab_button_animation_) {
      CHECK(back_to_tab_button_);
@@ -620,7 +624,7 @@ diff --git a/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_co
          animation == &hide_close_button_animation_);
 -  close_image_button_->layer()->SetOpacity(animation->GetCurrentValue());
 +  SetCloseOpacity(animation->GetCurrentValue());
- }
++}
 +
 +void PipTopBarAnimationController::SetBackToTabOpacity(float opacity) {
 +  if (!back_to_tab_button_) {
@@ -637,11 +641,12 @@ diff --git a/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_co
 +  if (sound_button_ && !back_to_tab_button_) {
 +    sound_button_->layer()->SetOpacity(opacity);
 +  }
-+}
+ }
 diff --git a/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_controller.h b/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_controller.h
+index 59284fa984..cd712f5c55 100644
 --- a/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_controller.h
 +++ b/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_controller.h
-@@ -56,13 +56,16 @@
+@@ -56,13 +56,16 @@ class PipTopBarAnimationController : public gfx::AnimationDelegate {
    // `back_to_tab_button` may be null (when the PiP disallows returning to the
    // opener). `content_setting_views` is copied into this controller (it just
    // holds pointers, so copying is cheap). Both window-control buttons are
@@ -660,7 +665,7 @@ diff --git a/chrome/browser/ui/views/picture_in_picture/pip_top_bar_animation_co
    PipTopBarAnimationController(const PipTopBarAnimationController&) = delete;
    PipTopBarAnimationController& operator=(const PipTopBarAnimationController&) =
        delete;
-@@ -105,9 +108,15 @@
+@@ -105,9 +108,15 @@ class PipTopBarAnimationController : public gfx::AnimationDelegate {
    // Returns true if any camera/microphone content-setting icon is visible.
    bool HasAnyVisibleContentSettingViews() const;
  

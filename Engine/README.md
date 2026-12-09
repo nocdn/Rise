@@ -112,7 +112,7 @@ run without a Chromium checkout: `python3 -m unittest discover -s scripts/engine
 | `0048-chromium-158-settings-lint.patch` | Meets Chromium 158's Lit template checks: conditionally rendered Appearance controls are read from their change event, and keyboard shortcut loading rows use a tagged template branch |
 | `0049-chromium-158-v8-callback-data.patch` | Reads Rise's renderer message handler data through V8's `DataV2` API, replacing the deprecated `Data` accessor |
 | `0050-chromium-158-browser-api.patch` | Follows Chromium 158's browser API: `BrowserWindow` no longer has the profile IPH methods, `WindowOpenDisposition`'s values are `kCurrentTab` and so on, and an extension event takes its arguments as shared `EventArgs` |
-| `0051-settings-events-without-browser-view.patch` | Chromium 158's settings tell the window's `BrowserView` element when the search engine changes or browsing data is cleared, and CHECKed that it was there; Rise's windows have none, so choosing a search engine crashed Rise. They now skip it |
+| `0051-settings-events-without-browser-view.patch` | Clearing browsing data in settings tells the window's `BrowserView` element, and CHECKs that it's there; Rise's windows have none, so it crashed Rise. It now skips it. Chromium 158 did the same when the search engine changed, which crashed Rise too; from 159 Chromium skips that one itself |
 | `0052-pdf-find-and-text.patch` | A PDF Chromium draws itself, for Find and Page Assistant: `RCBrowserView` says whether it shows one (`showsPDF`), searches it with Chrome's own find (`findText:forward:completion:`, its count and current match as they come in, and `stopFindingSelectingMatch:`), says when its document has loaded (`whenPDFLoaded:`), and gives its pages' text (`PDFPageTextsWithCompletion:`) and what is selected in it (`PDFSelectedText`) |
 | `0053-settings-search-without-people.patch` | Searching settings shows what it finds: Chrome falls back on "You and Google" as the top-level section a search starts from, which Rise hides, so every search threw and showed a blank page. It falls back on Privacy instead, and the site settings list skips rows without a route |
 | `0054-page-size-ignores-ancestor-scaling.patch` | A page's size is its view's own, not how big an ancestor that scales it shows it: Rise's floating video stretches its page to fill the window, and measured in the window, every step of a resize laid the page out at another size, which showed through the picture as a flicker or a blank corner |
@@ -122,6 +122,7 @@ run without a Chromium checkout: `python3 -m unittest discover -s scripts/engine
 | `0058-pip-close-picture.patch` | A floating window's X and return buttons close it once its compositor has handed over the window's picture, page and all (at most a tenth of a second on), posted to Rise with `RisePictureInPictureWillClose` under `picture`, as the window server's picture lacks the GPU process's drawing without screen recording and Rise's close played over a blank window; a second press while one waits is ignored |
 | `0059-pinned-sdk-skips-xcode-stamp.patch` | With a pinned SDK (`mac_sdk_path`, which `build.sh` passes), every compile command leaves out the installed Xcode's build number (`CR_XCODE_BUILD`), which Chromium adds so an Xcode update recompiles everything; with the SDK pinned its headers don't change with Xcode, and Chromium's compiler is its own |
 | `0061-pip-sound-button.patch` | A page's floating window (Meet's call) has a sound button left of its back to tab button, fading with it: the speaker of Rise's tab sound button (`TabAudioButton`), drawn from the same Tabler paths, its slash springing across as it mutes and back as it unmutes, shrinking to 0.86 while pressed. It mutes the opener's tab, and the window's own page with it; the bridge reports the tab's muting changing (`DidUpdateAudioMutingState`), so Rise's tab follows a press here (`WebPageChange.muted`) and the button follows Rise's tab |
+| `0062-chromium-159-browser-api.patch` | Follows Chromium 159's browser API: DevTools' `OpenInNewTab` also takes the id of the frame a link came from, and granting an extension the tab (`activeTab`) takes a callback for when the grant has taken effect everywhere, from which an extension's keyboard command now reaches it, as Chrome's own shortcuts do |
 
 `0002` is exported from the fork's tree with `git diff HEAD` over `base` and `chrome`, less the
 paths the other patches and `brand.py` own (see `Engine/fork-plan.md`); new files are added
@@ -179,7 +180,9 @@ Live checks, in a real Rise window (see `scripts/test-chromium-live.py`):
     python3 scripts/test-chromium-live.py peek       # Peek's motion, frame by frame
     python3 scripts/test-chromium-live.py features   # the features above
     python3 scripts/test-chromium-live.py extensions # a test extension: tabs, buttons, popups; the Web Store's Add to Rise
-    python3 scripts/test-chromium-live.py upgrade    # a profile the previous release made keeps its cookies and extensions
+    python3 scripts/test-chromium-live.py upgrade    # a profile the previous release made keeps its cookies, storage and extensions
+    python3 scripts/test-chromium-live.py profile    # a copy of your own profile opens intact, offline, with your key
+    python3 scripts/test-chromium-live.py settings   # Rise's settings pages and rows, and the Chrome pages its patches change
     python3 scripts/test-chromium-live.py passkeys   # signed platform availability, RP isolation, cancellation
 
 and `scripts`, `app`, `float`, `capture`, `tools`, `youtube` and `media`. Some need Rise's
@@ -196,7 +199,9 @@ window in front, and say so when it wasn't.
 Move the pin in `Engine/chromium.json` to the next stable tag, run `checkout.sh`, then
 `build.sh` (which applies the patches). Fix any patch that no longer applies, run
 `scripts/engine/fork-reach-ins.py` for new places Chrome reaches for its window, and rebuild.
-Then run the live checks, `upgrade` and `extensions` among them: `upgrade` has the last release,
-on the old engine, make a profile the new one must open with its cookies and extensions intact,
-which Chromium 158 didn't (0055), and `extensions` installs from the Web Store.
+Then run the live checks, `upgrade`, `profile` and `extensions` among them: `upgrade` has the last
+release, on the old engine, make a profile the new one must open with its cookies, site storage and
+extensions intact, which Chromium 158 didn't (0055); `profile` opens a copy of your own profile with
+the new engine before your Rise does; `extensions` installs from the Web Store; and `settings`
+checks the settings pages the patches change, which move whenever Chrome's settings do.
 Keep patches small and focused so this stays quick every four weeks.

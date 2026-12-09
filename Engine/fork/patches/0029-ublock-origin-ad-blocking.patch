@@ -23,10 +23,10 @@ index 11bfa62335..4b75f3fffa 100644
  # Rise's engine interface (chrome/browser/rise/RiseChromium.h), which Rise links.
  # Its classes are data, which follows _ChromeMain's code in the binary.
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
-index 459b7bf844..3c4248b937 100644
+index c8f1d79c4a..30f818b353 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -6937,18 +6937,6 @@ void ChromeContentBrowserClient::WillCreateURLLoaderFactory(
+@@ -6991,18 +6991,6 @@ void ChromeContentBrowserClient::WillCreateURLLoaderFactory(
      network::mojom::URLLoaderFactoryOverridePtr* factory_override,
      scoped_refptr<base::SequencedTaskRunner> navigation_response_task_runner,
      bool is_for_network_service) {
@@ -95,7 +95,7 @@ index 4b44751e90..cdbe051c8f 100644
  /// The default search engine chosen in Chrome's settings (rise://settings), by name; nil if none.
  + (nullable NSString *)defaultSearchName;
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
-index 922f4a4b64..c72dc64ae4 100644
+index f667da694c..9f348d0e7e 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
 @@ -27,6 +27,8 @@
@@ -149,7 +149,7 @@ index 922f4a4b64..c72dc64ae4 100644
  
  @interface RCTabStrip ()
  // Chrome is closing the window's Browser itself, to quit.
-@@ -1565,6 +1563,7 @@ void SendScripts(content::RenderFrameHost* frame, bool fresh) {
+@@ -1569,6 +1567,7 @@ void SendScripts(content::RenderFrameHost* frame, bool fresh) {
  
  void BrowserStarted() {
    g_started = true;
@@ -157,7 +157,7 @@ index 922f4a4b64..c72dc64ae4 100644
    NSArray* waiting = g_waiting_for_start;
    g_waiting_for_start = nil;
    // On the next turn, with the main loop running, as AppKit would.
-@@ -1640,8 +1639,6 @@ - (void)run {
+@@ -1644,8 +1643,6 @@ - (void)run {
          }
          UnloadController::From(browser)->OnWindowClosing();
        }));
@@ -166,7 +166,7 @@ index 922f4a4b64..c72dc64ae4 100644
    // Chrome's dialogs for a page go over it, and Chrome's windows over Rise's
    // move with them.
    WatchChromeWindows();
-@@ -2878,204 +2875,94 @@ - (void)close {
+@@ -2882,204 +2879,94 @@ - (void)close {
  
  namespace {
  

@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/resources/settings/privacy_page/privacy_page_index.html b/chrome/browser/resources/settings/privacy_page/privacy_page_index.html
-index 34b7ad1846..4133f4d4ab 100644
+index 65a6fefdf8..7b7d3405ad 100644
 --- a/chrome/browser/resources/settings/privacy_page/privacy_page_index.html
 +++ b/chrome/browser/resources/settings/privacy_page/privacy_page_index.html
 @@ -14,13 +14,6 @@
@@ -17,7 +17,7 @@ index 34b7ad1846..4133f4d4ab 100644
      <template is="dom-if" if="[[renderView_(
          routes_.PRIVACY, currentRoute, inSearchMode)]]" update-when-false>
 diff --git a/chrome/browser/resources/settings/privacy_page/privacy_page_index.ts b/chrome/browser/resources/settings/privacy_page/privacy_page_index.ts
-index 228884959b..2484561334 100644
+index 483b6a272f..10db677bd3 100644
 --- a/chrome/browser/resources/settings/privacy_page/privacy_page_index.ts
 +++ b/chrome/browser/resources/settings/privacy_page/privacy_page_index.ts
 @@ -6,7 +6,6 @@ import 'chrome://resources/cr_elements/cr_view_manager/cr_view_manager.js';
@@ -70,7 +70,7 @@ index 228884959b..2484561334 100644
        enableCapturedSurfaceControl_: {
          type: Boolean,
          value: () => loadTimeData.getBoolean('enableCapturedSurfaceControl'),
-@@ -169,17 +158,8 @@ export class SettingsPrivacyPageIndexElement extends
+@@ -171,17 +160,8 @@ export class SettingsPrivacyPageIndexElement extends
      };
    }
  
@@ -88,7 +88,7 @@ index 228884959b..2484561334 100644
    declare private enableCapturedSurfaceControl_: boolean;
    declare private enableFederatedIdentityApiContentSetting_: boolean;
    declare private enableExperimentalWebPlatformFeatures_: boolean;
-@@ -198,14 +178,10 @@ export class SettingsPrivacyPageIndexElement extends
+@@ -202,14 +182,10 @@ export class SettingsPrivacyPageIndexElement extends
    declare private enableWebBluetoothNewPermissionsBackend_: boolean;
  
    private pendingViewSwitching_: PromiseResolver<void> = new PromiseResolver();
@@ -103,7 +103,7 @@ index 228884959b..2484561334 100644
    }
  
    private beforeNextRenderPromise_(): Promise<void> {
-@@ -217,10 +193,6 @@ export class SettingsPrivacyPageIndexElement extends
+@@ -221,10 +197,6 @@ export class SettingsPrivacyPageIndexElement extends
    private getDefaultViews_(): string[] {
      const defaultViews = ['privacy'];
  
@@ -114,7 +114,7 @@ index 228884959b..2484561334 100644
      if (this.showPage_(this.pageVisibility_.safetyHub)) {
        defaultViews.push('safetyHubEntryPoint');
      }
-@@ -279,10 +251,6 @@ export class SettingsPrivacyPageIndexElement extends
+@@ -283,10 +255,6 @@ export class SettingsPrivacyPageIndexElement extends
    override currentRouteChanged(newRoute: Route, oldRoute?: Route) {
      super.currentRouteChanged(newRoute, oldRoute);
  
@@ -125,7 +125,7 @@ index 228884959b..2484561334 100644
      this.pendingViewSwitching_ = new PromiseResolver();
  
      // Need to wait for currentRouteChanged observers on child views to run
-@@ -354,22 +322,6 @@ export class SettingsPrivacyPageIndexElement extends
+@@ -358,22 +326,6 @@ export class SettingsPrivacyPageIndexElement extends
            this.isRouteHostedWithinPrivacyView_(this.currentRoute)));
    }
  

@@ -1,6 +1,6 @@
 """Rise's features on Chromium pages in an actual Rise window.
 
-    python3 scripts/test-chromium-live.py [peek|features|extensions|upgrade|passkeys|scripts|app|float|capture|tools|youtube|media|devtools|certificates|path/to/Check.swift]
+    python3 scripts/test-chromium-live.py [peek|features|extensions|upgrade|profile|settings|passkeys|scripts|app|float|capture|tools|youtube|media|devtools|certificates|path/to/Check.swift]
 
 peek: Peek's motion, frame by frame (Tests/Live/ChromiumPeekBenchmarks.swift).
 features: history after a relaunch, downloads, find, permissions, picture in picture and the
@@ -24,6 +24,20 @@ client.badssl.com (Tests/Live/ChromiumClientCertificateChecks.swift). It puts a 
 badssl.com's public client certificate, in a keychain of its own for the run (not the login keychain),
 granted to Rise's signing team so nothing asks for a password, and deletes that keychain after.
 scripts: Rise's page scripts and messages, in frames of both sites (Tests/Live/ChromiumScriptChecks.swift).
+profile: a copy of the everyday profile (~/Library/Application Support/Rise, or RISE_PROFILE_SOURCE)
+opens intact in this build (Tests/Live/ChromiumProfileCopyChecks.swift), with its key from Rise's
+Keychain item, as Rise opens it, and offline: every site's address is a local server, which notes
+only the names of the cookies it's sent, never their values. The cookies of the profile's sites
+reach it, their pages still read their own cookies, local storage and IndexedDB, its Web Store
+extensions stay installed, and its cookies, saved passwords, history, extension settings and site
+settings are all still there once it quits. Run it on every engine update before the everyday Rise
+opens on the new engine; RISE_PROFILE_RESULTS=<file> keeps the counts (no values), to compare two
+engines' runs. The copy is deleted afterwards, whatever happens, as it holds the profile's
+sign-ins. It needs Rise's signing identity, as the Keychain only gives Rise's key to Rise.
+settings: Rise's sections, rows, menu items and About in rise://settings, and Chrome's pages Rise's
+patches change: Search with site search, the top level, clearing browsing data and choosing a search
+engine (Tests/Live/ChromiumSettingsPagesChecks.swift). Its settings-structure.json, in RISE_PEEK_OUT,
+lists the menu, sections and row counts, to compare two engines. Run it on every engine update.
 passkeys: Real provisioned-platform availability, relying-party isolation and cancellation, without
 creating a passkey or completing biometric authentication (Tests/Live/ChromiumPasskeyChecks.swift).
 app: Rise's menus, Dock, links from other apps and quitting (Tests/Live/ChromiumAppChecks.swift).
@@ -54,7 +68,8 @@ checks = {"peek": "ChromiumPeekBenchmarks.swift", "features": "ChromiumFeatureCh
           "float": "ChromiumFloatingVideoChecks.swift", "capture": "ChromiumCaptureChecks.swift", "tools": "ChromiumToolChecks.swift",
           "youtube": "ChromiumYouTubeChecks.swift", "media": "ChromiumMediaChecks.swift",
           "scripts": "ChromiumScriptChecks.swift", "app": "ChromiumAppChecks.swift", "devtools": "ChromiumDevToolsChecks.swift",
-          "certificates": "ChromiumClientCertificateChecks.swift"}
+          "certificates": "ChromiumClientCertificateChecks.swift", "profile": "ChromiumProfileCopyChecks.swift",
+          "settings": "ChromiumSettingsPagesChecks.swift"}
 check = sys.argv[1] if len(sys.argv) > 1 else "peek"
 # Checks written as XCTest cases, with pages at the HTTPS addresses they name.
 fixtures = check in ("youtube", "media")
@@ -141,7 +156,10 @@ subprocess.run(["swiftc", "-target", f"{platform.machine()}-apple-macos14.0", "-
                 "-Xcc", f"-fmodule-map-file={debug / 'RiseChromium.build/module.modulemap'}",
                 "-I", str(root / "Sources/RiseChromium/include"), *objects, *engine_linking,
                 *linker, "-o", str(executable)], cwd=root, check=True)
-if check in ("passkeys", "certificates") or os.environ.get("RISE_LIVE_STABLE_SIGNING") == "1":
+# A check that needs it says so in its opening comment, as how to run it.
+check_source = Path(check) if check.endswith(".swift") else root / "Tests/Live" / checks[check]
+asks_stable = "RISE_LIVE_STABLE_SIGNING=1" in "".join(check_source.read_text().splitlines(keepends=True)[:8])
+if check in ("passkeys", "certificates", "profile") or asks_stable or os.environ.get("RISE_LIVE_STABLE_SIGNING") == "1":
     # An ad-hoc probe cannot exercise macOS's real keychain entitlement checks. Use Rise's
     # normal certificate and provisioning profile, including RISE_SIGNING_* overrides.
     # For certificates, its team is what the test keychain grants its keys to: an ad-hoc
@@ -168,6 +186,17 @@ if check in ("features", "scripts", "float", "capture", "tools", "passkeys", "de
                                 stdout=subprocess.DEVNULL, stderr=open(folder / f"server-{index}.log", "w"))
                for index, port in enumerate(ports)]
     environment["RISE_CHECK_PORTS"] = ",".join(map(str, ports))
+if check == "upgrade":
+    # The site's storage is its origin's, port and all: serve the seed's origin again for it.
+    import json
+    try:
+        origin = json.loads((folder / "previous/seed.json").read_text()).get("origin")
+    except (OSError, ValueError):
+        origin = None
+    if origin:
+        servers.append(subprocess.Popen([sys.executable, "-u", "-m", "http.server", origin.rsplit(":", 1)[1], "--bind", "127.0.0.1",
+                                         "--directory", str(folder)], stdout=subprocess.DEVNULL, stderr=open(folder / "server-origin.log", "w")))
+        environment["RISE_UPGRADE_ORIGIN"] = origin
 if check == "features" or check.endswith(".swift"):
     # Media plays without a click, and the camera is Chromium's made-up one, so no real camera is asked for.
     # rise-check.test is an ordinary site to the filter lists, which leave local addresses alone.
@@ -277,6 +306,109 @@ if check == "certificates":
         environment["RISE_BADSSL"] = "1"
     # The local site's certificate is the test CA's; the site at rise-cert.test is the same one.
     arguments = ["--ignore-certificate-errors", "--host-resolver-rules=MAP rise-cert.test 127.0.0.1"]
+profile_copy = folder / "profile"
+profile_failures = []
+if check == "profile":
+    import json, sqlite3
+    source = Path(os.environ.get("RISE_PROFILE_SOURCE") or Path.home() / "Library/Application Support/Rise")
+    # Chromium's locks, caches it remakes, downloaded components, Rise's tab pictures, and the old
+    # layout's link back to the profile, which would reach the real one.
+    skipped = {"SingletonLock", "SingletonCookie", "SingletonSocket", "Cache", "Code Cache", "GPUCache", "DawnGraphiteCache",
+               "DawnWebGPUCache", "GraphiteDawnCache", "GPUPersistentCache", "ShaderCache", "component_crx_cache",
+               "extensions_crx_cache", "screen_ai", "WasmTtsEngine", "OptGuidePredictionModels", "Tab Pictures", "Chromium"}
+    import atexit
+    shutil.rmtree(profile_copy, ignore_errors=True)
+    # The copy holds the profile's sign-ins: it goes when the check ends, however it ends.
+    atexit.register(shutil.rmtree, profile_copy, True)
+    shutil.copytree(source, profile_copy, symlinks=True, ignore=lambda directory, names: [
+        name for name in names if name in skipped and (name != "Chromium" or os.path.islink(os.path.join(directory, name)))])
+
+    def database(path):
+        return sqlite3.connect(f"file:{path}?mode=ro", uri=True) if path.exists() else None
+
+    def count(path, query):
+        connection = database(path)
+        if not connection:
+            return None
+        try:
+            return connection.execute(query).fetchone()[0]
+        except sqlite3.Error:
+            return None
+        finally:
+            connection.close()
+
+    def preferences(name):
+        try:
+            return json.loads((profile_copy / "Default" / name).read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def snapshot():
+        # Chromium's time: microseconds since 1601. A cookie that runs out within the next hour is left out.
+        soon = int((time.time() + 11644473600 + 3600) * 1_000_000)
+        default = profile_copy / "Default"
+        extensions = {}
+        for name in ("Preferences", "Secure Preferences"):
+            for key, entry in preferences(name).get("extensions", {}).get("settings", {}).items():
+                extensions.setdefault(key, {}).update({field: entry[field] for field in ("location", "disable_reasons", "state") if field in entry})
+        exceptions = preferences("Preferences").get("profile", {}).get("content_settings", {}).get("exceptions", {})
+        return {"cookies": count(default / "Cookies", "select count(*) from cookies"),
+                "lasting cookies": count(default / "Cookies", f"select count(*) from cookies where has_expires = 1 and expires_utc > {soon}"),
+                "saved passwords": count(default / "Login Data", "select count(*) from logins"),
+                "account passwords": count(default / "Login Data For Account", "select count(*) from logins"),
+                "history": count(default / "History", "select count(*) from urls"),
+                "autofill entries": count(default / "Web Data", "select count(*) from autofill"),
+                "extensions": extensions,
+                "site settings": {kind: len(rules) for kind, rules in exceptions.items() if isinstance(rules, dict) and rules}}
+
+    before = snapshot()
+    # The sites with the most lasting cookies the profile would send to their front page, and
+    # which cookies those are (names only).
+    soon = int((time.time() + 11644473600 + 3600) * 1_000_000)
+    connection = database(profile_copy / "Default/Cookies")
+    rows = connection.execute("select host_key, name, is_httponly from cookies where has_expires = 1 and expires_utc > ? "
+                              "and top_frame_site_key = '' and path = '/' and is_secure = 1", (soon,)).fetchall() if connection else []
+    if connection:
+        connection.close()
+    def sent(host):
+        return {(name, httponly) for key, name, httponly in rows
+                if key == host or (key.startswith(".") and (host == key[1:] or host.endswith(key)))}
+    candidates = {key.lstrip(".") for key, _, _ in rows if "." in key.strip(".") and not key.strip(".").replace(".", "").isdigit()}
+    hosts = sorted(candidates, key=lambda host: (-len(sent(host)), host))[:6]
+    expected = {host: sent(host) for host in hosts}
+
+    # One HTTPS server for every one of them; it notes which cookie names each request brought.
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=rise-profile-check",
+                    "-keyout", str(folder / "profile-key.pem"), "-out", str(folder / "profile-cert.pem")], check=True, capture_output=True)
+    (folder / "profile-server.py").write_text("""import http.server, json, ssl, sys
+log = open(sys.argv[2], "a")
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        names = sorted(part.split("=", 1)[0].strip() for part in (self.headers.get("Cookie") or "").split(";") if part.strip())
+        log.write(json.dumps({"host": (self.headers.get("Host") or "").split(":")[0], "path": self.path, "cookies": names}) + "\\n"); log.flush()
+        body = b"<!doctype html><title>Rise profile check</title><h1>Check</h1>" if self.path == "/" else b""
+        self.send_response(200 if self.path == "/" else 404)
+        self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(body))); self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *arguments): pass
+server = http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); context.load_cert_chain(sys.argv[3], sys.argv[4])
+server.socket = context.wrap_socket(server.socket, server_side=True)
+server.serve_forever()
+""")
+    with socket.socket() as probe_socket:
+        probe_socket.bind(("127.0.0.1", 0)); profile_port = probe_socket.getsockname()[1]
+    servers = [subprocess.Popen([sys.executable, "-I", str(folder / "profile-server.py"), str(profile_port), str(folder / "profile-requests.jsonl"),
+                                 str(folder / "profile-cert.pem"), str(folder / "profile-key.pem")], stdout=subprocess.DEVNULL,
+                                stderr=open(folder / "profile-server.log", "w"))]
+    environment["RISE_PROFILE_HOSTS"] = ",".join(hosts)
+    environment["RISE_PROFILE_EXTENSIONS"] = ",".join(key for key, entry in before["extensions"].items()
+                                                      if entry.get("location") == 1 and not entry.get("disable_reasons"))
+    # Offline: the chosen sites are the local server, and every other address is nowhere.
+    arguments = ["--ignore-certificate-errors", "--host-resolver-rules=" + ", ".join(
+        [f"MAP {host} 127.0.0.1:{profile_port}" for host in hosts] + ["MAP * ~NOTFOUND"])]
+    print(f"Profile copy: {before['cookies']} cookies ({before['lasting cookies']} lasting), {before['history']} history entries, "
+          f"{len(before['extensions'])} extension entries, {len(hosts)} sites to visit")
 # The probe shares Rise's bundle identifier, so its window would replace the frame Rise remembers.
 frame_key = "NSWindow Frame RiseBrowser"
 saved_frame = subprocess.run(["defaults", "read", bundle_id, frame_key], capture_output=True, text=True).stdout.strip()
@@ -294,6 +426,52 @@ finally:
         remove()
     if saved_frame:
         subprocess.run(["defaults", "write", bundle_id, frame_key, saved_frame])
+if check == "profile":
+    try:
+        after = snapshot()
+        def compare(what, ok, detail):
+            print("PASS" if ok else "FAIL", what, detail)
+            if not ok:
+                profile_failures.append(what)
+        probe = json.loads((folder / "profile-probe.json").read_text()) if (folder / "profile-probe.json").exists() else {}
+        compare("The probe finished its checks", probe.get("failures") == 0, f"({probe.get('failures', 'no result')} failed)")
+        received = {}
+        for line in (folder / "profile-requests.jsonl").read_text().splitlines() if (folder / "profile-requests.jsonl").exists() else []:
+            request = json.loads(line)
+            received.setdefault(request["host"], set()).update(request["cookies"])
+        sites = {site["host"]: site for site in probe.get("sites", [])}
+        for index, host in enumerate(hosts):
+            names = {name for name, _ in expected[host]}
+            readable = {name for name, httponly in expected[host] if not httponly}
+            arrived = received.get(host, set())
+            compare(f"Site {index+1}'s lasting cookies reach it", names <= arrived, f"({len(names & arrived)} of {len(names)})")
+            seen = set(sites.get(host, {}).get("scriptCookies", []))
+            compare(f"Site {index+1}'s page reads the cookies it may", readable <= seen, f"({len(readable & seen)} of {len(readable)})")
+        for what in ("saved passwords", "account passwords", "autofill entries"):
+            compare(f"Its {what} are all still there", after[what] == before[what], f"({before[what]} before, {after[what]} after)")
+        compare("Its history is all still there", (after["history"] or 0) >= (before["history"] or 0), f"({before['history']} before, {after['history']} after)")
+        compare("Its lasting cookies are all still there", (after["lasting cookies"] or 0) >= (before["lasting cookies"] or 0),
+                f"({before['lasting cookies']} before, {after['lasting cookies']} after; {before['cookies']} and {after['cookies']} in all)")
+        lost = [key for key in before["extensions"] if key not in after["extensions"]]
+        compare("Its extensions are all still installed", not lost, f"({len(before['extensions'])} before, {len(lost)} gone)")
+        changed = [key for key, entry in before["extensions"].items()
+                   if key in after["extensions"] and after["extensions"][key].get("disable_reasons", []) != entry.get("disable_reasons", [])]
+        compare("Its extensions are as enabled or disabled as they were", not changed, f"({len(changed)} changed)")
+        # Engagement and the like come and go with use; the rest are what someone chose.
+        volatile = {"site_engagement", "media_engagement", "important_site_info", "app_banner", "client_hints", "cookie_controls_metadata",
+                    "https_enforced", "formfill_metadata", "permission_autorevocation_data", "abusive_notification_permissions",
+                    "unused_site_permissions", "revoked_unused_site_permissions", "notification_interactions", "intent_picker_auto_display",
+                    "safe_browsing_url_check_data", "site_engagement", "anti_abuse", "third_party_storage_partitioning", "tracking_protection"}
+        fewer = {kind: (number, after["site settings"].get(kind, 0)) for kind, number in before["site settings"].items()
+                 if kind not in volatile and after["site settings"].get(kind, 0) < number}
+        compare("Its site settings are all still there", not fewer, f"({sum(before['site settings'].values())} rules before; fewer of: {sorted(fewer) or 'none'})")
+        if os.environ.get("RISE_PROFILE_RESULTS"):
+            Path(os.environ["RISE_PROFILE_RESULTS"]).write_text(json.dumps({"before": before, "after": after, "probe": probe,
+                "received": {host: sorted(names) for host, names in received.items()}}, indent=1, sort_keys=True, default=list))
+        print("PROFILE CHECK PASSED" if not profile_failures and result.returncode == 0 else f"PROFILE CHECK: {len(profile_failures)} FAILED")
+    finally:
+        # The copy holds the profile's sign-ins: never left behind.
+        shutil.rmtree(profile_copy, ignore_errors=True)
 if not keep:
     shutil.rmtree(folder, ignore_errors=True)
 # macOS keeps a copy of each app it launches, to check its signature against, which takes the
@@ -304,4 +482,4 @@ if clones.is_dir() and subprocess.run(["pgrep", "-f", "RiseProbe.app/Contents/Ma
     for clone in clones.glob("code_sign_clone.*"):
         if clone.stat().st_mtime >= started - 5 and (clone / "RiseProbe.app.bundle").exists():
             shutil.rmtree(clone, ignore_errors=True)
-sys.exit(result.returncode)
+sys.exit(result.returncode or (1 if profile_failures else 0))

@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/resources/settings/BUILD.gn b/chrome/browser/resources/settings/BUILD.gn
-index 42c8add0ce..51b80525e1 100644
+index f336c061a5..570081466d 100644
 --- a/chrome/browser/resources/settings/BUILD.gn
 +++ b/chrome/browser/resources/settings/BUILD.gn
-@@ -397,6 +397,8 @@ build_webui("build") {
+@@ -414,6 +414,8 @@ build_webui("build") {
      "reset_page/reset_profile_dialog.ts",
      "rise_page/rise_default_browser_banner.html.ts",
      "rise_page/rise_default_browser_banner.ts",
@@ -12,10 +12,10 @@ index 42c8add0ce..51b80525e1 100644
      "rise_page/rise_page.ts",
      "rise_page/rise_settings_rows.html.ts",
 diff --git a/chrome/browser/resources/settings/icons.html.ts b/chrome/browser/resources/settings/icons.html.ts
-index 8451d7f55d..c3cc4b2244 100644
+index 1e7e9a43f6..2bc68a0714 100644
 --- a/chrome/browser/resources/settings/icons.html.ts
 +++ b/chrome/browser/resources/settings/icons.html.ts
-@@ -113,6 +113,7 @@ NOTE: Chrome OS icons go in ./chromeos/os_icons.html.
+@@ -111,6 +111,7 @@ NOTE: Chrome OS icons go in ./chromeos/os_icons.html.
  <cr-iconset name="settings" size="24">
    <svg>
      <defs>
@@ -23,7 +23,7 @@ index 8451d7f55d..c3cc4b2244 100644
        <!-- Rise's mark, for About Rise. -->
        <g id="rise-product"><path d="M12.00 3.00L16.22 8.86L7.78 8.86ZM7.16 9.72L12.00 15.50L8.04 21.00L3.21 15.21ZM16.84 9.72L20.79 15.21L15.96 21.00L12.00 15.50Z"></path></g>
        <!-- Domain verification GM3 icon -->
-@@ -351,6 +352,7 @@ NOTE: Chrome OS icons go in ./chromeos/os_icons.html.
+@@ -348,6 +349,7 @@ NOTE: Chrome OS icons go in ./chromeos/os_icons.html.
  <cr-iconset name="settings" size="24">
    <svg>
      <defs>
@@ -288,10 +288,10 @@ index 0000000000..d582016b1e
 +}
 +customElements.define(SettingsRiseKeyboardShortcutsElement.is, SettingsRiseKeyboardShortcutsElement);
 diff --git a/chrome/browser/resources/settings/route.ts b/chrome/browser/resources/settings/route.ts
-index c278a6deb7..da94df0085 100644
+index a0b4227d6c..2bc5f5a37f 100644
 --- a/chrome/browser/resources/settings/route.ts
 +++ b/chrome/browser/resources/settings/route.ts
-@@ -220,6 +220,7 @@ function createRoutes(): SettingsRoutes {
+@@ -257,6 +257,7 @@ function createRoutes(): SettingsRoutes {
    // Rise's own sections, whose rows come from Rise.
    r.RISE_TABS = r.BASIC.createSection('/tabs', 'riseTabs', 'Tabs');
    r.RISE_AI = r.BASIC.createSection('/assistant', 'riseAi', 'AI');
@@ -300,10 +300,10 @@ index c278a6deb7..da94df0085 100644
    if (visibility.yourSavedInfo !== false) {
      r.AUTOFILL = r.BASIC.createSection(
 diff --git a/chrome/browser/resources/settings/router.ts b/chrome/browser/resources/settings/router.ts
-index 897a39a748..f2b952e85e 100644
+index 410be71c22..e1b99db41d 100644
 --- a/chrome/browser/resources/settings/router.ts
 +++ b/chrome/browser/resources/settings/router.ts
-@@ -54,6 +54,7 @@ export interface SettingsRoutes {
+@@ -57,6 +57,7 @@ export interface SettingsRoutes {
    PRIVACY_GUIDE: Route;
    RESET: Route;
    RISE_AI: Route;
@@ -311,11 +311,11 @@ index 897a39a748..f2b952e85e 100644
    RISE_SITE_SEARCH: Route;
    RISE_TABS: Route;
    RESET_DIALOG: Route;
-diff --git a/chrome/browser/resources/settings/settings_main/settings_main.html b/chrome/browser/resources/settings/settings_main/settings_main.html
-index 87066119a2..c116e0421a 100644
---- a/chrome/browser/resources/settings/settings_main/settings_main.html
-+++ b/chrome/browser/resources/settings/settings_main/settings_main.html
-@@ -77,6 +77,12 @@ ${!this.inSearchMode_ ? html`
+diff --git a/chrome/browser/resources/settings/settings_main/settings_main.html.ts b/chrome/browser/resources/settings/settings_main/settings_main.html.ts
+index bdecdce62a..502513fa27 100644
+--- a/chrome/browser/resources/settings/settings_main/settings_main.html.ts
++++ b/chrome/browser/resources/settings/settings_main/settings_main.html.ts
+@@ -100,6 +100,12 @@ ${!this.inSearchMode_ ? html`
      ` : ''}
    </div>
  
@@ -329,7 +329,7 @@ index 87066119a2..c116e0421a 100644
      ${this.renderPlugin_(this.routes_.RISE_AI) ? html`
        <settings-rise-page section="ai" page-title="AI">
 diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/chrome/browser/resources/settings/settings_main/settings_main.ts
-index 1f0e71f031..9cb6acdf07 100644
+index 3a64bdd441..752b080d1a 100644
 --- a/chrome/browser/resources/settings/settings_main/settings_main.ts
 +++ b/chrome/browser/resources/settings/settings_main/settings_main.ts
 @@ -19,6 +19,7 @@ import '../performance_page/performance_page_index.js';
@@ -340,22 +340,22 @@ index 1f0e71f031..9cb6acdf07 100644
  import '../reset_page/reset_profile_banner.js';
  import '../search_page/search_page_index.js';
  // <if expr="not is_chromeos">
-diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html b/chrome/browser/resources/settings/settings_menu/settings_menu.html
-index 2eb537efee..7ca6e02a2e 100644
---- a/chrome/browser/resources/settings/settings_menu/settings_menu.html
-+++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html
-@@ -56,6 +56,11 @@
-           <span class="menu-label">Tabs</span>
-           <cr-ripple></cr-ripple>
-         </a>
-+        <a role="menuitem" id="riseShortcuts" href="/keyboardShortcuts" class="cr-nav-menu-item">
-+          <cr-icon icon="settings:rise-keyboard"></cr-icon>
-+          <span class="menu-label">Keyboard shortcuts</span>
-+          <cr-ripple></cr-ripple>
-+        </a>
-         <a role="menuitem" id="riseAi" href="/assistant" class="cr-nav-menu-item">
-           <cr-icon icon="settings:pen-spark"></cr-icon>
-           <span class="menu-label">AI</span>
+diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
+index 6a366e1eff..22a3626592 100644
+--- a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
++++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
+@@ -74,6 +74,11 @@ export function getHtml(this: SettingsMenuElement) {
+       <span class="menu-label">Tabs</span>
+       <cr-ripple></cr-ripple>
+     </a>
++    <a role="menuitem" id="riseShortcuts" href="/keyboardShortcuts" class="cr-nav-menu-item">
++      <cr-icon icon="settings:rise-keyboard"></cr-icon>
++      <span class="menu-label">Keyboard shortcuts</span>
++      <cr-ripple></cr-ripple>
++    </a>
+     <a role="menuitem" id="riseAi" href="/assistant" class="cr-nav-menu-item">
+       <cr-icon icon="settings:pen-spark"></cr-icon>
+       <span class="menu-label">AI</span>
 diff --git a/ui/webui/resources/cr_components/cr_shortcut_input/cr_shortcut_input.css b/ui/webui/resources/cr_components/cr_shortcut_input/cr_shortcut_input.css
 index e3093c36f8..e4f4cc021f 100644
 --- a/ui/webui/resources/cr_components/cr_shortcut_input/cr_shortcut_input.css

@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/rise/BUILD.gn b/chrome/browser/rise/BUILD.gn
-index de67376..d748249 100644
+index de67376171..d748249d06 100644
 --- a/chrome/browser/rise/BUILD.gn
 +++ b/chrome/browser/rise/BUILD.gn
 @@ -51,6 +51,9 @@ source_set("impl") {
@@ -13,7 +13,7 @@ index de67376..d748249 100644
      "//chrome/browser/ui/prefs",
      "//chrome/browser/ui/tab_contents",
 diff --git a/chrome/browser/rise/RiseChromium.h b/chrome/browser/rise/RiseChromium.h
-index 5f7931d..4437119 100644
+index 5f7931de65..44371193d1 100644
 --- a/chrome/browser/rise/RiseChromium.h
 +++ b/chrome/browser/rise/RiseChromium.h
 @@ -406,6 +406,26 @@ RC_EXPORT @interface RCBrowserView : NSView
@@ -44,7 +44,7 @@ index 5f7931d..4437119 100644
  /// Whether Chromium has the page's sound muted.
  @property (nonatomic, readonly) BOOL isAudioMuted;
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
-index 4b44da0..c8d8cb3 100644
+index d6bdc2d4af..d071a6ebe9 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
 @@ -36,6 +36,7 @@
@@ -68,7 +68,7 @@ index 4b44da0..c8d8cb3 100644
  #include "components/content_settings/core/browser/host_content_settings_map.h"
  #include "components/content_settings/core/browser/permission_settings_registry.h"
  #include "components/download/public/common/download_item.h"
-@@ -1655,6 +1662,35 @@ void AgentHostClosed(content::DevToolsAgentHost* host) override {
+@@ -1659,6 +1666,35 @@ void AgentHostClosed(content::DevToolsAgentHost* host) override {
  }
  
  // What a tab does, told to its Rise view.
@@ -104,7 +104,7 @@ index 4b44da0..c8d8cb3 100644
  class TabObserver : public content::WebContentsObserver {
   public:
    TabObserver(RCBrowserView* view, content::WebContents* contents)
-@@ -2096,6 +2132,8 @@ @implementation RCBrowserView {
+@@ -2100,6 +2136,8 @@ @implementation RCBrowserView {
    NSMapTable<NSView*, NSArray<NSTrackingArea*>*>* _parkedAreas;
    // Held while the page keeps visible, as a capture of it would.
    base::ScopedClosureRunner _visibleCapture;
@@ -113,7 +113,7 @@ index 4b44da0..c8d8cb3 100644
  }
  
  @synthesize delegate = _delegate;
-@@ -2739,6 +2777,149 @@ - (void)printPageUsingSystemDialog {
+@@ -2743,6 +2781,149 @@ - (void)printPageUsingSystemDialog {
    // From the print preview too, as Chrome's command is, which hands its job to the system's.
    printing::StartBasicPrint(_contents);
  }

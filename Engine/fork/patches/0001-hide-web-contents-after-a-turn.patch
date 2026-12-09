@@ -1,8 +1,8 @@
 diff --git a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm b/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm
-index a80c755cab..996a4c14e9 100644
+index 8108d93d44..9d076c188b 100644
 --- a/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm
 +++ b/content/app_shim_remote_cocoa/web_contents_view_cocoa.mm
-@@ -528,20 +528,45 @@ - (void)updateWebContentsVisibility:
+@@ -536,20 +536,45 @@ - (void)updateWebContentsVisibility:
    _willSetWebContentsOccludedAfterDelay = YES;
  }
  

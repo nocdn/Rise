@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/resources/settings/BUILD.gn b/chrome/browser/resources/settings/BUILD.gn
-index 51b80525e1..22fbfc1f5f 100644
+index 570081466d..0e612a6b95 100644
 --- a/chrome/browser/resources/settings/BUILD.gn
 +++ b/chrome/browser/resources/settings/BUILD.gn
-@@ -397,6 +397,7 @@ build_webui("build") {
+@@ -414,6 +414,7 @@ build_webui("build") {
      "reset_page/reset_profile_dialog.ts",
      "rise_page/rise_default_browser_banner.html.ts",
      "rise_page/rise_default_browser_banner.ts",

@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
-index 47d6e41347..8c08e225df 100644
+index 2358e48fd1..1da41f12f4 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
 @@ -110,6 +110,7 @@
@@ -10,7 +10,7 @@ index 47d6e41347..8c08e225df 100644
  #include "components/download/public/common/download_item.h"
  #include "chrome/browser/permissions/system/system_permission_settings.h"
  #include "components/permissions/embedded_permission_prompt_flow_model.h"
-@@ -1402,8 +1403,14 @@ void Decide(bool allowed) {
+@@ -1406,8 +1407,14 @@ void Decide(bool allowed) {
          HostContentSettingsMapFactory::GetForProfile(
              contents->GetBrowserContext());
      for (ContentSettingsType type : types) {

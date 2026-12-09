@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/notifications/mac/notification_platform_bridge_mac.cc b/chrome/browser/notifications/mac/notification_platform_bridge_mac.cc
-index 498e69c1e9..2a1275d2e4 100644
+index 5af9ae9266..523cc55949 100644
 --- a/chrome/browser/notifications/mac/notification_platform_bridge_mac.cc
 +++ b/chrome/browser/notifications/mac/notification_platform_bridge_mac.cc
-@@ -75,7 +75,9 @@ NotificationPlatformBridgeMac::NotificationPlatformBridgeMac(
+@@ -111,7 +111,9 @@ NotificationPlatformBridgeMac::NotificationPlatformBridgeMac(
  NotificationPlatformBridgeMac::~NotificationPlatformBridgeMac() {
    // TODO(miguelg) do not remove banners if possible.
    banner_dispatcher_->CloseAllNotifications();
@@ -13,7 +13,7 @@ index 498e69c1e9..2a1275d2e4 100644
  }
  
  // static
-@@ -84,9 +86,11 @@ NotificationPlatformBridge::Create() {
+@@ -120,9 +122,11 @@ NotificationPlatformBridge::Create() {
    auto banner_dispatcher = std::make_unique<NotificationDispatcherMojo>(
        std::make_unique<MacNotificationProviderFactory>(
            mac_notifications::NotificationStyle::kBanner));
@@ -28,16 +28,17 @@ index 498e69c1e9..2a1275d2e4 100644
    auto create_dispatcher_for_web_app =
        base::BindRepeating([](const webapps::AppId& web_app_id)
                                -> std::unique_ptr<NotificationDispatcherMac> {
-@@ -162,7 +166,7 @@ void NotificationPlatformBridgeMac::CloseImpl(
+@@ -316,7 +320,8 @@ void NotificationPlatformBridgeMac::CloseImpl(
      banner_dispatcher_->CloseNotificationWithId(
          {notification_id, profile_id, incognito});
    }
--  if (alert_dispatcher_.get() != excluded_dispatcher) {
-+  if (alert_dispatcher_ && alert_dispatcher_.get() != excluded_dispatcher) {
+-  if (!std::ranges::contains(excluded_dispatchers, alert_dispatcher_.get())) {
++  if (alert_dispatcher_ &&
++      !std::ranges::contains(excluded_dispatchers, alert_dispatcher_.get())) {
      alert_dispatcher_->CloseNotificationWithId(
          {notification_id, profile_id, incognito});
    }
-@@ -198,13 +202,15 @@ void NotificationPlatformBridgeMac::GetDisplayed(
+@@ -352,13 +357,15 @@ void NotificationPlatformBridgeMac::GetDisplayed(
    std::string profile_id = GetProfileId(profile);
    bool incognito = profile->IsOffTheRecord();
  
@@ -57,12 +58,13 @@ index 498e69c1e9..2a1275d2e4 100644
  }
  
  void NotificationPlatformBridgeMac::GetDisplayedForOrigin(
-@@ -235,12 +241,14 @@ void NotificationPlatformBridgeMac::GetDisplayedForOrigin(
+@@ -398,13 +405,15 @@ void NotificationPlatformBridgeMac::GetDisplayedForOrigin(
    }
  
    auto get_notifications_callback = CreateGetDisplayedBarrierCallback(
--      2 + web_app_ids.size(), std::move(callback));
-+      (alert_dispatcher_ ? 2 : 1) + web_app_ids.size(), std::move(callback));
+-      2 + web_app_ids.size(), std::move(callback),
++      (alert_dispatcher_ ? 2 : 1) + web_app_ids.size(), std::move(callback),
+       std::move(initial_notifications));
  
    banner_dispatcher_->GetDisplayedNotificationsForProfileIdAndOrigin(
        profile_id, incognito, origin, get_notifications_callback);
@@ -75,14 +77,14 @@ index 498e69c1e9..2a1275d2e4 100644
  
    for (const webapps::AppId& web_app_id : web_app_ids) {
      auto* dispatcher = GetOrCreateDispatcherForWebApp(web_app_id);
-@@ -280,7 +288,9 @@ void NotificationPlatformBridgeMac::CloseAllNotificationsForProfile(
-   bool incognito = profile->IsOffTheRecord();
+@@ -448,7 +457,9 @@ void NotificationPlatformBridgeMac::CloseAllNotificationsForProfile(
+   });
  
    banner_dispatcher_->CloseNotificationsWithProfileId(profile_id, incognito);
 -  alert_dispatcher_->CloseNotificationsWithProfileId(profile_id, incognito);
 +  if (alert_dispatcher_) {
 +    alert_dispatcher_->CloseNotificationsWithProfileId(profile_id, incognito);
 +  }
- }
  
- NotificationDispatcherMac*
+   if (app_specific_dispatchers_.empty()) {
+     return;

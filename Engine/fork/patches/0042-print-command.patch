@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/printing/print_preview_dialog_controller.cc b/chrome/browser/printing/print_preview_dialog_controller.cc
-index 68d8290053..55452825ff 100644
+index 89b027aca4..17083b171f 100644
 --- a/chrome/browser/printing/print_preview_dialog_controller.cc
 +++ b/chrome/browser/printing/print_preview_dialog_controller.cc
 @@ -24,6 +24,7 @@
@@ -10,7 +10,7 @@ index 68d8290053..55452825ff 100644
  #include "components/web_modal/web_contents_modal_dialog_host.h"
  #include "components/web_modal/web_contents_modal_dialog_manager.h"
  #include "components/web_modal/web_contents_modal_dialog_manager_delegate.h"
-@@ -136,7 +137,14 @@ void PrintPreviewDialogDelegate::GetDialogSize(gfx::Size* size) const {
+@@ -137,7 +138,14 @@ void PrintPreviewDialogDelegate::GetDialogSize(gfx::Size* size) const {
    BrowserWindowInterface* browser =
        GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
            outermost_web_contents);
@@ -58,7 +58,7 @@ index c4a3eaea8c..550c19f235 100644
  /// Whether Chromium has the page's sound muted.
  @property (nonatomic, readonly) BOOL isAudioMuted;
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
-index 0ec5b45515..01c45e3711 100644
+index 874b3a5aec..525b186260 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
 @@ -90,6 +90,10 @@
@@ -80,7 +80,7 @@ index 0ec5b45515..01c45e3711 100644
  #include "components/prefs/scoped_user_pref_update.h"
  #include "components/spellcheck/browser/spellcheck_platform.h"
  #include "components/spellcheck/common/spellcheck_features.h"
-@@ -2662,6 +2667,47 @@ - (void)stopLoading {
+@@ -2666,6 +2671,47 @@ - (void)stopLoading {
      _contents->Stop();
    }
  }
@@ -128,7 +128,7 @@ index 0ec5b45515..01c45e3711 100644
  - (void)setAudioMuted:(BOOL)muted {
    if (_contents) {
      _contents->SetAudioMuted(muted);
-@@ -3824,6 +3870,24 @@ - (void)copyImage {
+@@ -3828,6 +3874,24 @@ - (void)copyImage {
      frame->CopyImageAt(_x, _y);
    }
  }

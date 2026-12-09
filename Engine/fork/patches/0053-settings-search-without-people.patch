@@ -1,20 +1,23 @@
 diff --git a/chrome/browser/resources/settings/route.ts b/chrome/browser/resources/settings/route.ts
-index da94df0..637289e 100644
+index 2bc5f5a37f..cb0f62fe60 100644
 --- a/chrome/browser/resources/settings/route.ts
 +++ b/chrome/browser/resources/settings/route.ts
-@@ -347,7 +347,9 @@ export let routes: SettingsRoutes = Router.getInstance().getRoutes();
+@@ -394,8 +394,11 @@ export let routes: SettingsRoutes = Router.getInstance().getRoutes();
  // Returns the "effective" route when at chrome://settings/.
  export function getTopLevelRoute(): Route {
    if (!loadTimeData.getBoolean('isGuest')) {
--    return routes.PEOPLE;
+-    return loadTimeData.getString('settingsRefresh2026') !== '' ? routes.BASIC :
+-                                                                  routes.PEOPLE;
 +    // Rise has no People section; search, at the top level, falls back on the
 +    // first section it shows instead of an undefined route that hides them all.
-+    return routes.PEOPLE || routes.PRIVACY;
++    return loadTimeData.getString('settingsRefresh2026') !== '' ?
++        routes.BASIC :
++        (routes.PEOPLE || routes.PRIVACY);
    }
  
    let guestTopLevelRoute = routes.SEARCH;
 diff --git a/chrome/browser/resources/settings/site_settings/site_settings_list.ts b/chrome/browser/resources/settings/site_settings/site_settings_list.ts
-index 6fa4766..c4836f4 100644
+index 6fa4766faf..c4836f4ae6 100644
 --- a/chrome/browser/resources/settings/site_settings/site_settings_list.ts
 +++ b/chrome/browser/resources/settings/site_settings/site_settings_list.ts
 @@ -89,6 +89,10 @@ class SettingsSiteSettingsListElement extends

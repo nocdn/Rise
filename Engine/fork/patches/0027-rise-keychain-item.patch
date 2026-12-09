@@ -21,10 +21,10 @@ index 4b7495e341..4b44751e90 100644
  /// Stops Chromium; call as the app terminates.
  + (void)shutdown;
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
-index 2e67c18a66..922f4a4b64 100644
+index 8cd86cc6b6..f667da694c 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
-@@ -1693,6 +1693,14 @@ + (BOOL)startWithCachePath:(NSString*)cachePath keychain:(BOOL)keychain {
+@@ -1697,6 +1697,14 @@ + (BOOL)startWithCachePath:(NSString*)cachePath keychain:(BOOL)keychain {
    return YES;
  }
  

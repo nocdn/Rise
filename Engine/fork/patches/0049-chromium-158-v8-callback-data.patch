@@ -1,18 +1,17 @@
 diff --git a/chrome/renderer/rise/rise_frame_agent.cc b/chrome/renderer/rise/rise_frame_agent.cc
+index 143d95c179..d4986a0ba9 100644
 --- a/chrome/renderer/rise/rise_frame_agent.cc
 +++ b/chrome/renderer/rise/rise_frame_agent.cc
-@@ -59,10 +59,11 @@
+@@ -59,10 +59,11 @@ void NameWorld(int32_t world_id, const std::string& name) {
  void PostMessage(const v8::FunctionCallbackInfo<v8::Value>& info) {
    v8::Isolate* isolate = info.GetIsolate();
    v8::Local<v8::Context> context = isolate->GetCurrentContext();
 -  if (!info.Data()->IsArray()) {
--    return;
--  }
--  v8::Local<v8::Array> data = info.Data().As<v8::Array>();
 +  v8::Local<v8::Value> callback_data = info.DataV2().As<v8::Value>();
 +  if (!callback_data->IsArray()) {
-+    return;
-+  }
+     return;
+   }
+-  v8::Local<v8::Array> data = info.Data().As<v8::Array>();
 +  v8::Local<v8::Array> data = callback_data.As<v8::Array>();
    v8::Local<v8::Value> name, replies, world;
    if (!data->Get(context, 0).ToLocal(&name) ||

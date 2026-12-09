@@ -66,6 +66,26 @@ enum UpgradeExtension {
             guard (await value("return document.cookie", in: page.page) as? String)?.contains(cookie) == true else { fail("The cookie wasn't kept") }
             print("PASS The previous release keeps a cookie")
 
+            // The site's local storage and an IndexedDB record, as a site keeps a signed-in state.
+            let stored = UUID().uuidString
+            _ = await value("localStorage.setItem('rise_upgrade', '\(stored)'); return 0", in: page.page)
+            let saved = await value("""
+                return await new Promise((resolve, reject) => {
+                  const open = indexedDB.open('rise_upgrade', 1);
+                  open.onupgradeneeded = () => open.result.createObjectStore('kept');
+                  open.onerror = () => reject(open.error);
+                  open.onsuccess = () => {
+                    const write = open.result.transaction('kept', 'readwrite');
+                    write.objectStore('kept').put('\(stored)', 'value');
+                    write.oncomplete = () => { open.result.close(); resolve('saved'); };
+                    write.onerror = () => reject(write.error);
+                  };
+                });
+                """, in: page.page) as? String
+            guard saved == "saved", (await value("return localStorage.getItem('rise_upgrade')", in: page.page) as? String) == stored
+            else { fail("The site's storage wasn't kept") }
+            print("PASS The previous release keeps a site's local storage and IndexedDB")
+
             // An extension from the Web Store, as its listing's Add to Rise adds it, through Rise's sheet.
             browser.addFromWebStore(UpgradeExtension.id)
             var accept: NSButton?
@@ -77,7 +97,8 @@ enum UpgradeExtension {
             await waitUntil("\(UpgradeExtension.name) installs", 90) { self.browser.isExtensionInstalled(UpgradeExtension.id) }
             print("PASS The previous release installs \(UpgradeExtension.name) from the Web Store")
 
-            let seed: [String: Any] = ["cookie": cookie, "extension": UpgradeExtension.id, "name": UpgradeExtension.name]
+            let seed: [String: Any] = ["cookie": cookie, "extension": UpgradeExtension.id, "name": UpgradeExtension.name, "stored": stored,
+                                       "origin": "http://localhost:\(port)"]
             try? JSONSerialization.data(withJSONObject: seed).write(to: folder.appendingPathComponent("seed.json"))
             // Settled, then quit as Rise does, so Chromium writes its cookies and settings down.
             try? await Task.sleep(for: .seconds(3))

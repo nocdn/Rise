@@ -1,8 +1,8 @@
 diff --git a/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm b/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm
-index 10f9649..4b3d4e8 100644
+index 30860e09d2..2ad9bf6fa5 100644
 --- a/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm
 +++ b/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm
-@@ -476,6 +476,11 @@ - (void)sendViewBoundsInWindowToHost {
+@@ -486,6 +486,11 @@ - (void)sendViewBoundsInWindowToHost {
    gfx::Rect gfxViewBoundsInWindow(viewBoundsInWindow);
    gfxViewBoundsInWindow.set_y(NSHeight([enclosingWindow frame]) -
                                NSMaxY(viewBoundsInWindow));

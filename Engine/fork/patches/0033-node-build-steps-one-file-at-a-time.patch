@@ -1,18 +1,3 @@
-diff --git a/ui/webui/resources/tools/minify_js.js b/ui/webui/resources/tools/minify_js.js
-index d10517a826..07ffb9824f 100644
---- a/ui/webui/resources/tools/minify_js.js
-+++ b/ui/webui/resources/tools/minify_js.js
-@@ -90,6 +90,9 @@ async function main() {
-     await writeFile(join(args.out_folder, file), result.code);
-   }
- 
--  await Promise.all(inFiles.map(f => minifyFile(f)));
-+  // Rise: one file at a time, as DevTools' copy-files.js in Rise's engine.
-+  for (const f of inFiles) {
-+    await minifyFile(f);
-+  }
- }
- main();
 diff --git a/third_party/devtools-frontend/src/scripts/build/compress_files.js b/third_party/devtools-frontend/src/scripts/build/compress_files.js
 index ef663cfdd9..64cefd0b66 100644
 --- a/third_party/devtools-frontend/src/scripts/build/compress_files.js
@@ -93,3 +78,18 @@ index 8b2b160bb7..89dd57845e 100644
    await writeIfChanged(destPath, destContents);
 -}));
 +}
+diff --git a/ui/webui/resources/tools/minify_js.js b/ui/webui/resources/tools/minify_js.js
+index d10517a826..07ffb9824f 100644
+--- a/ui/webui/resources/tools/minify_js.js
++++ b/ui/webui/resources/tools/minify_js.js
+@@ -90,6 +90,9 @@ async function main() {
+     await writeFile(join(args.out_folder, file), result.code);
+   }
+ 
+-  await Promise.all(inFiles.map(f => minifyFile(f)));
++  // Rise: one file at a time, as DevTools' copy-files.js in Rise's engine.
++  for (const f of inFiles) {
++    await minifyFile(f);
++  }
+ }
+ main();

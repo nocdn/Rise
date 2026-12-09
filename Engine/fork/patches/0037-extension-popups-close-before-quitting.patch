@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
-index 8c08e225df..a7688a4e69 100644
+index 1da41f12f4..b34540dae0 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
-@@ -700,6 +700,7 @@ - (void)contentsChanged;
+@@ -704,6 +704,7 @@ - (void)contentsChanged;
  - (void)willNavigate:(RCNavigationKind)kind;
  - (void)finishedLoad;
  - (void)crashed;
@@ -10,7 +10,7 @@ index 8c08e225df..a7688a4e69 100644
  @end
  
  namespace {
-@@ -1737,6 +1738,12 @@ - (void)run {
+@@ -1741,6 +1742,12 @@ - (void)run {
            return;
          }
          RiseWillTerminate();
@@ -23,7 +23,7 @@ index 8c08e225df..a7688a4e69 100644
          for (RCTabStrip* strip in Strips()) {
            [strip browserClosing:browser];
          }
-@@ -2965,6 +2972,12 @@ - (void)snapshotRect:(NSRect)rect
+@@ -2969,6 +2976,12 @@ - (void)snapshotRect:(NSRect)rect
            completion));
  }
  
@@ -36,7 +36,7 @@ index 8c08e225df..a7688a4e69 100644
  - (void)close {
    if (_closed) {
      return;
-@@ -2978,6 +2991,11 @@ - (void)close {
+@@ -2982,6 +2995,11 @@ - (void)close {
      [_popupContents->GetNativeView().GetNativeNSView() removeFromSuperview];
      _popupContents->SetDelegate(nullptr);
      _popupDelegate.reset();

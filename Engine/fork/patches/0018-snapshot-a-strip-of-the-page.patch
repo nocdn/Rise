@@ -14,7 +14,7 @@ index b766fc8fa7..ac1b8a3978 100644
  - (void)close;
  @end
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
-index e5e532512a..79d2befaa9 100644
+index 0a7a2facd7..2aa2cd99a2 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
 @@ -89,6 +89,8 @@
@@ -26,7 +26,7 @@ index e5e532512a..79d2befaa9 100644
  #include "ui/gfx/image/image.h"
  #include "ui/gfx/image/image_skia.h"
  #include "chrome/browser/spellchecker/spellcheck_custom_dictionary.h"
-@@ -2643,6 +2645,30 @@ - (void)snapshotWithCompletion:(void (^)(NSImage*))completion {
+@@ -2647,6 +2649,30 @@ - (void)snapshotWithCompletion:(void (^)(NSImage*))completion {
            completion, size));
  }
  

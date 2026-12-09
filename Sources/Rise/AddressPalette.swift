@@ -412,8 +412,21 @@ struct AddressSuggestion {
     /// The arrow keys: down from the field to the first row and on, up past the first back to
     /// none. Each row picked fills in the field, the cursor at its end, to edit; none puts back
     /// what was typed, and what it filled in.
-    private func moveCentered(by step: Int) {
-        moveCentered(to: max(-1, min(suggestions.count-1, selectedIndex+step)))
+    /// Where an arrow key goes, from none (-1, the field) through the rows. A key held down stops
+    /// at either end; pressed again there, it goes round: past the last row to the first, and up
+    /// from the field to the last row.
+    func arrowTarget(by step: Int) -> Int {
+        let last = suggestions.count-1
+        guard last >= 0 else { return -1 }
+        let held = isKeyRepeat()
+        if step > 0, selectedIndex >= last { return held ? last : 0 }
+        if step < 0, selectedIndex <= -1 { return held ? -1 : last }
+        return max(-1, min(last, selectedIndex+step))
+    }
+    /// Whether the key being handled is one held down, repeating.
+    var isKeyRepeat: () -> Bool = {
+        guard let event = NSApp.currentEvent, event.type == .keyDown else { return false }
+        return event.isARepeat
     }
     private func moveCentered(to next: Int) {
         guard next != selectedIndex, let editor = input.currentEditor() as? NSTextView else { return }
@@ -704,11 +717,11 @@ struct AddressSuggestion {
             return true
         case #selector(NSResponder.moveDown(_:)):
             selectionBeforeHover = nil
-            if isCentered { moveCentered(by: 1) } else { selectResult(min(suggestions.count-1, selectedIndex+1)) }
+            if isCentered { moveCentered(to: arrowTarget(by: 1)) } else { selectResult(arrowTarget(by: 1)) }
             return true
         case #selector(NSResponder.moveUp(_:)):
             selectionBeforeHover = nil
-            if isCentered { moveCentered(by: -1) } else { selectResult(max(-1, selectedIndex-1)) }
+            if isCentered { moveCentered(to: arrowTarget(by: -1)) } else { selectResult(arrowTarget(by: -1)) }
             return true
         case #selector(NSResponder.moveToBeginningOfDocument(_:)):
             jumpToFirstResult(); return true

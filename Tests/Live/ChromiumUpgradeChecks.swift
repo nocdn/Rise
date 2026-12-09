@@ -82,6 +82,32 @@ import RiseChromium
         let cookies = await value("return document.cookie", in: tab.page) as? String ?? ""
         check(cookies.contains(cookie), "The cookie Rise \(version) set is still there: \(cookies.isEmpty ? "no cookies" : cookies)")
 
+        // Its local storage and IndexedDB record, on the seed's own origin, port and all, which the
+        // script serves again (a seed from before Rise kept them has none).
+        if let stored = seed["stored"], let origin = ProcessInfo.processInfo.environment["RISE_UPGRADE_ORIGIN"],
+           let site = URL(string: origin + "/check.html") {
+            let tab = browser.addTab(url: site)
+            browser.select(tab.id)
+            _ = await waitUntil("The seed's origin loads", 20) { tab.page.url == site && !tab.page.isLoading }
+            let local = await value("return localStorage.getItem('rise_upgrade')", in: tab.page) as? String
+            check(local == stored, "The local storage Rise \(version) kept is still there: \(local ?? "none")")
+            let record = await value("""
+                return await new Promise(resolve => {
+                  const open = indexedDB.open('rise_upgrade', 1);
+                  open.onupgradeneeded = () => open.result.createObjectStore('kept');
+                  open.onerror = () => resolve('unreadable');
+                  open.onsuccess = () => {
+                    try {
+                      const read = open.result.transaction('kept').objectStore('kept').get('value');
+                      read.onsuccess = () => { open.result.close(); resolve(read.result ?? 'none'); };
+                      read.onerror = () => resolve('unreadable');
+                    } catch (error) { resolve('none'); }
+                  };
+                });
+                """, in: tab.page) as? String
+            check(record == stored, "The IndexedDB record Rise \(version) kept is still there: \(record ?? "none")")
+        }
+
         // Still there after Chromium has had time to tidy up what it thinks is gone.
         try? await Task.sleep(for: .seconds(35))
         check(browser.isExtensionInstalled(id) && !((try? FileManager.default.contentsOfDirectory(atPath: files.path)) ?? []).isEmpty,

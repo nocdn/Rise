@@ -72,10 +72,10 @@ index ab8f676204..6e5100cf39 100644
        return;
      }
 diff --git a/chrome/browser/resources/settings/route.ts b/chrome/browser/resources/settings/route.ts
-index 97fb4f88a2..c278a6deb7 100644
+index 7d8805e067..a0b4227d6c 100644
 --- a/chrome/browser/resources/settings/route.ts
 +++ b/chrome/browser/resources/settings/route.ts
-@@ -147,8 +147,9 @@ function createRoutes(): SettingsRoutes {
+@@ -182,8 +182,9 @@ function createRoutes(): SettingsRoutes {
        '/help', 'about', loadTimeData.getString('aboutPageTitle'));
  
    // Search page.
@@ -87,7 +87,7 @@ index 97fb4f88a2..c278a6deb7 100644
    if (!loadTimeData.getBoolean('searchSettingsUpdate')) {
      r.SEARCH_ENGINES = r.SEARCH.createChild('/searchEngines');
    }
-@@ -219,8 +220,6 @@ function createRoutes(): SettingsRoutes {
+@@ -256,8 +257,6 @@ function createRoutes(): SettingsRoutes {
    // Rise's own sections, whose rows come from Rise.
    r.RISE_TABS = r.BASIC.createSection('/tabs', 'riseTabs', 'Tabs');
    r.RISE_AI = r.BASIC.createSection('/assistant', 'riseAi', 'AI');
@@ -139,11 +139,11 @@ index be07e50918..32319e16aa 100644
            this.showDefaultViews_();
            break;
          case routes.SEARCH_ENGINES:
-diff --git a/chrome/browser/resources/settings/settings_main/settings_main.html b/chrome/browser/resources/settings/settings_main/settings_main.html
-index 31b4dc1121..0176cc60d6 100644
---- a/chrome/browser/resources/settings/settings_main/settings_main.html
-+++ b/chrome/browser/resources/settings/settings_main/settings_main.html
-@@ -87,13 +87,6 @@ ${this.showResetProfileBanner_ ? html`
+diff --git a/chrome/browser/resources/settings/settings_main/settings_main.html.ts b/chrome/browser/resources/settings/settings_main/settings_main.html.ts
+index 2c6ad03eaf..00d61690a7 100644
+--- a/chrome/browser/resources/settings/settings_main/settings_main.html.ts
++++ b/chrome/browser/resources/settings/settings_main/settings_main.html.ts
+@@ -110,13 +110,6 @@ ${this.showResetProfileBanner_ ? html`
      ` : ''}
    </div>
  
@@ -155,10 +155,10 @@ index 31b4dc1121..0176cc60d6 100644
 -  </div>
 -
  <if expr="not is_chromeos">
-   ${this.showPage_(this.pageVisibility_?.defaultBrowser) ? html`
-     <div slot="view" id="defaultBrowser">
+   ${!this.settingsRefresh2026Enabled_ &&
+           this.showPage_(this.pageVisibility_?.defaultBrowser) ?
 diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/chrome/browser/resources/settings/settings_main/settings_main.ts
-index 0282f54e16..c7ced58b7e 100644
+index 92d8c8a832..381ff199e6 100644
 --- a/chrome/browser/resources/settings/settings_main/settings_main.ts
 +++ b/chrome/browser/resources/settings/settings_main/settings_main.ts
 @@ -18,7 +18,6 @@ import '../people_page/people_page_index.js';
@@ -169,22 +169,37 @@ index 0282f54e16..c7ced58b7e 100644
  import '../reset_page/reset_profile_banner.js';
  import '../search_page/search_page_index.js';
  // <if expr="not is_chromeos">
-diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html b/chrome/browser/resources/settings/settings_menu/settings_menu.html
-index de1f8e874e..2eb537efee 100644
---- a/chrome/browser/resources/settings/settings_menu/settings_menu.html
-+++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html
-@@ -63,13 +63,7 @@
-         </a>
-         <a role="menuitem" id="search" href="/search" class="cr-nav-menu-item">
-           <cr-icon icon="settings:search"></cr-icon>
--          <span class="menu-label">$i18n{searchPageTitle}</span>
--          <cr-ripple></cr-ripple>
--        </a>
--        <a role="menuitem" id="riseSiteSearch" href="/siteSearch"
--            class="cr-nav-menu-item">
--          <cr-icon icon="settings:travel-explore"></cr-icon>
--          <span class="menu-label">Site search</span>
-+          <span class="menu-label">Search</span>
-           <cr-ripple></cr-ripple>
-         </a>
+diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
+index a6306772e3..6a366e1eff 100644
+--- a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
++++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
+@@ -82,13 +82,7 @@ export function getHtml(this: SettingsMenuElement) {
+     ${!this.settingsRefresh2026Enabled_ ? html`
+       <a role="menuitem" id="search" href="/search" class="cr-nav-menu-item">
+         <cr-icon icon="settings:search"></cr-icon>
+-        <span class="menu-label">$i18n{searchPageTitle}</span>
+-        <cr-ripple></cr-ripple>
+-      </a>
+-      <a role="menuitem" id="riseSiteSearch" href="/siteSearch"
+-          class="cr-nav-menu-item">
+-        <cr-icon icon="settings:travel-explore"></cr-icon>
+-        <span class="menu-label">Site search</span>
++        <span class="menu-label">Search</span>
+         <cr-ripple></cr-ripple>
+       </a>
  <if expr="not is_chromeos">
+@@ -134,13 +128,7 @@ export function getHtml(this: SettingsMenuElement) {
+     ${this.settingsRefresh2026Enabled_ ? html`
+       <a role="menuitem" id="search" href="/search" class="cr-nav-menu-item">
+         <cr-icon icon="settings:search"></cr-icon>
+-        <span class="menu-label">$i18n{searchPageTitle}</span>
+-        <cr-ripple></cr-ripple>
+-      </a>
+-      <a role="menuitem" id="riseSiteSearch" href="/siteSearch"
+-          class="cr-nav-menu-item">
+-        <cr-icon icon="settings:travel-explore"></cr-icon>
+-        <span class="menu-label">Site search</span>
++        <span class="menu-label">Search</span>
+         <cr-ripple></cr-ripple>
+       </a>
+       <a role="menuitem" id="general" href="/general" class="cr-nav-menu-item"

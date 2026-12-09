@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
-index 3c4248b937..654163aaf9 100644
+index 30f818b353..7c2ea395d6 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -4395,6 +4395,17 @@ base::OnceClosure ChromeContentBrowserClient::SelectClientCertificate(
+@@ -4407,6 +4407,17 @@ base::OnceClosure ChromeContentBrowserClient::SelectClientCertificate(
        !matching_certificates.empty() ? std::move(matching_certificates)
                                       : std::move(nonmatching_certificates);
  
@@ -43,7 +43,7 @@ index 7ad590c7ae..02da481fef 100644
  - (void)browserView:(RCBrowserView *)browserView
      showContextMenu:(RCContextMenu *)menu NS_SWIFT_NAME(browserView(_:showContextMenu:));
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
-index 0719f8ab20..47d6e41347 100644
+index 572fee8aa6..2358e48fd1 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
 @@ -131,6 +131,11 @@
@@ -58,7 +58,7 @@ index 0719f8ab20..47d6e41347 100644
  #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
  #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
  #include "components/tabs/public/tab_interface.h"
-@@ -892,6 +897,87 @@ bool HandleKeyboardEvent(
+@@ -896,6 +901,87 @@ bool HandleKeyboardEvent(
      return [NSApp.mainMenu performKeyEquivalent:key];
    }
  

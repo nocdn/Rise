@@ -25,7 +25,7 @@ index 02da481fef..775bd6ff23 100644
  @property (nonatomic, readonly, nullable) NSString *title;
  /// Navigation loading state for browser UI. Late subframe loads on a finished page do not
 diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
-index a7688a4e69..b0d5b489fa 100644
+index b34540dae0..5594f6a2bf 100644
 --- a/chrome/browser/rise/rise_bridge.mm
 +++ b/chrome/browser/rise/rise_bridge.mm
 @@ -151,7 +151,11 @@
@@ -40,7 +40,7 @@ index a7688a4e69..b0d5b489fa 100644
  #include "content/public/browser/weak_document_ptr.h"
  #include "content/public/browser/web_contents.h"
  #include "content/public/browser/web_contents_observer.h"
-@@ -865,6 +869,56 @@ bool Show(RCDialogKind kind,
+@@ -869,6 +873,56 @@ bool Show(RCDialogKind kind,
  }
  
  // What Rise shows itself for a page, in its own interface.
@@ -97,7 +97,7 @@ index a7688a4e69..b0d5b489fa 100644
  class RiseTabHooks : public EmbedderTabHooks {
   public:
    explicit RiseTabHooks(RCBrowserView* view)
-@@ -896,6 +950,12 @@ bool HandleKeyboardEvent(
+@@ -900,6 +954,12 @@ bool HandleKeyboardEvent(
      if (event.skip_if_unhandled || !key || key.type != NSEventTypeKeyDown) {
        return false;
      }
@@ -110,7 +110,7 @@ index a7688a4e69..b0d5b489fa 100644
      return [NSApp.mainMenu performKeyEquivalent:key];
    }
  
-@@ -1909,6 +1969,7 @@ - (void)layoutSublayers {
+@@ -1913,6 +1973,7 @@ - (void)layoutSublayers {
  @implementation RCBrowserView {
    raw_ptr<content::WebContents> _contents;
    std::unique_ptr<TabObserver> _observer;
@@ -118,7 +118,7 @@ index a7688a4e69..b0d5b489fa 100644
    NSURL* _pendingURL;
    BOOL _closed;
    // Rise's scripts for the page's documents, in order: source, world (none
-@@ -2052,6 +2113,22 @@ - (NSArray*)accessibilityChildren {
+@@ -2056,6 +2117,22 @@ - (NSArray*)accessibilityChildren {
  - (NSView*)focusView {
    return [self pageAccessibilityView];
  }
