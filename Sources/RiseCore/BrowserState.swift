@@ -86,6 +86,39 @@ public struct SplitTabGroup: Codable, Equatable {
         }
     }
 }
+/// Tabs gathered under a title in the sidebar, open or folded away. Its tabs sit together in the
+/// list, in the order the window keeps them.
+public struct TabGroup: Codable, Equatable {
+    public var id: UUID
+    public var title: String
+    public var tabIDs: [UUID]
+    public var collapsed: Bool
+    /// One of the sidebar's group colours, by its place in `TabGroupColor`'s list.
+    public var color: Int
+    public init(id: UUID = UUID(), title: String, tabIDs: [UUID], collapsed: Bool = false, color: Int = 0) {
+        self.id = id; self.title = title; self.tabIDs = tabIDs; self.collapsed = collapsed; self.color = color
+    }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try container.decode(UUID.self, forKey: .id), title: try container.decodeIfPresent(String.self, forKey: .title) ?? "",
+                  tabIDs: try container.decodeIfPresent([UUID].self, forKey: .tabIDs) ?? [],
+                  collapsed: try container.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false,
+                  color: try container.decodeIfPresent(Int.self, forKey: .color) ?? 0)
+    }
+    public func contains(_ id: UUID) -> Bool { tabIDs.contains(id) }
+    /// Each group with only the tabs still there, each tab in its first group, and no group left empty.
+    public static func valid(_ groups: [TabGroup], tabIDs: [UUID]) -> [TabGroup] {
+        let place = Dictionary(tabIDs.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        var used = Set<UUID>(), groupIDs = Set<UUID>()
+        return groups.compactMap { group in
+            guard groupIDs.insert(group.id).inserted else { return nil }
+            var group = group
+            // In the order `tabIDs` has them, the window's.
+            group.tabIDs = group.tabIDs.filter { place[$0] != nil && used.insert($0).inserted }.sorted { place[$0]! < place[$1]! }
+            return group.tabIDs.isEmpty ? nil : group
+        }
+    }
+}
 /// A tab's Peek, open or waiting behind it, with the page it shows.
 public struct SavedPeek: Codable, Equatable {
     /// The tab the Peek belongs to, which shows it again when selected.
@@ -112,11 +145,14 @@ public struct BrowserSession: Codable, Equatable {
     public var splitGroups: [SplitTabGroup]
     /// Tabs' Peeks, open or waiting behind them; none in sessions from before they were kept.
     public var peeks: [SavedPeek]
-    public init(tabs: [SavedTab] = [], selectedID: UUID? = nil, theme: String = "neutral", sidebarWidth: Double = 215, splitGroups: [SplitTabGroup] = [], peeks: [SavedPeek] = []) {
+    /// The sidebar's tab groups; none in sessions from before there were any.
+    public var tabGroups: [TabGroup]
+    public init(tabs: [SavedTab] = [], selectedID: UUID? = nil, theme: String = "neutral", sidebarWidth: Double = 215, splitGroups: [SplitTabGroup] = [], peeks: [SavedPeek] = [],
+                tabGroups: [TabGroup] = []) {
         self.tabs = tabs; self.selectedID = selectedID; self.theme = theme; self.sidebarWidth = sidebarWidth; self.splitGroups = splitGroups
-        self.peeks = peeks
+        self.peeks = peeks; self.tabGroups = tabGroups
     }
-    private enum CodingKeys: String, CodingKey { case tabs, selectedID, theme, sidebarWidth, splitGroups, peeks }
+    private enum CodingKeys: String, CodingKey { case tabs, selectedID, theme, sidebarWidth, splitGroups, peeks, tabGroups }
     public init(from decoder: Decoder) throws {
         let data = try decoder.container(keyedBy: CodingKeys.self)
         tabs = try data.decode([SavedTab].self, forKey: .tabs)
@@ -125,6 +161,7 @@ public struct BrowserSession: Codable, Equatable {
         sidebarWidth = try data.decode(Double.self, forKey: .sidebarWidth)
         splitGroups = SplitTabGroup.valid(try data.decodeIfPresent([SplitTabGroup].self, forKey: .splitGroups) ?? [], tabIDs: tabs.map(\.id))
         peeks = SavedPeek.valid((try? data.decodeIfPresent([SavedPeek].self, forKey: .peeks)) ?? [], tabIDs: tabs.map(\.id))
+        tabGroups = TabGroup.valid((try? data.decodeIfPresent([TabGroup].self, forKey: .tabGroups)) ?? [], tabIDs: tabs.map(\.id))
     }
 }
 /// The session is `session.json`, and each tab's engine state, nearly all of its size, a file of its

@@ -134,6 +134,7 @@ import AppKit
         displayedRows = rows; orderedIDs = ids
         if let focus = searchFocusID, !ids.contains(focus) { searchFocusID = nil }
         showSearchFocus()
+        foldGroups()
     }
     func moveSearchFocus(by step: Int) {
         guard !orderedIDs.isEmpty else { return }

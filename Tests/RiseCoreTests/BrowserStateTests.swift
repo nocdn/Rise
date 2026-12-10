@@ -20,6 +20,27 @@ final class BrowserStateTests: XCTestCase {
         let restored = try JSONDecoder().decode(BrowserSession.self, from: JSONEncoder().encode(session))
         XCTAssertEqual(restored.splitGroups, [valid])
     }
+    func testTabGroupsKeepTheirTitleColourAndFoldAndOlderSessionsHaveNone() throws {
+        let older = try JSONDecoder().decode(BrowserSession.self, from: Data("{\"tabs\":[],\"theme\":\"neutral\",\"sidebarWidth\":215}".utf8))
+        XCTAssertTrue(older.tabGroups.isEmpty)
+        let a = SavedTab(url: "about:blank", title: "A"), b = SavedTab(url: "about:blank", title: "B")
+        let group = TabGroup(title: "Trip to Lisbon", tabIDs: [a.id, b.id], collapsed: true, color: 1)
+        let restored = try JSONDecoder().decode(BrowserSession.self, from: JSONEncoder().encode(BrowserSession(tabs: [a, b], tabGroups: [group])))
+        XCTAssertEqual(restored.tabGroups, [group])
+        let sparse = try JSONDecoder().decode(TabGroup.self, from: Data("{\"id\":\"\(UUID())\"}".utf8))
+        XCTAssertEqual(sparse.title, ""); XCTAssertFalse(sparse.collapsed); XCTAssertEqual(sparse.color, 0)
+    }
+    func testTabGroupsLoseMissingAndSharedTabsAndEmptyGroupsGo() throws {
+        let a = SavedTab(url: "about:blank", title: "A"), b = SavedTab(url: "about:blank", title: "B"), c = SavedTab(url: "about:blank", title: "C")
+        let first = TabGroup(title: "One", tabIDs: [a.id, UUID(), b.id])
+        let second = TabGroup(title: "Two", tabIDs: [b.id, c.id])
+        let empty = TabGroup(title: "Gone", tabIDs: [UUID()])
+        let session = BrowserSession(tabs: [a, b, c], tabGroups: [first, second, empty, first])
+        let restored = try JSONDecoder().decode(BrowserSession.self, from: JSONEncoder().encode(session))
+        XCTAssertEqual(restored.tabGroups.map(\.title), ["One", "Two"], "An empty group and a repeated one go")
+        XCTAssertEqual(restored.tabGroups[0].tabIDs, [a.id, b.id])
+        XCTAssertEqual(restored.tabGroups[1].tabIDs, [c.id], "A tab is in one group, its first")
+    }
     func testSplitsKeepTheirDraggedWidthAndOlderOnesSplitDownTheMiddle() throws {
         let a = UUID(), b = UUID()
         let older = try JSONDecoder().decode(SplitTabGroup.self, from: Data("{\"id\":\"\(UUID())\",\"leftID\":\"\(a)\",\"rightID\":\"\(b)\"}".utf8))

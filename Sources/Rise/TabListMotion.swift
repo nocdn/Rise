@@ -34,6 +34,23 @@ import QuartzCore
         movement.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
         layer.add(movement, forKey: movementKey)
     }
+    /// The list's curve, cubic-bezier(0.2, 0.8, 0.2, 1), `t` of the way through, for motion stepped
+    /// frame by frame alongside rows gliding on it.
+    nonisolated static func ease(_ t: Double) -> Double {
+        let t = min(max(t, 0), 1)
+        func bezier(_ s: Double, _ a: Double, _ b: Double) -> Double { 3*(1-s)*(1-s)*s*a + 3*(1-s)*s*s*b + s*s*s }
+        var low = 0.0, high = 1.0, s = t
+        for _ in 0..<30 { s = (low+high)/2; if bezier(s, 0.2, 0.2) < t { low = s } else { high = s } }
+        return bezier(s, 0.8, 1)
+    }
+    /// Where a view shows on screen, mid-animation included, in its superview's terms.
+    static func shownFrame(of view: NSView) -> NSRect {
+        guard let layer = view.layer, layer.animationKeys()?.isEmpty == false, let shown = layer.presentation() else { return view.frame }
+        let anchor = layer.anchorPoint
+        let dx = (shown.position.x-anchor.x*shown.bounds.width)-(layer.position.x-anchor.x*layer.bounds.width)
+        let dy = (shown.position.y-anchor.y*shown.bounds.height)-(layer.position.y-anchor.y*layer.bounds.height)
+        return NSRect(x: view.frame.minX+dx, y: view.frame.minY+dy, width: shown.bounds.width, height: shown.bounds.height)
+    }
     static let slideKey = "Rise.TabSlide"
     /// The shared media/Peek accessory entry and exit: a quick fade, leaving their
     /// movement to `slide` so the row's controls can exchange places smoothly.
@@ -74,6 +91,8 @@ import QuartzCore
     var event: NSEvent
     /// Above New Tab: the grid slot it would be pinned in, and the tile it shows as meanwhile.
     var pinSlot: Int?
+    /// The group its tab was in when the drag began, which a cancelled drag puts it back in.
+    var startGroup: UUID?
     var ghost: PinnedTabTile?
     var grab = NSPoint.zero
     init(view: NSView, id: UUID, order: [UUID], startPoint: NSPoint, event: NSEvent) {

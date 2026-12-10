@@ -79,6 +79,11 @@ import RiseCore
         guard let tab = tabs.first(where: { $0.id == id }) else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
+        // Shift-selected with others, the menu leads with grouping them, in a section of its own.
+        if sidebar.isShiftSelected(id) {
+            menu.addItem(menuItem("Add Selected to Group") { [weak self] in self?.groupSelectedTabs() })
+            menu.addItem(.separator())
+        }
         let link = tab.url.flatMap { $0.absoluteString == "about:blank" ? nil : $0 }
         let copy = menuItem("Copy Link") { [weak self] in if let link { self?.copyLink(link) } }
         copy.isEnabled = link != nil
@@ -92,6 +97,7 @@ import RiseCore
         menu.addItem(menuItem("Developer Mode", checked: tab.developer) { [weak self, weak tab] in
             if let tab { self?.toggleDeveloperMode(for: tab) }
         })
+        addGroupItems(for: tab, to: menu)
         menu.addItem(.separator())
         if splitGroups.contains(where: { $0.contains(id) }) {
             menu.addItem(menuItem("Separate Tabs") { [weak self] in self?.separateSplit(containing: id) })

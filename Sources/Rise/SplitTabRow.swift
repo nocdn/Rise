@@ -13,6 +13,13 @@ import RiseCore
     /// A right click (or Control-click) on the pair rather than either half: the gap between the
     /// halves and the edges round them, which each half's own menu doesn't reach.
     var onMenu: ((NSEvent) -> Void)?
+    /// Its corners, as a tab's in the list; its halves' follow.
+    var listRadius = TabAppearance.radius {
+        didSet {
+            guard listRadius != oldValue else { return }
+            cornerRadius = listRadius; left.listRadius = listRadius; right.listRadius = listRadius
+        }
+    }
     var rowHeight: CGFloat {
         left.showsSubtitle || right.showsSubtitle ? TabAppearance.subtitleRowHeight + 8 : TabAppearance.height
     }

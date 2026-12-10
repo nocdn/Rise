@@ -60,7 +60,9 @@ struct GmailAccount: Equatable {
 }
 
 /// An entry in a card's list: an email, or a Chat conversation.
-protocol MailListItem: Equatable, Decodable { var id: String { get } }
+/// Something a list card shows a row for: an email, a conversation, a tab.
+protocol CardListItem: Equatable { var id: String { get } }
+protocol MailListItem: CardListItem, Decodable {}
 
 struct GmailEmail: MailListItem {
     let id: String

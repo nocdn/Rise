@@ -52,9 +52,12 @@ final class CardScrollView: PopoverScrollView {
 /// A row of a list card, for one item, which a click opens. Its type sets the card's size and
 /// what its footer says.
 @MainActor protocol CardListRow: NSButton {
-    associatedtype Item: MailListItem
+    associatedtype Item: CardListItem
     static var cardWidth: CGFloat { get }
     static var cardMaximumHeight: CGFloat { get }
+    /// Room over the first row and under the last, and the least the list is tall.
+    static var listPadding: CGFloat { get }
+    static var minimumListHeight: CGFloat { get }
     static var loadingText: String { get }
     static var loadingMoreText: String { get }
     static var emptyText: String { get }
@@ -186,6 +189,11 @@ final class GmailEmailRow: NSButton, CardListRow {
     @objc private func openEmail() { onOpen?() }
 }
 
+extension CardListRow {
+    static var listPadding: CGFloat { 0 }
+    static var minimumListHeight: CGFloat { 65 }
+}
+
 /// The same surface and positioning springs as the PR card, with a bounded, native list.
 @MainActor class ListCard<Row: CardListRow>: FlippedView {
     static var width: CGFloat { Row.cardWidth }
@@ -207,6 +215,8 @@ final class GmailEmailRow: NSButton, CardListRow {
     var onPointer: ((Bool) -> Void)?
     var onLoadMore: (() -> Void)?
     var onOpen: ((Row.Item) -> Void)?
+    /// Each new row, for what its own controls do.
+    var onMakeRow: ((Row) -> Void)?
 
     init() {
         super.init(frame: .zero)
@@ -258,6 +268,15 @@ final class GmailEmailRow: NSButton, CardListRow {
     /// Comes and goes with the hover cards' motion, out of its tab or out of `growsFrom` when given.
     func present<Reader>(key: String, inbox: MailInbox<Reader>, left: CGFloat, anchorTop: CGFloat, maxBottom: CGFloat, theme: RiseTheme,
                  glides: Bool = false, growsFrom: NSPoint? = nil) where Reader.Item == Row.Item {
+        present(key: key, left: left, anchorTop: anchorTop, maxBottom: maxBottom, theme: theme, glides: glides, growsFrom: growsFrom) { self.update(inbox) }
+    }
+    /// A list that's all there is, nothing to load: a group's tabs.
+    func present(key: String, items: [Row.Item], left: CGFloat, anchorTop: CGFloat, maxBottom: CGFloat, theme: RiseTheme,
+                 glides: Bool = false, growsFrom: NSPoint? = nil) {
+        present(key: key, left: left, anchorTop: anchorTop, maxBottom: maxBottom, theme: theme, glides: glides, growsFrom: growsFrom) { self.update(items: items) }
+    }
+    private func present(key: String, left: CGFloat, anchorTop: CGFloat, maxBottom: CGFloat, theme: RiseTheme,
+                         glides: Bool, growsFrom: NSPoint?, fill: () -> Void) {
         let appearing = self.key == nil, switching = self.key != key
         if appearing { CardMotionAnimator.cancelOut(self) }
         self.key = key; self.theme = theme; isHidden = false
@@ -266,7 +285,7 @@ final class GmailEmailRow: NSButton, CardListRow {
         panel.fill = theme.isDark ? theme.popup : TabAppearance.selectedFill(theme)
         KeroLitEdge.apply(to: panel, theme: theme)
         if switching { rows.forEach { $0.removeFromSuperview() }; rows = []; scroll.contentView.scroll(to: .zero); scroll.hideScrollerUntilScrolled() }
-        update(inbox)
+        fill()
         if appearing { height.settle(); if !glides { top.settle() }; render(); updateHover() }
         if appearing && !glides { CardMotionAnimator.animateIn(self, CardMotion.selected, tab: tabOrigin) }
         animate()
@@ -278,14 +297,18 @@ final class GmailEmailRow: NSButton, CardListRow {
         return CGPoint(x: point.x-frame.minX, y: point.y-frame.minY)
     }
     func update<Reader>(_ inbox: MailInbox<Reader>) where Reader.Item == Row.Item {
+        update(items: inbox.emails, loading: inbox.showsLoading, hasMore: inbox.hasMore, error: inbox.error)
+    }
+    func update(items: [Row.Item], loading: Bool = false, hasMore: Bool = false, error: String? = nil) {
         guard key != nil else { return }
-        loading = inbox.showsLoading; hasMore = inbox.hasMore; error = inbox.error
-        if rows.map(\.item) != inbox.emails {
+        self.loading = loading; self.hasMore = hasMore; self.error = error
+        if rows.map(\.item) != items {
             let existing = Dictionary(uniqueKeysWithValues: rows.map { ($0.item.id, $0) })
-            let next = inbox.emails.map { item -> Row in
+            let next = items.map { item -> Row in
                 if let row = existing[item.id], row.item == item { return row }
                 let row = Row(item)
-                row.onOpen = { [weak self] in self?.onOpen?(item) }; return row
+                row.onOpen = { [weak self] in self?.onOpen?(item) }
+                onMakeRow?(row); return row
             }
             rows.filter { !next.contains($0) }.forEach { $0.removeFromSuperview() }
             next.filter { $0.superview == nil }.forEach(stack.addSubview)
@@ -313,7 +336,7 @@ final class GmailEmailRow: NSButton, CardListRow {
         layingOut = true
         defer { layingOut = false }
         let origin = scroll.contentView.bounds.origin
-        var y: CGFloat = 0
+        var y: CGFloat = rows.isEmpty ? 0 : Row.listPadding
         for (index, row) in rows.enumerated() {
             row.applyTheme(theme, last: index == rows.count-1 && !loading && error == nil)
             row.frame = NSRect(x: 0, y: y, width: Self.width, height: row.fittingHeight(width: Self.width)); y += row.frame.height
@@ -331,8 +354,8 @@ final class GmailEmailRow: NSButton, CardListRow {
             if !loading { shimmer.cancel() }
             if error != nil { retry.frame = NSRect(x: (Self.width-100)/2, y: y+47, width: 100, height: 22) }
             y += error == nil ? 65 : 83
-        } else { shimmer.cancel() }
-        contentHeight = max(65, y)
+        } else { shimmer.cancel(); if !rows.isEmpty { y += Row.listPadding } }
+        contentHeight = max(Row.minimumListHeight, y)
         stack.setFrameSize(NSSize(width: Self.width, height: contentHeight))
         height.target = min(contentHeight, Self.maximumHeight, max(65, maxBottom-8))
         top.target = max(8, min(anchorTop, maxBottom-height.target))

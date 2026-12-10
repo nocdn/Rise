@@ -1,4 +1,5 @@
 import AppKit
+import RiseCore
 
 @MainActor extension BrowserController {
     func reorderTabs(_ rowOrder: [UUID], animated: Bool = true) {
@@ -15,6 +16,8 @@ import AppKit
         let existing = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id,$0) })
         tabOrderUndoPending = false
         tabs = ids.compactMap { existing[$0] }
+        // Groups list their tabs in the new order, as a drag within one leaves them.
+        if !tabGroups.isEmpty { tabGroups = TabGroup.valid(tabGroups, tabIDs: tabs.filter { !$0.pinned }.map(\.id)) }
         sidebar.update(tabs: sidebarTabs, selected: sidebarSelectedTab, theme: theme, splits: sidebarSplitGroups, animated: animated)
         scheduleSave()
     }
@@ -37,6 +40,7 @@ import AppKit
     @objc func moveCurrentTabUp() { moveCurrentTab(by: -1) }
     @objc func moveCurrentTabDown() { moveCurrentTab(by: 1) }
     func moveCurrentTab(by direction: Int, coalescing: Bool = false) {
+        if moveCurrentTabOverGroupEdge(by: direction) { tabMoveSequence = nil; revealCurrentTabRow(); return }
         var rows = currentTabMoveRows
         guard let id = currentTabRowID, let selectedID, let index = rows.firstIndex(of: id),
               rows.indices.contains(index+direction) else { return }
@@ -123,7 +127,7 @@ import AppKit
         tab.pinned = false
         var order = sidebar.orderedIDs.filter { $0 != id }
         order.insert(id, at: min(index, order.count))
-        reorderTabs(order, animated: animated)
+        reorderTabs(sidebar.tabOrder(order), animated: animated)
         update()
         if let start { sidebar.flyPinChange(id, from: start) }
         registerUnpinUndo(id, slot: slot, row: sidebar.orderedIDs.firstIndex(of: id) ?? index)
@@ -189,7 +193,7 @@ import AppKit
     }
     /// ⌘Z puts the tabs back in `order`, and ⇧⌘Z redoes the change. Tabs opened since go last;
     /// closed ones are skipped.
-    private func registerTabOrderUndo(_ order: [UUID], name: String) {
+    func registerTabOrderUndo(_ order: [UUID], name: String) {
         guard order != tabs.map(\.id), let undoManager = window?.undoManager else { return }
         let ownGroup = undoManager.groupingLevel == 0
         if ownGroup { undoManager.beginUndoGrouping() }

@@ -87,14 +87,16 @@ final class PlainTabBackground: FlippedView {
         fade(chosenLayer, on: chosen, animated: animated)
         fade(hoverLayer, on: hovered, animated: animated)
     }
-    private func fade(_ shade: CALayer, on: Bool, animated: Bool) {
+    private func fade(_ shade: CALayer, on: Bool, animated: Bool) { Self.fade(shade, on: on, animated: animated && window != nil) }
+    /// Fades a shade in or out as a tab's hover does, from where it shows.
+    static func fade(_ shade: CALayer, on: Bool, animated: Bool) {
         let target: Float = on ? 1 : 0
         guard shade.opacity != target else { return }
         let from = shade.presentation()?.opacity ?? shade.opacity
         CATransaction.begin(); CATransaction.setDisableActions(true)
         shade.opacity = target
         CATransaction.commit()
-        guard animated, window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             shade.removeAnimation(forKey: Self.fadeKey); return
         }
         let fade = CABasicAnimation(keyPath: "opacity")

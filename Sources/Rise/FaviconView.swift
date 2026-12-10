@@ -40,3 +40,18 @@ final class FaviconView: NSImageView {
         CATransaction.commit()
     }
 }
+
+@MainActor extension FaviconView {
+    /// A tab's favicon; Hacker News's drawn while it has none; nil for the empty one.
+    static func image(for tab: BrowserTab, theme: RiseTheme) -> NSImage? {
+        tab.favicon(for: theme) ?? (tab.url?.host == "news.ycombinator.com" ? hackerNews : nil)
+    }
+    static let hackerNews = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
+        NSColor(hex: 0xFF6600).setFill(); NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
+        ("Y" as NSString).draw(at: NSPoint(x: 4, y: 1), withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.white]); return true
+    }
+    /// An image from `image(for:theme:)`, or the empty favicon for nil.
+    func show(_ favicon: NSImage?, theme: RiseTheme) {
+        if let favicon { image = favicon } else { showEmptyPlaceholder(theme: theme) }
+    }
+}

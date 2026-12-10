@@ -238,6 +238,8 @@ import RiseCore
     }()
     var paletteCreatesTab = false
     var splitGroups: [SplitTabGroup] = []
+    /// The sidebar's tab groups (`TabGroups.swift`).
+    var tabGroups: [TabGroup] = []
     lazy var keyboardShortcuts: KeyboardShortcuts = {
         let shortcuts = KeyboardShortcuts(preferences: preferences)
         shortcuts.onChange = { [weak self] in self?.keyboardShortcutsChanged() }
@@ -523,6 +525,7 @@ import RiseCore
             guard self.palette.isHidden, !self.isSwitchingTabs, self.sidebar.drag == nil, !editingCard else { return false }
             if self.annotations.activeID != nil && self.annotations.bar.superview != nil { self.annotations.collapse(); return true }
             if self.findBar.isPresented { swallowingEscape = true; self.findBar.handleEscape(); return true }
+            if self.sidebar.hasShiftSelection { swallowingEscape = true; self.sidebar.clearShiftSelection(); return true }
             // Escape closes a Peek before its page can keep it, as most pages do, so it never comes back
             // to `escapeAction`; but a page full screen leaves that first, and text being composed ends it.
             guard let peek = self.peekTab, !peek.isInNativeFullscreen, !self.pageFullscreen.isActive(in: peek.page.view),
@@ -561,6 +564,7 @@ import RiseCore
             if ChromiumEngine.isRunning { tabPictures.shrinkOldPictures() }
             // The metadata queue fills dormant pages' missing titles and icons in bounded batches.
             splitGroups = saved.splitGroups
+            tabGroups = saved.tabGroups
             restorePeeks(saved.peeks)
             selectedID = saved.selectedID.flatMap { id in tabs.contains { $0.id == id } ? id : nil } ?? tabs.first?.id
         }
@@ -597,12 +601,18 @@ import RiseCore
         sidebar.minimalNewTab = minimalNewTab
         sidebar.hidesScrollbar = hidesSidebarScrollbar
         // Choosing a tab, from a search too, shows them all again with it selected.
-        sidebar.onSelect = { [weak self] id in self?.sidebar.endTabSearch(); self?.select(id) }
+        sidebar.onSelect = { [weak self] id in self?.sidebar.endTabSearch(); self?.sidebar.clearShiftSelection(); self?.select(id) }
         sidebar.onTabSearchEnded = { [weak self] in self?.window?.makeFirstResponder(self?.selectedTab?.page.view) }
         sidebar.onClose = { [weak self] id in self?.closeTab(id) }
         sidebar.onTabMenu = { [weak self] id, event in self?.tabMenu(id, event: event) }
         sidebar.onSplitMenu = { [weak self] id, event in self?.splitMenu(id, event: event) }
         sidebar.onReorder = { [weak self] in self?.reorderTabs($0) }
+        // Folding or opening a group puts its card away; the next waits its full time again.
+        sidebar.onToggleGroup = { [weak self] id in self?.tabPressed(); self?.toggleGroup(id) }
+        sidebar.onGroupHover = { [weak self] id, hovering in self?.groupHeaderHoverChanged(id, hovering: hovering) }
+        sidebar.onGroupMenu = { [weak self] id, event in self?.groupMenu(id, event: event) }
+        sidebar.onRenameGroup = { [weak self] id, title in self?.renameGroup(id, title) }
+        sidebar.onTabGroupChanged = { [weak self] id, group in self?.dragChangedGroup(of: id, to: group) }
         installSplitDrop()
         sidebar.onPin = { [weak self] id, slot in self?.pinTab(id, at: slot) }
         sidebar.onUnpin = { [weak self] id, index in self?.unpinTab(id, at: index) }
@@ -1031,6 +1041,7 @@ import RiseCore
         let tab = configure(BrowserTab(page: page, isPrivate: isPrivate))
         tab.openedFrom = opener
         tabs.insert(tab, at: newTabIndex(opener: opener))
+        joinOpenersGroup(tab, opener: opener)
         if background { update() } else { select(tab.id) }
         if let url { tab.load(url) }; return tab
     }
@@ -1092,6 +1103,8 @@ import RiseCore
             tabs = tabs.filter(\.pinned) + tabs.filter { !$0.pinned }
         }
         sidebar.developerTabLook = developerTabLook
+        tidyTabGroups()
+        sidebar.tabGroups = tabGroups
         sidebar.update(tabs: sidebarTabs, selected: sidebarSelectedTab, theme: theme, splits: sidebarSplitGroups)
         annotations.layout()
         refreshTabScroll()
@@ -1415,7 +1428,8 @@ import RiseCore
             try siteSearchLearner.searches.save()
             if waiting { try browsingHistory.save() } else { browsingHistory.saveInBackground() }
         } catch { NSLog("Rise history save failed: %@", error.localizedDescription) }
-        let state = BrowserSession(tabs: saved, selectedID: selectedID, theme: automaticTheme ? Self.automaticThemeName : theme.rawValue, sidebarWidth: sidebarWidth, splitGroups: splitGroups, peeks: savedPeeks)
+        let state = BrowserSession(tabs: saved, selectedID: selectedID, theme: automaticTheme ? Self.automaticThemeName : theme.rawValue, sidebarWidth: sidebarWidth, splitGroups: splitGroups, peeks: savedPeeks,
+                                 tabGroups: TabGroup.valid(tabGroups, tabIDs: saved.map(\.id)))
         let changed = state != lastSaved
         if changed { lastSaved = state }
         nonisolated(unsafe) let session = state

@@ -18,10 +18,12 @@ import AppKit
     let chatCard = GoogleChatTooltip()
     let calendarCard = CalendarTooltip()
     let titleCard = TabTitleTooltip(frame: .zero)
-    fileprivate enum Kind { case title, pullRequest, gmail, protonMail, chat, calendar }
+    /// A folded group's tabs, beside its header.
+    let groupCard = TabGroupCard()
+    fileprivate enum Kind { case title, pullRequest, gmail, protonMail, chat, calendar, group }
     fileprivate var kind = Kind.title
     fileprivate var card: NSView {
-        switch kind { case .title: titleCard; case .pullRequest: pullRequestCard; case .gmail, .protonMail: gmailCard; case .chat: chatCard; case .calendar: calendarCard }
+        switch kind { case .title: titleCard; case .pullRequest: pullRequestCard; case .gmail, .protonMail: gmailCard; case .chat: chatCard; case .calendar: calendarCard; case .group: groupCard }
     }
     let summaries: PullRequestSummaries
     fileprivate var hoveredID: UUID?
@@ -151,6 +153,7 @@ import AppKit
         hideTabHoverCard(); hover.hiddenAt = -.infinity
     }
     func showTabHoverCard(_ id: UUID) {
+        if tabGroups.contains(where: { $0.id == id }) { showGroupCard(id); return }
         let hover = tabHoverCards
         guard !isScrollingTabs, hover.hoveredID == id, sidebar.drag == nil, sidebar.pinnedDrag == nil, isSidebarShown, window?.isVisible == true,
               let tab = hoverTab(id), let row = hoverAnchor(id), row.window != nil, !sidebar.isRenaming(hoverRowID(id)) else { return }
@@ -164,7 +167,7 @@ import AppKit
         default: break
         }
         guard card != nil, let pr = PullRequest(url: tab.url) else {
-            hover.pullRequestCard.dismiss(); hover.gmailCard.dismiss(); hover.chatCard.dismiss(); hover.calendarCard.dismiss(); hover.kind = .title; hover.shownID = id
+            hover.pullRequestCard.dismiss(); hover.gmailCard.dismiss(); hover.chatCard.dismiss(); hover.calendarCard.dismiss(); hover.groupCard.dismiss(); hover.kind = .title; hover.shownID = id
             raiseHoverCard(hover.titleCard)
             trackPointer(true)
             hover.titleCard.showsHint = !(row is PinnedTabTile)
@@ -176,7 +179,7 @@ import AppKit
         // goes out with its motion and this one comes in with its own.
         let glides = hover.kind == .pullRequest && CACurrentMediaTime()-hover.hiddenAt < TabHoverCards.grace
         hover.shownID = id
-        hover.gmailCard.dismiss(); hover.chatCard.dismiss(); hover.calendarCard.dismiss(); hover.titleCard.dismiss(); hover.kind = .pullRequest
+        hover.gmailCard.dismiss(); hover.chatCard.dismiss(); hover.calendarCard.dismiss(); hover.titleCard.dismiss(); hover.groupCard.dismiss(); hover.kind = .pullRequest
         let title = pr.title(fromTab: tab.title)
         hover.summaries.load(pr, title: title) { [weak tab] in
             guard let page = tab?.page, PullRequest(url: page.url) == pr else { return nil }
@@ -207,6 +210,7 @@ import AppKit
     /// The card's tab closed, changed accounts, or stopped being a supported page.
     func refreshTabHoverCard() {
         guard let id = tabHoverCards.shownID else { return }
+        if tabHoverCards.kind == .group { refreshGroupCard(); return }
         guard let tab = hoverTab(id), (hoverAnchor(id) != nil && !sidebar.isRenaming(hoverRowID(id))) else { hideTabHoverCard(); return }
         if tabHoverCards.kind == .title {
             tabHoverCards.titleCard.update(title: tab.title, theme: theme)
@@ -242,6 +246,59 @@ import AppKit
         hover.chatCard.dismiss()
         hover.calendarCard.dismiss()
         hover.titleCard.dismiss()
+        hover.groupCard.dismiss()
+    }
+    /// Hovering a folded group's header shows its tabs beside it, after the previews' wait, or at
+    /// once while another card shows; it goes as a preview's does.
+    func groupHeaderHoverChanged(_ id: UUID, hovering: Bool) {
+        guard hovering else { tabHoverChanged(id, hovering: false); return }
+        guard !isScrollingTabs else { return }
+        let hover = tabHoverCards
+        hover.timer?.invalidate()
+        guard sidebar.drag == nil, sidebar.pinnedDrag == nil, tabGroups.first(where: { $0.id == id })?.collapsed == true,
+              sidebar.groupHeaders[id]?.isRenaming == false else {
+            hover.hoveredID = nil
+            if !pointerIsHeadingForCard() { hideTabHoverCard() }
+            return
+        }
+        hover.hoveredID = id; hover.safeOrigin = nil; hover.safeTarget = nil; hover.leftRow = nil
+        let warm = hover.shownID != nil || CACurrentMediaTime()-hover.hiddenAt < TabHoverCards.grace
+        if warm, hover.kind != .title { showGroupCard(id); return }
+        if hover.shownID != nil { hideTabHoverCard(); hover.hoveredID = id }
+        hover.timer = Timer.scheduledTimer(withTimeInterval: CardMotion.hoverDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showGroupCard(id) }
+        }
+    }
+    func showGroupCard(_ id: UUID) {
+        let hover = tabHoverCards
+        guard !isScrollingTabs, hover.hoveredID == id, sidebar.drag == nil, sidebar.pinnedDrag == nil, isSidebarShown, window?.isVisible == true,
+              tabGroups.first(where: { $0.id == id })?.collapsed == true, let items = groupCardItems(id), !items.isEmpty,
+              let header = sidebar.groupHeaders[id], header.window != nil, !header.isHidden, !header.isRenaming else { return }
+        hover.pullRequestCard.dismiss(); hover.gmailCard.dismiss(); hover.chatCard.dismiss(); hover.calendarCard.dismiss(); hover.titleCard.dismiss()
+        hover.kind = .group; hover.shownID = id
+        hover.groupCard.onPointer = { [weak self] in self?.cardPointerChanged($0) }
+        hover.groupCard.onOpen = { [weak self] item in self?.openFromGroupCard(item) }
+        // Its close button closes the tab, the card staying round the rest.
+        hover.groupCard.onMakeRow = { [weak self] row in
+            let id = row.item.tabID
+            row.onClose = { [weak self] in if let id { self?.closeTab(id) } }
+        }
+        raiseHoverCard(hover.groupCard)
+        trackPointer(true)
+        let anchor = previewAnchor(header)
+        hover.groupCard.present(key: "group|"+id.uuidString, items: items, left: sidebar.frame.maxX+TabHoverCards.gap,
+                                anchorTop: anchor.top, maxBottom: root.bounds.height-8, theme: theme, growsFrom: anchor.growsFrom)
+    }
+    /// Its tabs as they are now; folded no more, or gone, it goes.
+    func refreshGroupCard() {
+        guard let id = tabHoverCards.shownID, tabGroups.first(where: { $0.id == id })?.collapsed == true,
+              let items = groupCardItems(id), !items.isEmpty, sidebar.anchor(for: id) != nil else { hideTabHoverCard(); return }
+        tabHoverCards.groupCard.update(items: items)
+    }
+    private func openFromGroupCard(_ item: GroupTabItem) {
+        guard let id = item.tabID, tabs.contains(where: { $0.id == id }) else { return }
+        tabPressed()
+        select(id)
     }
     /// Pull and merge request tabs' states, for their icons: the ones in view soon after they come
     /// into view and then while they stay there, the rest now and then.
@@ -413,7 +470,7 @@ import AppKit
         guard hover.hoveredID == id, isSidebarShown, window?.isVisible == true,
               let tab = hoverTab(id), let account = GmailAccount(url: tab.url),
               let row = hoverAnchor(id), row.window != nil else { return }
-        hover.pullRequestCard.dismiss(); hover.chatCard.dismiss(); hover.calendarCard.dismiss(); hover.titleCard.dismiss(); hover.kind = .gmail; hover.shownID = id
+        hover.pullRequestCard.dismiss(); hover.chatCard.dismiss(); hover.calendarCard.dismiss(); hover.titleCard.dismiss(); hover.groupCard.dismiss(); hover.kind = .gmail; hover.shownID = id
         // Proton Mail shares the card, so each sets its own actions as it shows.
         hover.gmailCard.onPointer = { [weak self] in self?.cardPointerChanged($0) }
         hover.gmailCard.onLoadMore = { [weak self] in self?.gmailInbox.loadMore() }
@@ -438,7 +495,7 @@ import AppKit
         guard hover.hoveredID == id, isSidebarShown, window?.isVisible == true,
               let tab = hoverTab(id), let account = ProtonMailAccount(url: tab.url),
               let row = hoverAnchor(id), row.window != nil else { return }
-        hover.pullRequestCard.dismiss(); hover.chatCard.dismiss(); hover.calendarCard.dismiss(); hover.titleCard.dismiss(); hover.kind = .protonMail; hover.shownID = id
+        hover.pullRequestCard.dismiss(); hover.chatCard.dismiss(); hover.calendarCard.dismiss(); hover.titleCard.dismiss(); hover.groupCard.dismiss(); hover.kind = .protonMail; hover.shownID = id
         hover.gmailCard.onPointer = { [weak self] in self?.cardPointerChanged($0) }
         hover.gmailCard.onLoadMore = { [weak self] in self?.protonMailInbox.loadMore() }
         hover.gmailCard.onOpen = { [weak self] email in self?.openProtonMailEmail(email) }
@@ -478,7 +535,7 @@ import AppKit
         guard hover.hoveredID == id, isSidebarShown, window?.isVisible == true,
               let tab = hoverTab(id), let account = GoogleChatAccount(url: tab.url),
               let row = hoverAnchor(id), row.window != nil else { return }
-        hover.pullRequestCard.dismiss(); hover.gmailCard.dismiss(); hover.calendarCard.dismiss(); hover.titleCard.dismiss(); hover.kind = .chat; hover.shownID = id
+        hover.pullRequestCard.dismiss(); hover.gmailCard.dismiss(); hover.calendarCard.dismiss(); hover.titleCard.dismiss(); hover.groupCard.dismiss(); hover.kind = .chat; hover.shownID = id
         hover.chatCard.onPointer = { [weak self] in self?.cardPointerChanged($0) }
         hover.chatCard.onLoadMore = { [weak self] in self?.chatInbox.loadMore() }
         hover.chatCard.onOpen = { [weak self] conversation in self?.openChatConversation(conversation) }
@@ -591,7 +648,7 @@ import AppKit
         guard hover.hoveredID == id, isSidebarShown, window?.isVisible == true,
               let tab = hoverTab(id), let account = CalendarAccount(url: tab.url),
               let row = hoverAnchor(id), row.window != nil else { return }
-        hover.pullRequestCard.dismiss(); hover.gmailCard.dismiss(); hover.chatCard.dismiss(); hover.titleCard.dismiss(); hover.kind = .calendar; hover.shownID = id
+        hover.pullRequestCard.dismiss(); hover.gmailCard.dismiss(); hover.chatCard.dismiss(); hover.titleCard.dismiss(); hover.groupCard.dismiss(); hover.kind = .calendar; hover.shownID = id
         if hover.calendarCard.superview !== root {
             hover.calendarCard.onPointer = { [weak self] in self?.cardPointerChanged($0) }
             hover.calendarCard.onRetry = { [weak self] in self?.calendarAgenda.retry() }

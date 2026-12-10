@@ -22,7 +22,7 @@ import AppKit
         view.clipsToBounds = false
         layer.masksToBounds = false
         // Explicitly shadow the card, rather than the text and icons in its backing image.
-        layer.shadowPath = PageOutline.path(in: view.bounds, radius: TabAppearance.radius, continuous: true)
+        layer.shadowPath = PageOutline.path(in: view.bounds, radius: layer.cornerRadius, continuous: true)
         CATransaction.commit()
         fadeShadow(view, to: liftedShadowOpacity, duration: shadowInDuration)
     }

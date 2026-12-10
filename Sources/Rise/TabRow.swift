@@ -45,9 +45,22 @@ import RiseCore
         }
     }
     static let splitCloseSize: CGFloat = 20, splitCloseSymbol: CGFloat = 11
+    /// Its corners: a tab's, or, set into a group's card, the card's less the room between them, so
+    /// the two curves run alongside. A split's halves take their pair's, a little less again.
+    var listRadius = TabAppearance.radius { didSet { if listRadius != oldValue { round() } } }
+    var cornerRadius: CGFloat { isSplitMember ? max(0, listRadius-3) : listRadius }
+    /// Its corners follow `cornerRadius` at once, a frame at a time as it moves into a card.
+    private func round() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer?.cornerRadius = cornerRadius
+        CATransaction.commit()
+        plainBackground.radius = cornerRadius; constructionBorder.radius = cornerRadius
+    }
     var theme = RiseTheme.neutral
     var dragFill: NSColor? { didSet { style() } }
     var onSelect: (() -> Void)?
+    /// Shift-clicked: chosen with others to group them, rather than switched to.
+    var onShiftSelect: (() -> Void)?
     var onMenu: ((NSEvent) -> Void)?
     var onRename: ((String) -> Void)?
     var onDragStart: ((NSEvent) -> Void)?
@@ -165,13 +178,7 @@ import RiseCore
         if !animateSubtitleLayout && subtitleHideWork == nil {
             subtitle.alphaValue = showsSubtitle ? 1 : 0; subtitle.isHidden = !showsSubtitle
         }
-        if let favicon = tab.favicon(for: theme) { icon.image = favicon }
-        else if tab.url?.host == "news.ycombinator.com" {
-            let image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
-                NSColor(hex: 0xFF6600).setFill(); NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
-                ("Y" as NSString).draw(at: NSPoint(x: 4, y: 1), withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.white]); return true
-            }; icon.image = image
-        } else { icon.showEmptyPlaceholder(theme: theme) }
+        icon.show(FaviconView.image(for: tab, theme: theme), theme: theme)
         icon.contentTintColor = theme.sidebarIcon
         close.contentTintColor = theme.isDark ? NSColor.white.withAlphaComponent(0.8) : theme.sidebarIcon
         close.hoverColor = theme.isDark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.05)
@@ -246,7 +253,7 @@ import RiseCore
         if wasShown != (paused != nil) { style() }
     }
     func style() {
-        layer?.cornerRadius = isSplitMember ? 8 : TabAppearance.radius
+        layer?.cornerRadius = cornerRadius
         // The chosen row and hover are their own layers, fading; a dragged row keeps its fill.
         // A split's halves are inside its row's, so theirs are plain fills: none, even for the page
         // in front, until one's hovered, as any other tab is.
@@ -257,7 +264,7 @@ import RiseCore
         if layer?.backgroundColor != background { layer?.removeAnimation(forKey: TabDragMotion.backgroundKey) }
         layer?.backgroundColor = background
         if plain {
-            plainBackground.radius = layer?.cornerRadius ?? TabAppearance.radius; plainBackground.dark = theme.isDark
+            plainBackground.radius = cornerRadius; plainBackground.dark = theme.isDark
             plainBackground.show(chosen: selected, hovered: lit && !selected && dragFill == nil, animated: hasLaidOut && window != nil)
         }
         close.isHidden = !hover
@@ -265,7 +272,7 @@ import RiseCore
         playback.isHidden = close.isHidden || playbackPaused == nil || isSplitMember
         if !playback.isHidden { playback.refreshHover() }
         constructionBorder.isHidden = !(selected && configuration.constructionBorder)
-        constructionBorder.radius = isSplitMember ? 8 : TabAppearance.radius
+        constructionBorder.radius = cornerRadius
         needsLayout = true
     }
     override func layout() {
@@ -388,7 +395,8 @@ import RiseCore
     }
     override func mouseDown(with event: NSEvent) {
         onPress?()
-        guard event.clickCount < 2 else {
+        // Shift-clicking a tab twice quickly takes it back out of the selection; it doesn't rename it.
+        guard event.clickCount < 2 || event.modifierFlags.contains(.shift) && onShiftSelect != nil else {
             cancelPress(); beginRename(); return
         }
         if isRenaming { finishRename(save: true) }
@@ -402,11 +410,13 @@ import RiseCore
         if dragging { onDragMove?(event) }
     }
     override func mouseUp(with event: NSEvent) {
-        guard pressEvent != nil else { return }
-        let wasDragging = dragging
+        guard let pressEvent else { return }
+        let wasDragging = dragging, shift = pressEvent.modifierFlags.contains(.shift)
         cancelPress()
         if wasDragging { onDragEnd?(event) }
-        else if bounds.contains(convert(event.locationInWindow, from: nil)) { onSelect?() }
+        else if bounds.contains(convert(event.locationInWindow, from: nil)) {
+            if shift, let onShiftSelect { onShiftSelect() } else { onSelect?() }
+        }
         refreshHover(at: event.locationInWindow)
     }
     func cancelPress() {

@@ -70,6 +70,42 @@ import RiseCore
         }
     }
     var rows: [UUID: TabRow] = [:]
+    /// Tab groups (`SidebarTabGroups.swift`): the window's groups, and those with tabs in the list;
+    /// each one's header and card; and the group each row in the list is in.
+    var tabGroups: [TabGroup] = []
+    var listGroups: [TabGroup] = []
+    var groupHeaders: [UUID: TabGroupHeader] = [:]
+    var groupBackgrounds: [UUID: TabGroupBackground] = [:]
+    var rowGroups: [UUID: UUID] = [:]
+    /// Rows of folded groups, out of the list, fading where they were; each folded group's rows in
+    /// order, the current tab's included; and the current tab's, kept in the list under its folded
+    /// group's header.
+    var foldedRows: [UUID: (row: NSView, group: UUID)] = [:]
+    var foldedOrder: [UUID: [UUID]] = [:]
+    var foldedKept: [UUID: UUID] = [:]
+    /// Rows a group opening brought back into the list, which fade in where they go rather than
+    /// sliding there.
+    var openingRows = Set<UUID>()
+    /// A dragged tab joined a group, or left one: the tab, and its group now.
+    var onTabGroupChanged: ((UUID, UUID?) -> Void)?
+    /// Folded rows still fading, each with its fade's number, so an earlier fade ending late, after
+    /// quick clicks folded and opened the group again, leaves the row as it is.
+    var foldingRows: [UUID: Int] = [:]
+    var foldFades = 0
+    var onToggleGroup: ((UUID) -> Void)?
+    var onGroupMenu: ((UUID, NSEvent) -> Void)?
+    var onRenameGroup: ((UUID, String) -> Void)?
+    /// The pointer onto a group's header or off it, for its card of tabs while it's folded.
+    var onGroupHover: ((UUID, Bool) -> Void)?
+    /// Tabs Shift-clicked to group together (`SidebarSelection.swift`): their rows' ids in the list,
+    /// and the card behind each run of them.
+    var shiftSelectedIDs = Set<UUID>()
+    var selectionCards: [TabGroupBackground] = []
+    /// Rows narrowing into a card or widening out of one, stepped each frame; and the list's width
+    /// when it was last laid out, as only a steady width steps them.
+    var rowReshapes: [ObjectIdentifier: RowReshape] = [:]
+    var reshapeLink: CADisplayLink?
+    var lastListWidth: CGFloat = 0
     /// Pinned tabs, as tiles between the address and New Tab (`PinnedTabs.swift`).
     let pinnedView = PinnedTabsView()
     var pinnedDrag: PinnedDrag?
@@ -182,6 +218,7 @@ import RiseCore
                 let id = tab.id
                 row = TabRow(tab: tab) { [weak self] in self?.onClose?(id) }
                 row.onSelect = { [weak self] in self?.onSelect?(id) }
+                row.onShiftSelect = { [weak self] in self?.toggleShiftSelection(id) }
                 row.onMenu = { [weak self] event in self?.onTabMenu?(id, event) }
                 row.onRename = { [weak self] title in self?.onRename?(id, title) }
                 row.onDragStart = { [weak self] event in self?.beginTabDrag(id, event: event) }
@@ -221,12 +258,25 @@ import RiseCore
         }
         displayedRows = []; orderedIDs = []
         var seen = Set<UUID>()
-        for tab in tabs where !seen.contains(tab.id) && !pinned.contains(tab.id) && !inTiles.contains(tab.id) {
+        let listTabs = tabs.filter { !pinned.contains($0.id) && !inTiles.contains($0.id) }
+        let groups = TabGroup.valid(tabGroups, tabIDs: listTabs.map(\.id))
+        listGroups = groups
+        rowGroups = [:]
+        func append(_ tab: BrowserTab, in groupID: UUID?) {
+            guard !seen.contains(tab.id) else { return }
             if let group = splits.first(where: { $0.contains(tab.id) }), let row = splitRows[group.id] {
                 displayedRows.append(row); orderedIDs.append(group.leftID); seen.formUnion([group.leftID, group.rightID])
+                if let groupID { rowGroups[group.leftID] = groupID }
             } else if let row = rows[tab.id] {
                 displayedRows.append(row); orderedIDs.append(tab.id); seen.insert(tab.id)
+                if let groupID { rowGroups[tab.id] = groupID }
             }
+        }
+        // A group's tabs follow its first, whatever lies between them.
+        for tab in listTabs {
+            if let group = groups.first(where: { $0.contains(tab.id) }) {
+                for member in listTabs where group.contains(member.id) { append(member, in: group.id) }
+            } else { append(tab, in: nil) }
         }
         unfilteredRows = displayedRows; unfilteredIDs = orderedIDs
         filterForSearch()
@@ -293,24 +343,31 @@ import RiseCore
         // into the gap while those below stay where they are, rather than all jumping.
         let clip = scroll.contentView, oldHeight = rowsHost.frame.height, oldOffset = clip.bounds.minY
         let atEnd = isScrolledToEnd
-        var y: CGFloat = 0; targetFrames = [:]
-        for row in displayedRows {
-            y += ((row as? SplitTabRow)?.rowHeight ?? (row as? TabRow)?.rowHeight ?? TabAppearance.height)+TabAppearance.spacing
-        }
-        let newHeight = max(y+8, scroll.bounds.height)
+        // Where each row is now, which a card coming in grows out from.
+        var shownFrames: [UUID: NSRect] = [:]
+        for (row, id) in zip(displayedRows, orderedIDs) where row.frame.width > 0 { shownFrames[id] = row.frame }
+        let steadyWidth = w == lastListWidth && !inLiveResize && !followsWidth
+        lastListWidth = w
+        if !steadyWidth { finishRowReshapes() }
+        targetFrames = [:]
+        let plan = planList(width: w)
+        let newHeight = max(plan.height+8, scroll.bounds.height)
         let offset = atEnd && newHeight < oldHeight ? max(0, min(oldOffset, newHeight-clip.bounds.height)) : oldOffset
         let scrollShift = animatesRows && window != nil && drag == nil ? offset-oldOffset : 0
-        y = 0
         for (index, row) in displayedRows.enumerated() {
-            let h: CGFloat = (row as? SplitTabRow)?.rowHeight ?? (row as? TabRow)?.rowHeight ?? TabAppearance.height
-            let target = NSRect(x: TabAppearance.inset, y: y, width: w-2*TabAppearance.inset, height: h)
+            let target = plan.rows[index]
             targetFrames[orderedIDs[index]] = target
             if drag?.view !== row && returningDrag?.view !== row {
-                TabListMotion.move(row, to: target, animated: animatesRows && row.frame.width > 0, shift: row.frame.width > 0 ? scrollShift : 0)
+                let opening = openingRows.contains(orderedIDs[index])
+                moveRow(row, to: target, animated: animatesRows && row.frame.width > 0 && !opening, reshaping: steadyWidth && window != nil,
+                        shift: row.frame.width > 0 && !opening ? scrollShift : 0)
             }
-            y += h+TabAppearance.spacing
         }
-        rowsHost.frame = NSRect(x: 0, y: 0, width: w, height: max(y+8, scroll.bounds.height))
+        openingRows = []
+        dropRowReshapes(keeping: displayedRows)
+        placeGroups(plan, from: shownFrames, animated: animatesRows && window != nil, reshaping: steadyWidth)
+        placeSelections(plan, from: shownFrames, animated: animatesRows && window != nil)
+        rowsHost.frame = NSRect(x: 0, y: 0, width: w, height: newHeight)
         leavingRows.frame = rowsHost.bounds
         if offset != oldOffset {
             clip.scroll(to: NSPoint(x: clip.bounds.minX, y: offset)); scroll.reflectScrolledClipView(clip)

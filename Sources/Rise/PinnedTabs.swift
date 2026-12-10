@@ -681,6 +681,8 @@ extension PinnedLayout {
     /// What a tab's hover card and menu point at: its tile or its row.
     func anchor(for id: UUID) -> NSView? {
         if let tile = pinnedView.tiles[tileSplitOwners[id] ?? id], tile.superview === pinnedView { return tile }
+        // A group's card hangs beside its header.
+        if let header = groupHeaders[id] { return header.superview != nil && !header.isHidden ? header : nil }
         guard let row = rows[id], row.superview != nil else { return nil }
         return row
     }
@@ -812,7 +814,7 @@ extension PinnedLayout {
         }
         // Back in the list at its top, under the pointer.
         orderedIDs.insert(drag.id, at: 0); displayedRows.insert(drag.view, at: 0)
-        onReorder?(orderedIDs)
+        onReorder?(tabOrder(orderedIDs))
         needsLayout = true; layoutSubtreeIfNeeded()
     }
     /// While a tile grows back into the row, it follows the row the drag places.

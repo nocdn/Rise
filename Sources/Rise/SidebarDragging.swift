@@ -2,7 +2,7 @@ import AppKit
 
 @MainActor extension SidebarView {
     func canonicalID(for row: NSView) -> UUID? {
-        (row as? TabRow)?.tabID ?? (row as? SplitTabRow)?.group.leftID
+        (row as? TabRow)?.tabID ?? (row as? SplitTabRow)?.group.leftID ?? (row as? TabGroupHeader)?.groupID
     }
     func displayedRow(for id: UUID) -> NSView? {
         displayedRows.first { ($0 as? TabRow)?.tabID == id || ($0 as? SplitTabRow)?.group.contains(id) == true }
@@ -11,6 +11,9 @@ import AppKit
         // A filtered list is no order to drag in.
         guard drag == nil, !isSearchingTabs, let row = displayedRow(for: id), let canonical = canonicalID(for: row) else { return }
         finishReturningTab()
+        // A drag moves the one tab: the selection goes, and the row stops narrowing or widening where it is.
+        shiftSelectedIDs = []
+        rowReshapes[ObjectIdentifier(row)] = nil
         // Continue from a row's visible position if it was still settling.
         if let layer = row.layer, let position = layer.presentation()?.position {
             var frame = row.frame; frame.origin.y = position.y-layer.anchorPoint.y*row.bounds.height
@@ -19,6 +22,7 @@ import AppKit
         row.layer?.removeAnimation(forKey: TabListMotion.movementKey)
         let point = rowsHost.convert(event.locationInWindow, from: nil)
         let drag = SidebarDrag(view: row, id: canonical, order: orderedIDs, startPoint: point, event: event)
+        drag.startGroup = rowGroups[canonical]
         self.drag = drag
         let fraction = row.convert(row.bounds, to: self).midY / max(1, bounds.height)
         let fill = TabAppearance.dragFill(newTab.theme, sidebarFraction: fraction)
@@ -58,8 +62,10 @@ import AppKit
                                                width: drag.view.bounds.width, height: drag.view.bounds.height), spring: springs)
             return
         }
-        var frame = NSRect(origin: .zero, size: drag.view.bounds.size)
-        frame.origin.x = TabAppearance.inset + TabDragMotion.resistedOffset(pull)
+        // As wide as its place, which is narrower in a group's card.
+        let slot = targetFrames[drag.id]
+        var frame = NSRect(origin: .zero, size: NSSize(width: slot?.width ?? drag.view.bounds.width, height: drag.view.bounds.height))
+        frame.origin.x = (slot?.minX ?? TabAppearance.inset) + TabDragMotion.resistedOffset(pull)
         let minimum = max(0,scroll.contentView.bounds.minY)
         let maximum = max(minimum,min(maxY,scroll.contentView.bounds.maxY-frame.height))
         frame.origin.y = min(max(minimum, slotY),maximum)
@@ -81,12 +87,23 @@ import AppKit
             layoutDragSlots(); crossingClick(); crossed = true
         }
         if crossed {
-            onReorder?(orderedIDs)
+            onReorder?(tabOrder(orderedIDs))
             // Different row heights can change the last slot after crossing.
             // Keep the held row inside its new range without changing its size.
             if verticalPull == 0 {
                 frame.origin.y = min(frame.minY, targetFrames.values.map(\.minY).max() ?? frame.minY)
                 placeDraggedTab(drag, frame: frame)
+            }
+        }
+        // Over a group's edge, it joins the group or leaves it, and the card makes room or closes up.
+        let group = dragGroup(for: drag, heldAt: frame)
+        if group != rowGroups[drag.id] {
+            rowGroups[drag.id] = group; onTabGroupChanged?(drag.id, group)
+            layoutDragSlots()
+            if let slot = targetFrames[drag.id], verticalPull == 0 {
+                frame.origin.x = slot.minX + TabDragMotion.resistedOffset(pull); frame.size.width = slot.width
+                roundDraggedTab(drag, at: slot.minX)
+                placeDraggedTab(drag, frame: frame, spring: true)
             }
         }
         if distance >= TabDragMotion.releaseDistance, drag.overlay != nil {
@@ -105,8 +122,14 @@ import AppKit
         var frame = drag.view.convert(drag.view.bounds, to: overlay)
         frame.size = drag.view.bounds.size
         overlay.shadowView.frame = frame
+        overlay.shadowView.cornerRadius = drag.view.layer?.cornerRadius ?? TabAppearance.radius
         overlay.addSubview(drag.view); drag.view.frame = frame
         drag.overlay = overlay
+    }
+    /// Into a group's card or out of one, a held tab's corners and its shadow's follow its place.
+    private func roundDraggedTab(_ drag: SidebarDrag, at x: CGFloat) {
+        roundRow(drag.view, at: x)
+        if let shadow = drag.overlay?.shadowView { shadow.cornerRadius = drag.view.layer?.cornerRadius ?? TabAppearance.radius }
     }
     private func placeDraggedTab(_ drag: SidebarDrag, frame: NSRect, spring: Bool = false) {
         var target = drag.overlay.map { rowsHost.convert(frame, to: $0) } ?? frame
@@ -135,7 +158,8 @@ import AppKit
             let order = drag.originalOrder.filter { byID[$0] != nil }
             orderedIDs = order + orderedIDs.filter { !order.contains($0) }
             displayedRows = orderedIDs.compactMap { byID[$0] }
-            onReorder?(orderedIDs)
+            onReorder?(tabOrder(orderedIDs))
+            if drag.startGroup != rowGroups[drag.id] { onTabGroupChanged?(drag.id, drag.startGroup) }
         }
         layoutDragSlots()
         if drag.overlay != nil, let target = targetFrames[drag.id], displayedRows.contains(where: { $0 === drag.view }) {
@@ -207,6 +231,7 @@ import AppKit
         if let pair = view as? SplitTabRow { pair.left.refreshHover(at: location); pair.right.refreshHover(at: location) }
     }
     func cancelTabInteractions() {
+        finishRowReshapes()
         endTabDrag(cancelled: true)
         endPinnedDrag(cancelled: true)
         finishReturningTab()
