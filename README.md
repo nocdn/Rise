@@ -14,6 +14,16 @@ Get the latest version from [Releases](https://github.com/nocdn/Rise/releases).
 
 Rise needs macOS 14 or later on a Mac with Apple silicon.
 
+## iPhone
+
+Rise for iPhone is in a public beta on TestFlight: [join the beta](https://testflight.apple.com/join/3ZMTjMCB).
+
+1. Install [TestFlight](https://apps.apple.com/app/testflight/id899247664) from the App Store.
+2. Open the [beta invitation](https://testflight.apple.com/join/3ZMTjMCB) on your iPhone.
+3. Tap Accept, then Install.
+
+Rise for iPhone needs iOS 17 or later. Its tabs stay in sync with Rise on your Mac through iCloud.
+
 ## Build from source
 
 You only need this if you want to change Rise. To use Rise, [download it](#download).
