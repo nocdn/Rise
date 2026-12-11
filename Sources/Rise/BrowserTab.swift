@@ -190,13 +190,14 @@ import RiseCore
         guard !value.isEmpty else { return }
         customTitle = value; title = value; onChange?()
     }
-    /// Puts a real page where the stand-in is, in its place among its siblings and at its frame, as
-    /// a Peek's card or the page area holds it, before it loads anything.
-    func wake() {
-        guard let dormant = page as? DormantPage else { return }
-        let next = Self.makePage(isPrivate: isPrivate)
-        dormant.onChange = nil; dormant.onLoad = nil
-        let view = dormant.view
+    /// Puts a real page where the stand-in is, before it loads anything.
+    func wake() { if page is DormantPage { replacePage(with: Self.makePage(isPrivate: isPrivate)) } }
+    /// Puts `next` where the tab's page is, in its place among its siblings and at its frame, as a
+    /// Peek's card or the page area holds it.
+    private func replacePage(with next: WebPage) {
+        let old = page
+        old.onChange = nil; (old as? DormantPage)?.onLoad = nil
+        let view = old.view
         if let superview = view.superview {
             let focused = view.window?.firstResponder === view
             next.view.frame = view.frame; next.view.autoresizingMask = view.autoresizingMask
@@ -204,14 +205,17 @@ import RiseCore
             if focused { next.view.window?.makeFirstResponder(next.view) }
         }
         page = next
-        // Under a Peek, it stays out of the pointer's way as the stand-in was.
-        page.isCovered = dormant.isCovered
+        // Under a Peek, it stays out of the pointer's way as the one before was.
+        page.isCovered = old.isCovered
         if isAudioMuted { page.setAudioMuted(true) }
         observePage()
         onWake?()
     }
     func load(_ url: URL) {
-        wake()
+        // Rise draws some of its own pages itself, with no engine page (`ComponentsPage`).
+        if RisePages.isNative(url) { if !(page is ComponentsPage), let native = RisePages.nativePage(for: url) { replacePage(with: native) } }
+        else if page is ComponentsPage { replacePage(with: Self.makePage(isPrivate: isPrivate)) }
+        else { wake() }
         hasAttemptedNavigation = true
         requestedURL = url
         if AddressResolver.isLocal(url) { developer = true }

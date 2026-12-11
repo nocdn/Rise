@@ -55,7 +55,8 @@ import AppKit
         if plainBarTabID == nil { navBar.setColor(theme.page, animated: false) }
         var pages: [(bar: PlainNavBar, tab: BrowserTab)] = []
         for (bar, tab) in allPageBarTabs {
-            if tab.url != nil, tab.page is ChromiumPage { pages.append((bar, tab)) } else { bar.setColor(theme.page, animated: true) }
+            if tab.url != nil, tab.page is ChromiumPage { pages.append((bar, tab)) }
+            else { bar.setColor(((tab.page as? ComponentsPage)?.gallery.theme ?? theme).page, animated: true) }
         }
         guard !pages.isEmpty else { return }
         plainBarSampling = true

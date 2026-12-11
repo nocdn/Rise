@@ -64,7 +64,7 @@ import AppKit
     }
     func setMinimizeMode(_ minimize: Bool) { closeControl.setMinimizeMode(minimize) }
     func hideHoverHints() { closeControl.hideHoverHint(); returnControl.hideHoverHint() }
-    private func setControlsVisible(_ visible: Bool) {
+    func setControlsVisible(_ visible: Bool) {
         guard visible != controlsVisible else { return }
         controlsVisible = visible
         if !visible { hideHoverHints() }

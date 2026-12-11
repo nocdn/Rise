@@ -1043,7 +1043,7 @@ import RiseCore
     /// A background tab loads in the list without taking over the page, as ⌘-clicked links do.
     /// Given an `opener`, it goes right above that tab (or its split pair), so the two stay together.
     @discardableResult func addTab(url: URL? = nil, background: Bool = false, opener: UUID? = nil, page: WebPage? = nil) -> BrowserTab {
-        let tab = configure(BrowserTab(page: page, isPrivate: isPrivate))
+        let tab = configure(BrowserTab(page: page ?? url.flatMap(RisePages.nativePage), isPrivate: isPrivate))
         tab.openedFrom = opener
         tabs.insert(tab, at: newTabIndex(opener: opener))
         joinOpenersGroup(tab, opener: opener)
@@ -1186,7 +1186,8 @@ import RiseCore
         // Resolve again at activation time: an open tab may have navigated or
         // closed since the result was built. Never create an exact duplicate.
         if let existing = openTab(for: url) { select(existing.id); return }
-        if paletteCreatesTab || commandTab == nil { addTab(url: url) }
+        // A page Rise draws has no history to go back through, so it doesn't take another page's tab.
+        if paletteCreatesTab || commandTab == nil || RisePages.isNative(url) { addTab(url: url) }
         else if let peek = peekTab { peek.load(url) }
         else { errorWebView = nil; selectedTab?.load(url) }
     }

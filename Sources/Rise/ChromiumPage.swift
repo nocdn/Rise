@@ -18,6 +18,11 @@ enum RiseProfile {
 enum RisePages {
     static let hosts: Set<String> = ["settings", "extensions", "flags"]
     static let settings = URL(string: "rise://settings")!
+    /// Every piece of Rise's interface on one page, which Rise draws itself: the app's own views.
+    static let components = URL(string: "rise://components")!
+    /// The page Rise draws for an address, rather than its engine; nil for any other.
+    @MainActor static func nativePage(for url: URL) -> WebPage? { isNative(url) ? ComponentsPage() : nil }
+    static func isNative(_ url: URL) -> Bool { url.scheme?.lowercased() == "rise" && url.host?.lowercased() == components.host }
     /// The Chrome page to load for a Rise address. Settings open on their first section Rise shows,
     /// as Chrome's first, You and Google, isn't one.
     static func page(for url: URL) -> URL {

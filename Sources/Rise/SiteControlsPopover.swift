@@ -323,11 +323,11 @@ final class SiteOptionRow: NSButton {
     private(set) var layoutKey: [String] = []
     private(set) var quickActions: [NSButton] = []
     private(set) var extensionsButton: PopoverActionButton!
-    init(browser: BrowserController) { self.browser = browser; super.init(nibName: nil, bundle: nil) }
+    private let theme: RiseTheme
+    init(browser: BrowserController, theme: RiseTheme? = nil) { self.browser = browser; self.theme = theme ?? browser.theme; super.init(nibName: nil, bundle: nil) }
     required init?(coder: NSCoder) { fatalError() }
     override func loadView() {
         guard let browser else { view = NSView(); return }
-        let theme = browser.theme
         let scale = SiteControlsLayout.scale
         view = PopoverContentView(frame: NSRect(x: 0, y: 0, width: 240, height: 440))
         let actions: [(String, String, () -> Void)] = [
