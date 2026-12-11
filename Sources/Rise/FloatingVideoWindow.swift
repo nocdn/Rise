@@ -129,9 +129,8 @@ struct FloatingVideoScrollInput {
         surface.wantsLayer = true
         surface.layer?.cornerRadius = 16; surface.layer?.cornerCurve = .continuous
         surface.layer?.masksToBounds = true; surface.layer?.backgroundColor = NSColor.black.cgColor
-        content.layer?.shadowColor = NSColor.black.cgColor
-        content.layer?.shadowOpacity = 0.20; content.layer?.shadowRadius = 12
-        content.layer?.shadowOffset = CGSize(width: 0, height: -3)
+        // This view isn't flipped.
+        StyleSet.follow(content) { $0.layer?.cast(Lift.floating(dark: false, CastShadow(0.2, blur: 24, y: 3)), flipped: false) }
         content.layer?.shadowPath = CGPath(roundedRect: surface.frame, cornerWidth: 16, cornerHeight: 16, transform: nil)
         content.addSubview(surface)
         videoHost.setAccessibilityHidden(true)

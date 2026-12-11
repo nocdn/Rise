@@ -10,7 +10,7 @@ import RiseCore
         linkPasteboard.clearContents()
         guard linkPasteboard.setString(url.absoluteString, forType: .string) else { return }
         selectedBar.copyButton.showCopied()
-        siteInfoPopover.close(); siteControlsPopover.close(); permissionCoordinator.cancel(); hidePalette()
+        siteInfoPopover.close(); permissionCoordinator.cancel(); hidePalette()
         selectedBar.showCopied()
     }
     /// The address's menu, on a right-click: copying it, alone or as a Markdown link, and saying
@@ -54,7 +54,7 @@ import RiseCore
         let address = url.absoluteString.replacingOccurrences(of: "(", with: "%28").replacingOccurrences(of: ")", with: "%29")
         linkPasteboard.clearContents()
         guard linkPasteboard.setString("[\(title)](\(address))", forType: .string) else { return }
-        siteInfoPopover.close(); siteControlsPopover.close(); hidePalette()
+        siteInfoPopover.close(); hidePalette()
         selectedBar.showNotice("Copied Markdown Link", image: BarNotice.linkImage)
     }
     static let copiesConversionUnitsKey = "copiesConversionUnits"

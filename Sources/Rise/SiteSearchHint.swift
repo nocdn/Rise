@@ -4,7 +4,8 @@ import AppKit
 /// After Tab, "Search" and the keycap fade, and the site's name takes its colour and springs over
 /// to the end, where the keycap was; Escape puts it all back.
 @MainActor final class SiteSearchHint: FlippedView {
-    static let gap: CGFloat = 8, keyHeight: CGFloat = 20, keyPadding: CGFloat = 6, keySize: CGFloat = 11, keyRadius: CGFloat = 5
+    static let gap: CGFloat = 8, keyHeight: CGFloat = 20, keyPadding: CGFloat = 6, keySize: CGFloat = 11
+    static var keyRadius: CGFloat { Corner.small(5) }
     /// The keycap's type and fill, which a calculation's Copy pill shares.
     static let keyFont = NSFont.systemFont(ofSize: keySize, weight: .medium)
     static func keyFill(_ theme: RiseTheme) -> NSColor { theme.text.withAlphaComponent(theme.isDark ? 0.13 : 0.08) }
@@ -32,7 +33,8 @@ import AppKit
             layer?.addSublayer(text)
         }
         searchText.string = "Search "
-        key.cornerRadius = Self.keyRadius; key.cornerCurve = .continuous
+        key.cornerCurve = .continuous
+        StyleSet.follow(key) { $0.cornerRadius = Self.keyRadius }
         keyText.string = "Tab"; keyText.alignmentMode = .center
         keyText.font = keyFont; keyText.fontSize = Self.keySize
         key.addSublayer(keyText); layer?.addSublayer(key)

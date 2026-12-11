@@ -333,11 +333,10 @@ import RiseChromium
             check(browser.extensionPopup == nil && !browser.root.subviews.contains { $0 is ExtensionPopupCard },
                   "Clicking \(place) doesn't open it again, and leaves no card behind")
         }
-        browser.siteMenu()
-        _ = await waitUntil("The site controls open") { self.browser.siteControlsPopover.isShown }
-        let listed = browser.siteControlsPopover.contentViewController?.view.subviews.compactMap { ($0 as? NSButton)?.toolTip } ?? []
+        let extensions = browser.makeSiteControlsMenu().item(withTitle: "Extensions")?.submenu
+        let listed = extensions?.items.map(\.title) ?? []
         check(listed.contains("Rise Test Extension"), "The site controls list it: \(listed)")
-        browser.siteControlsPopover.close()
+        check(extensions?.item(withTitle: "Pinned")?.submenu?.item(withTitle: "Rise Test Extension") != nil, "And whether it's pinned")
         // Pinned, its own request opens the popup under its button, as clicking it does.
         if let button = browser.navBar.extensionButtons.first(where: { $0.extensionID == id }) {
             _ = await ask(["cmd": "popup"], in: second.page)

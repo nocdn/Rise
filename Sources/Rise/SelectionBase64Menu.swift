@@ -9,6 +9,18 @@ import RiseCore
         return image
     }()
 
+    /// The same beside Share's and AirDrop's icons, as large as they are, on AirDrop's canvas.
+    static let encodeLinkIcon: NSImage = {
+        let side: CGFloat = 15, drawn: CGFloat = 18.5
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
+            base64Icon.draw(in: NSRect(x: (side-drawn)/2, y: (side-drawn)/2, width: drawn, height: drawn))
+            return true
+        }
+        image.isTemplate = true
+        image.alignmentRect = AirDropMenuItem.icon.alignmentRect
+        return image
+    }()
+
     func base64DecodeItem(for selection: String) -> NSMenuItem? {
         guard let decoded = SelectionBase64.decode(selection) else { return nil }
         let item = NSMenuItem(title: "Decode Base64", action: nil, keyEquivalent: "")
@@ -23,9 +35,9 @@ import RiseCore
         return item
     }
 
-    /// Encode: the selection as Base64, copied, or as a QR code in a card grown out of it, or out
-    /// of `point` in the page, where its menu opened, if the page can't say where it is.
-    func base64EncodeItem(for selection: String, in page: WebPage? = nil, at point: NSPoint? = nil) -> NSMenuItem? {
+    /// Encode: the selection, or a link, as Base64, copied, or as a QR code in a card grown out of
+    /// it, or out of `point` in the page, where its menu opened, if the page can't say where it is.
+    func base64EncodeItem(for selection: String, in page: WebPage? = nil, at point: NSPoint? = nil, ofLink: Bool = false) -> NSMenuItem? {
         let encoded = SelectionBase64.encode(selection), payload = SelectionQRCode.payload(selection)
         guard encoded != nil || payload != nil else { return nil }
         let item = NSMenuItem(title: "Encode", action: nil, keyEquivalent: "")
@@ -35,7 +47,7 @@ import RiseCore
             submenu.addItem(menuItem("Base64") { [weak self] in self?.copyBase64Value(encoded, message: SelectionBase64.encodedMessage) })
         }
         if let payload {
-            let qr = menuItem(SelectionQRCode.title) { [weak self, weak page] in self?.showQRCode(payload, from: page, at: point) }
+            let qr = menuItem(SelectionQRCode.title) { [weak self, weak page] in self?.showQRCode(payload, from: page, at: point, ofLink: ofLink) }
             qr.image = Self.qrCodeIcon
             submenu.addItem(qr)
         }

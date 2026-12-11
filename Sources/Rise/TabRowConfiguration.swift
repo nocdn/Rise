@@ -74,17 +74,18 @@ import RiseCore
     }
 }
 
-/// What a tab in developer mode shows: its site and port under its title, and the yellow and
-/// black border while it's chosen. Each is on unless turned off in rise://settings.
+/// What a tab in developer mode shows: its site and port under its title, unless turned off in
+/// rise://settings; and, turned on there, a yellow and black border while it's chosen.
 struct DeveloperTabLook: Equatable {
-    var address = true, border = true
+    var address = true, border = false
 }
 
 @MainActor extension BrowserController {
     static let developerTabAddressKey = "Rise.DeveloperTabAddress", developerTabBorderKey = "Rise.DeveloperTabBorder"
     var developerTabLook: DeveloperTabLook {
-        func on(_ key: String) -> Bool { preferences.object(forKey: key) as? Bool ?? true }
-        return DeveloperTabLook(address: on(Self.developerTabAddressKey), border: on(Self.developerTabBorderKey))
+        let usual = DeveloperTabLook()
+        func on(_ key: String, _ usual: Bool) -> Bool { preferences.object(forKey: key) as? Bool ?? usual }
+        return DeveloperTabLook(address: on(Self.developerTabAddressKey, usual.address), border: on(Self.developerTabBorderKey, usual.border))
     }
     func setDeveloperTabLook(_ value: Bool, forKey key: String) {
         preferences.set(value, forKey: key)

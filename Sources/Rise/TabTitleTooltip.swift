@@ -14,7 +14,7 @@ import AppKit
     let actionHighlight = Surface(radius: FindBar.radius-TabTitleTooltip.highlightInset)
     let actionCaption = TorphLabel()
     var reservedHint: String?
-    private let panel = Surface(radius: FindBar.radius)
+    private let panel = CardPanel()
     private let button = TooltipActionButton()
     /// The tab's frame in the superview, and the card's left edge.
     private var anchor = NSRect.zero, left: CGFloat = 0, pinned = false
@@ -32,10 +32,6 @@ import AppKit
     override init(frame: NSRect) {
         super.init(frame: frame)
         isHidden = true; wantsLayer = true; clipsToBounds = false; layer?.masksToBounds = false
-        panel.layer?.cornerCurve = .continuous; panel.layer?.borderWidth = 0.5
-        panel.layer?.shadowColor = NSColor.black.cgColor; panel.layer?.shadowOpacity = 0.12
-        panel.layer?.shadowRadius = 10; panel.layer?.shadowOffset = NSSize(width: 0, height: -3)
-        panel.clipsToBounds = false
         titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
         titleLabel.lineBreakMode = .byWordWrapping
         titleLabel.maximumNumberOfLines = 0
@@ -123,9 +119,7 @@ import AppKit
         }
         panel.frame = bounds
         panel.fill = theme.isDark ? theme.popup : TabAppearance.selectedFill(theme)
-        KeroLitEdge.apply(to: panel, theme: theme)
-        // A dark page swallows a light shadow; it needs more weight to read at all.
-        panel.layer?.shadowOpacity = theme.isDark ? 0.45 : 0.12
+        panel.applyTheme(theme)
         panel.layer?.shadowPath = PageOutline.path(in: panel.bounds, radius: FindBar.radius, continuous: true)
         CATransaction.commit()
     }

@@ -19,6 +19,8 @@ let package = Package(name: "Rise", platforms: [.macOS(.v14)], products: [.execu
     .executableTarget(name: "Rise", dependencies: ["RiseCore", "RiseChromium", .product(name: "Sparkle", package: "Sparkle")],
                       resources: [.copy("Resources/SelectionBase64.svg"), .copy("Resources/VerificationTicket.svg"), .copy("Resources/WordNetSynonyms.tsv")]),
     .testTarget(name: "RiseCoreTests", dependencies: ["RiseCore"], resources: [.copy("Resources")]),
+    // Keeps the tests' windows off the screen of whoever's at the Mac; the live checks link it too.
+    .target(name: "Offstage", path: "Tests/Offstage"),
     // Run with scripts/test.sh, which finds the engine's framework for them; they don't start it.
-    .testTarget(name: "RiseTests", dependencies: ["Rise", "RiseCore"], resources: [.copy("Resources")]),
+    .testTarget(name: "RiseTests", dependencies: ["Rise", "RiseCore", "Offstage"], resources: [.copy("Resources")]),
 ])

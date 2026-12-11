@@ -109,7 +109,7 @@ import RiseCore
         Component("Page bar button", "SidebarHoverButton") { kit in
             kit.button(28, 28) {
                 let button = SidebarHoverButton(symbol: "slider.horizontal.3", size: 14, title: "Site controls", action: {})
-                button.image = TablerIcon.image(TablerIcon.adjustments, size: 16, description: "Site controls")
+                button.image = PlainNavBar.siteControlsImage
                 button.allowsInteraction = true; button.setHoverHint("Site controls")
                 button.contentTintColor = kit.ink.strong; button.hoverColor = kit.ink.hover
                 return button
@@ -166,9 +166,7 @@ import RiseCore
             }
         },
         Component("Popover button", "PopoverActionButton", on: .popover) { kit in
-            kit.button(50, 33) { PopoverActionButton(symbol: "camera", size: 17, scale: SiteControlsLayout.scale, title: "Capture", theme: kit.theme, action: {}) }
-                + [kit.one(PopoverActionButton(label: "JPEG", scale: SiteControlsLayout.scale, title: "JPEG", theme: kit.theme, action: {}), 50, 33, "Word"),
-                   kit.one(AdBlockButton(isBlocking: true, size: 17, scale: SiteControlsLayout.scale, theme: kit.theme), 50, 33, "Ad blocking")]
+            kit.button(50, 33) { PopoverActionButton(label: "JPEG", scale: CaptureChoicesView.scale, title: "JPEG", theme: kit.theme, action: {}) }
         },
         Component("New Tab row", "NewTabButton", on: .sidebar) { kit in
             let button = NewTabButton(); button.theme = kit.theme
@@ -290,13 +288,12 @@ import RiseCore
             // Drawn with the floating sidebar's own measurements: there's one sidebar, and it's in use.
             let dark = kit.theme.isDark, shadow = SidebarShadowView(), face = Surface(color: kit.theme.background, radius: SidebarFloatAppearance.radius)
             face.layer?.cornerCurve = .continuous; face.layer?.borderWidth = 0.5
-            face.layer?.borderColor = (dark ? NSColor.white : .black).withAlphaComponent(dark ? 0.1 : 0.08).cgColor
+            face.layer?.borderColor = SidebarFloatAppearance.border(dark: dark).cgColor
             let box = FlippedView(); box.wantsLayer = true; box.layer?.masksToBounds = false
             for view in [shadow, face] as [NSView] { view.frame = NSRect(x: 0, y: 0, width: 200, height: 150); box.addSubview(view) }
             shadow.wantsLayer = true
             if let layer = shadow.layer {
-                layer.masksToBounds = false; layer.shadowColor = NSColor.black.cgColor; layer.shadowOffset = NSSize(width: 2, height: -1)
-                layer.shadowRadius = SidebarFloatAppearance.shadowRadius; layer.shadowOpacity = SidebarFloatAppearance.shadowOpacity*(dark ? 2 : 1)
+                layer.masksToBounds = false; SidebarFloatAppearance.castShadow(from: shadow, dark: dark)
                 layer.shadowPath = PageOutline.path(in: shadow.bounds, radius: SidebarFloatAppearance.radius, continuous: true)
             }
             return [kit.one(box, 200, 150)]
@@ -372,7 +369,7 @@ import RiseCore
             hint.configure(site: "Hacker News", color: NSColor(hex: 0xFF6600), theme: kit.theme)
             return [kit.one(hint, hint.preferredWidth, 22)]
         },
-        Component("Colour swatch", "CalculationSwatch") { kit in
+        Component("Colour swatch", "CalculationSwatch", counts: false) { kit in
             [(76, 141, 246), (245, 245, 245), (20, 20, 24)].map { red, green, blue in
                 let swatch = CalculationSwatch()
                 swatch.show(AddressCalculation.Color(red: red, green: green, blue: blue), on: CenteredPaletteStyle.background(kit.theme))
@@ -476,21 +473,6 @@ import RiseCore
     // MARK: macOS popovers
 
     static let popovers = ComponentSection(title: "Popovers", components: [
-        Component("Site controls", "SiteControlsController", on: .popover) { kit in
-            guard let browser = kit.browser else { return [] }
-            return [ComponentPose(view: kit.keep(SiteControlsController(browser: browser, theme: kit.theme)).view)]
-        },
-        Component("Site permission", "SiteOptionRow", on: .popover) { kit in
-            [(SiteCapability.camera, SitePermission.allow), (.microphone, .block)].map { capability, permission in
-                let row = SiteOptionRow(title: capability.title, subtitle: "Access for this site", image: SiteOptionRow.icon(capability.tablerIcon), accessory: .value(permission.subtitle), theme: kit.theme, action: {})
-                return kit.one(row, 218, SiteOptionRow.height)
-            }
-        },
-        Component("Site action", "SiteSettingRow", on: .popover) { kit in
-            [true, false].map { active in
-                kit.one(SiteSettingRow(title: "Add to Rise", subtitle: "From the Chrome Web Store", symbol: "plus", active: active, theme: kit.theme, action: {}), 216, 43, active ? "On" : "Off")
-            }
-        },
         Component("Downloads", "DownloadsController", on: .popover) { kit in
             let files = ["Zermatt map.pdf", "Lake at dawn.jpg"].map { kit.folder.appendingPathComponent($0) }
             files.forEach { try? Data(count: 2_400_000).write(to: $0) }

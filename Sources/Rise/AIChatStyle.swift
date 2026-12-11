@@ -15,7 +15,8 @@ enum AIChatStyle {
     /// From the header's bottom to the first message.
     static let contentTop: CGFloat = 15
     static let fontSize: CGFloat = 15, lineHeight: CGFloat = 25, paragraphSpacing: CGFloat = 14
-    static let bubbleRadius: CGFloat = 17, bubblePadding = NSSize(width: 16, height: 10.75)
+    static var bubbleRadius: CGFloat { Corner.panel(17) }
+    static let bubblePadding = NSSize(width: 16, height: 10.75)
     static let bubbleFontSize: CGFloat = 15, bubbleLineHeight: CGFloat = 22
     static let inputFontSize: CGFloat = 16, inputLineHeight: CGFloat = 24
     /// The caret in the composer, centred on its 24 pt line as Dia's is.
@@ -23,7 +24,8 @@ enum AIChatStyle {
     /// A question's bubble is at most this much of the composer's width.
     static let bubbleWidthFraction: CGFloat = 0.75
     static let chipSize = NSSize(width: 184, height: 54), chipRadius: CGFloat = 12, chipGap: CGFloat = 12
-    static let tileSize = NSSize(width: 30.5, height: 38), tileInset = NSSize(width: 8, height: 8), tileRadius: CGFloat = 6
+    static let tileSize = NSSize(width: 30.5, height: 38), tileInset = NSSize(width: 8, height: 8)
+    static var tileRadius: CGFloat { Corner.small(6) }
     /// From a question's bubble to "Thinking…" under it, from that to the answer, and from the
     /// answer's last line to its actions.
     static let thoughtGap: CGFloat = 44, answerGap: CGFloat = 12, actionsGap: CGFloat = 12
@@ -34,7 +36,8 @@ enum AIChatStyle {
     /// Room kept between the end of the answer coming in and the composer, and between the
     /// scroller's end and the composer.
     static let followRoom: CGFloat = 24, scrollerGap: CGFloat = 6
-    static let composerInset: CGFloat = 8, composerRadius: CGFloat = 18
+    static let composerInset: CGFloat = 8
+    static var composerRadius: CGFloat { Corner.panel(18) }
     /// One row with the buttons beside the text, or the text over a row of buttons.
     static let compactHeight: CGFloat = 60, expandedHeight: CGFloat = 100
     /// The middle of the text's first line, and of the buttons' row from the bottom.
@@ -85,8 +88,8 @@ struct AIChatColors: Equatable {
             panel = NSColor(hex: 0x1E1E1E); text = NSColor(hex: 0xE4E4E4); muted = NSColor(hex: 0x8F8F8F)
             headerIcon = NSColor(hex: 0x9A9A9A); toolbarIcon = NSColor(hex: 0x767676); placeholder = NSColor(hex: 0x7C7C7C)
             bubble = NSColor(hex: 0x2E2E30); chip = NSColor.white.withAlphaComponent(0.07)
-            tile = NSColor(hex: 0x2A2A2A); tileBorder = NSColor.white.withAlphaComponent(0.08)
-            composer = NSColor(hex: 0x262626); composerBorder = NSColor.white.withAlphaComponent(0.09)
+            tile = NSColor(hex: 0x2A2A2A); tileBorder = Hairline.quiet(dark: true, .white.withAlphaComponent(0.08))
+            composer = NSColor(hex: 0x262626); composerBorder = Hairline.quiet(dark: true, .white.withAlphaComponent(0.09))
             sendOn = NSColor(hex: 0xEDEDED); sendOnIcon = NSColor(hex: 0x1A1A1A)
             sendOff = NSColor(hex: 0x333333); sendOffIcon = NSColor(hex: 0x6E6E6E)
             actionIcon = NSColor(hex: 0x6F6F6F); hairline = NSColor.white.withAlphaComponent(0.08)
@@ -97,8 +100,8 @@ struct AIChatColors: Equatable {
             panel = NSColor(hex: 0xFAFAFA); text = NSColor(hex: 0x252525); muted = NSColor(hex: 0x757575)
             headerIcon = NSColor(hex: 0x7C7C7C); toolbarIcon = NSColor(hex: 0xBCBCBC); placeholder = NSColor(hex: 0x989999)
             bubble = NSColor(hex: 0xF0F1F3); chip = NSColor.black.withAlphaComponent(0.05)
-            tile = NSColor(hex: 0xFCFCFC); tileBorder = NSColor(hex: 0xEBEBEB)
-            composer = NSColor(hex: 0xFEFFFF); composerBorder = NSColor(hex: 0xEBECEE)
+            tile = NSColor(hex: 0xFCFCFC); tileBorder = Hairline.quiet(dark: false, NSColor(hex: 0xEBEBEB))
+            composer = NSColor(hex: 0xFEFFFF); composerBorder = Hairline.quiet(dark: false, NSColor(hex: 0xEBECEE))
             sendOn = NSColor(hex: 0x262626); sendOnIcon = .white
             sendOff = NSColor(hex: 0xF2F3F3); sendOffIcon = NSColor(hex: 0xB3B4B4)
             actionIcon = NSColor(hex: 0xAEAEAE); hairline = NSColor(hex: 0xE4E4E4)

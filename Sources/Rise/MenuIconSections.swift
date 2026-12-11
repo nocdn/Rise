@@ -34,3 +34,15 @@ extension NSMenu {
         return false
     }
 }
+
+extension NSMenuItem {
+    /// Gives the item an icon that shows. macOS 27 hides menu items' images unless they ask to be
+    /// seen, as Share's own does. Only its SDK (Swift 6.4, Xcode 27) has the setting; older Xcodes
+    /// build without it.
+    func showIcon(_ icon: NSImage?) {
+        image = icon
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) { preferredImageVisibility = .visible }
+        #endif
+    }
+}

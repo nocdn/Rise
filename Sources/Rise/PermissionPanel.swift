@@ -38,7 +38,7 @@ final class PermissionChoiceButton: ChromeButton {
 @MainActor final class PermissionPanel: FlippedView {
     static let iconSize: CGFloat = 16, textX: CGFloat = 12+16+7, buttonsWidth: CGFloat = 2*26+1
     static let font = NSFont.systemFont(ofSize: 13)
-    let panel = Surface(radius: FindBar.radius)
+    let panel = CardPanel(isLit: false)
     private let content = FlippedView()
     private var stripes: DeveloperStripes!
     /// Asking for a developer mode page, it takes the page's bar's stripes, as Find's panel does,
@@ -79,9 +79,10 @@ final class PermissionChoiceButton: ChromeButton {
     init() {
         super.init(frame: .zero)
         wantsLayer = true; layer?.masksToBounds = true
-        layer?.cornerRadius = PageAppearance.radius; layer?.cornerCurve = .continuous
+        layer?.cornerCurve = .continuous
+        StyleSet.follow(self) { $0.layer?.cornerRadius = PageAppearance.radius }
         isHidden = true
-        stripes = FindBar.stylePanel(panel, content: content)
+        stripes = FindBar.stylePanel(content: content)
         icon.imageScaling = .scaleNone
         text.lineBreakMode = .byTruncatingTail; text.cell?.usesSingleLineMode = true
         // The toolbar's own hover hints, not the system's tooltip.

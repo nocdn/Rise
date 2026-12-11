@@ -9,14 +9,15 @@ import AppKit
     static let backgroundKey = "Rise.TabDragBackground"
     static let shadowInDuration: TimeInterval = 0.16
     static let shadowOutDuration: TimeInterval = 0.10
-    static let liftedShadowOpacity: Float = 0.08
-    static let detachedShadowOpacity: Float = 0.28
+    static var liftedShadowOpacity: Float { Float(Lift.raised(dark: false, CastShadow(0.08, blur: 24, y: 2)).opacity) }
+    static var detachedShadowOpacity: Float { Float(Lift.floating(dark: false, CastShadow(0.28, blur: 24, y: 2)).opacity) }
     static func showShadow(_ view: NSView) {
         guard let layer = view.layer else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         // Use AppKit's setter too, so it does not reapply default clipping to a shadow-bearing view.
         let shadow = NSShadow()
-        shadow.shadowColor = .black; shadow.shadowBlurRadius = 12; shadow.shadowOffset = NSSize(width: 0, height: 2)
+        let raised = Lift.raised(dark: false, CastShadow(1, blur: 24, y: 2))
+        shadow.shadowColor = .black; shadow.shadowBlurRadius = raised.blur/2; shadow.shadowOffset = NSSize(width: 0, height: raised.y)
         view.shadow = shadow
         layer.shadowOpacity = 0
         view.clipsToBounds = false

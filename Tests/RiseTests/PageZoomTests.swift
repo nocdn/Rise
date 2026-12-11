@@ -34,7 +34,6 @@ import XCTest
         XCTAssertEqual(bar.notice?.text, "Reset page zoom to 100%")
         XCTAssertEqual(bar.zoomButton.hoverHint?.text, "Reset page zoom to 100%")
         XCTAssertFalse(bar.showsZoom || bar.zoomButton.allowsInteraction)
-        XCTAssertFalse(browser.siteControlsPopover.isShown)
     }
 
     func testZoomIsRightOfCopyAndStaysVisibleOutsideTheAddressHoverArea() {

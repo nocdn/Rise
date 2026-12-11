@@ -151,7 +151,7 @@ A tab with a Peek shows the Peek's icon at the end of its row. Hover over that i
 ### Privacy, permissions and notifications
 
 - ⭐ **Private windows**: choose File → New Private Window, or press ⇧⌘N. A private window is dark with a hint of purple. Its cookies, history and site data are forgotten when the last private window closes. Right-click a link or a bookmark to open it in a private window.
-- ⭐ **Ad blocking**: Rise has uBlock Origin built in. Click the shield in the site controls to turn it off for a site.
+- ⭐ **Ad blocking**: Rise has uBlock Origin built in. Uncheck Block Ads and Trackers in the site controls to turn it off for a site.
 - **Cookie banners**: Rise closes cookie banners for you. Turn this off in View → Page Options.
 - **Site permissions**: Rise asks before a site can use your camera, microphone or location. Your answer stays for that site. Press ⌥⌘Return to allow or ⌥⌘⌫ to deny.
 - **Notifications**: allowed sites, such as Google Chat, show their notifications in Notification Centre.

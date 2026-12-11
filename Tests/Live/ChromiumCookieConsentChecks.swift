@@ -125,7 +125,7 @@ import RiseChromium
         browser.toggleCookieConsent()
         try await Task.sleep(for: .milliseconds(1700))
         report = await value("return window.fixtureReport()") as? [String: Any] ?? [:]
-        check(report["accepted"] as? Int == 1 && report["cookie"] as? Bool == true, "The popover toggle reloads and accepts when enabled")
+        check(report["accepted"] as? Int == 1 && report["cookie"] as? Bool == true, "Its menu item reloads and accepts when enabled")
         check(await value("return !window.__riseCookieConsent && !window.riseHandlers?.riseCookieConsent") as? Bool == true,
               "The page cannot access the isolated automation or bridge")
         try await consentWithoutUserActivation(simple)
@@ -181,16 +181,6 @@ import RiseChromium
         check(previewReport["accepted"] as? Int == 1 && previewReport["bannerConnected"] as? Bool == false,
               "Background Peek previews also dismiss consent")
         browser.discardPeekStandby()
-        for theme in [RiseTheme.neutral, .dark] {
-            browser.theme = theme
-            let controller = SiteControlsController(browser: browser)
-            let view = controller.view
-            view.appearance = theme.appearance; view.layoutSubtreeIfNeeded()
-            if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-                view.cacheDisplay(in: view.bounds, to: bitmap)
-                try bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("popover-\(theme.rawValue).png"))
-            }
-        }
         _ = await load(URL(string: "rise://settings/privacy")!)
         let settings = await value("return await riseSettings.rows('privacy')") as? [[String: Any]] ?? []
         check(settings.contains { $0["key"] as? String == "notificationPermission" }, "The notifications control is available in real rise://settings")

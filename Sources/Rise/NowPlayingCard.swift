@@ -14,7 +14,7 @@ import AppKit
     /// ends, the times' digits and the glyphs at either end of the row, as the X's at the top.
     static let padding: CGFloat = 10
     static let artworkSize: CGFloat = 32
-    static let artworkRadius: CGFloat = 3
+    static var artworkRadius: CGFloat { Corner.small(3) }
     static let collapsedHeight: CGFloat = artworkSize+2*padding
     /// Opened: the bar 12 pt under the artwork, the times under it, and the row, whose middle is
     /// the play button's half-height (7.25 pt of ink) and the padding up from the bottom.
@@ -78,10 +78,14 @@ import AppKit
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true; layer?.masksToBounds = false
-        base.cornerRadius = TabAppearance.radius; base.cornerCurve = .continuous
+        base.cornerCurve = .continuous
         layer?.addSublayer(base)
         content.wantsLayer = true
-        content.layer?.masksToBounds = true; content.layer?.cornerRadius = TabAppearance.radius; content.layer?.cornerCurve = .continuous
+        content.layer?.masksToBounds = true; content.layer?.cornerCurve = .continuous
+        StyleSet.follow(self) { card in
+            card.base.cornerRadius = TabAppearance.radius; card.content.layer?.cornerRadius = TabAppearance.radius
+            card.background.radius = TabAppearance.radius
+        }
         addSubview(background); addSubview(content)
         background.show(chosen: true, hovered: false, animated: false)
         titleField.font = .systemFont(ofSize: 12.5, weight: .medium)
@@ -111,7 +115,7 @@ import AppKit
         // A little lighter than the xmark's, nearer the row's outlines.
         closeControl.crossStrokeWidth = 1.4
         // The same rounded shade as the row's other buttons.
-        [playButton, backButton, forwardButton, audio].forEach { $0.layer?.cornerRadius = 7 }
+        [playButton, backButton, forwardButton, audio].forEach { $0.round(Corner.control(7)) }
         playButton.action = { [weak self] in
             guard let self else { return }
             // Shows the new state at once; the page's report confirms or corrects it.
@@ -347,7 +351,8 @@ import AppKit
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = NowPlayingCard.artworkRadius; layer?.cornerCurve = .continuous; layer?.masksToBounds = true
+        layer?.cornerCurve = .continuous; layer?.masksToBounds = true
+        StyleSet.follow(self) { $0.layer?.cornerRadius = NowPlayingCard.artworkRadius }
         image.contentsGravity = .resizeAspectFill; icon.contentsGravity = .resizeAspect
         layer?.addSublayer(icon); layer?.addSublayer(image)
     }

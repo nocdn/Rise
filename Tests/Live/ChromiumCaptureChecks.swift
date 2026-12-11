@@ -59,28 +59,25 @@ import RiseChromium
             let tab = browser.addTab(url: URL(string: "http://localhost:\(port)/tall.html")!)
             _ = await waitUntil(15) { tab.page.url?.lastPathComponent == "tall.html" && !tab.page.isLoading }
             try? await Task.sleep(for: .seconds(1))
-            // The popover, from the settings popover's camera: two equal buttons, JPEG and PDF;
-            // Escape closes only it.
-            browser.siteMenu()
-            _ = await waitUntil(3) { self.browser.siteControlsPopover.isShown }
-            try? await Task.sleep(for: .milliseconds(400))
-            let camera = (browser.siteControlsPopover.contentViewController as? SiteControlsController)?.quickActions.first { $0.toolTip == "Capture Whole Page" }
-            camera?.performClick(nil)
+            // The popover, from developer mode's camera: two equal buttons, JPEG and PDF; Escape
+            // closes it. The site controls have the same two in a submenu.
+            let choices = browser.makeSiteControlsMenu().item(withTitle: "Capture Whole Page")?.submenu?.items.map(\.title) ?? []
+            check(choices == ["JPEG", "PDF"], "The site controls offer both: \(choices)")
+            browser.devButtons[1].performClick(nil)
             _ = await waitUntil(3) { self.browser.capturePopover.isShown }
             let buttons = browser.capturePopover.contentViewController?.view.subviews.compactMap { $0 as? NSButton } ?? []
             check(browser.capturePopover.isShown && buttons.map(\.attributedTitle.string) == ["JPEG", "PDF"] && buttons[0].frame.size == buttons[1].frame.size,
                   "The camera button's popover has JPEG and PDF, the same size: \(buttons.map { "\($0.attributedTitle.string) \($0.frame.size)" })")
             try? await Task.sleep(for: .milliseconds(400))
             shot(browser.window, "capture-popover", region: true)
-            let settingsShown = browser.siteControlsPopover.isShown
             if let window = browser.capturePopover.contentViewController?.view.window,
                let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                           context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
                 NSApp.sendEvent(esc)
             }
             let closed = await waitUntil(2) { !self.browser.capturePopover.isShown }
-            check(closed && settingsShown && browser.siteControlsPopover.isShown, "Escape closes just the capture popover, not the settings one under it (settings shown \(browser.siteControlsPopover.isShown))")
-            browser.siteControlsPopover.close(); try? await Task.sleep(for: .milliseconds(300))
+            check(closed, "Escape closes the capture popover")
+            try? await Task.sleep(for: .milliseconds(300))
 
             // JPEG, saved and copied, told in the page bar.
             let pageHeight = (try? await tab.page.evaluate("return document.documentElement.scrollHeight", arguments: [:], in: nil, world: .page)) as? Double ?? 0
@@ -99,7 +96,9 @@ import RiseChromium
             try? await Task.sleep(for: .milliseconds(1000))
             check(browser.navBar.notice === notice, "It stays for two seconds")
             _ = await waitUntil(2) { self.browser.navBar.notice == nil }
-            check(browser.navBar.notice == nil && browser.navBar.text.alphaValue == 1, "Then the address comes back")
+            // A local page is in developer mode, with its own address field.
+            let bar = browser.navBar, address: NSView? = bar.showsDeveloperAddress ? bar.developerAddress : bar.text
+            check(bar.notice == nil && address?.alphaValue == 1, "Then the address comes back")
             try? await Task.sleep(for: .milliseconds(500))
 
             // PDF, one page, the page's size.

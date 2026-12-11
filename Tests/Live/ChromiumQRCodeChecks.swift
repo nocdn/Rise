@@ -124,6 +124,7 @@ import RiseCore
         <div class=card style="margin-top:150px"><p id=long>Doors open at six and the first talk starts at half past. Bring a laptop
         if you'd like to follow along, and something warm, as the hall is an old one and the heating is older still. There's
         coffee throughout.</p></div>
+        <p><a id=anchor href="https://example.com/linked?a=1">Its own page</a></p>
         <span id=corner style="position:fixed;right:6px;bottom:4px">a1b2c3</span>
         """.write(to: folder.appendingPathComponent("share.html"), atomically: true, encoding: .utf8)
         let url = URL(string: "http://localhost:\(port)/share.html")!
@@ -189,8 +190,11 @@ import RiseCore
         check(again.ghost.pageImage?.accessibilityDescription == "+44 20 7946 0000", "A phone number makes one too")
         let phone = try await place("phone", in: tab)
         check(abs(again.ghost.frame.midX-phone.midX) <= 1 && abs(again.ghost.frame.midY-phone.midY) <= 1, "Over the middle of it: \(again.ghost.frame), the number at \(phone)")
+        // macOS spends the first click on a window that isn't in front on bringing it there.
+        NSApp.activate(ignoringOtherApps: true); browser.window?.makeKeyAndOrderFront(nil)
+        let inFront = await waitUntil(2) { NSApp.isActive && self.browser.window?.isKeyWindow == true }
         click(at: NSPoint(x: 20, y: again.overlay.bounds.midY), in: again.overlay)
-        check(browser.qrCodeCard == nil, "A click outside the card closes it")
+        check(browser.qrCodeCard == nil, "A click outside the card closes it\(inFront ? "" : " (Rise's window wasn't in front)")")
         _ = await waitUntil(2) { again.overlay.superview == nil }
 
         // Several lines: over the middle of them all.
@@ -216,6 +220,18 @@ import RiseCore
         _ = await settled(pointed)
         check(pointed.origin == nil && abs(pointed.ghost.frame.midX-shown.x) <= 1 && abs(pointed.ghost.frame.midY-shown.y) <= 1, "Over where the menu opened, with no selection to find: \(pointed.ghost.frame), the menu at \(shown)")
         escape(); _ = await waitUntil(2) { pointed.overlay.superview == nil }
+
+        // A link's, from the link under its menu, whatever text is selected and wherever the pointer has gone.
+        _ = try await select("phone", in: tab)
+        let anchor = try await place("anchor", in: tab), middle = view.convert(NSPoint(x: anchor.midX, y: anchor.midY), from: browser.root)
+        let linked = browser.base64EncodeItem(for: "https://example.com/linked?a=1", in: tab.page, at: middle, ofLink: true)?.submenu?.items.last
+        (linked?.target as? MenuAction)?.invoke()
+        guard let ofLink = browser.qrCodeCard else { return check(false, "A link's opens one") }
+        _ = await settled(ofLink)
+        let grewFrom = browser.peekFrame(of: ofLink.origin) ?? .zero
+        check(ofLink.ghost.pageImage?.accessibilityDescription == "https://example.com/linked?a=1" && abs(grewFrom.midX-anchor.midX) <= 4 && abs(grewFrom.midY-anchor.midY) <= 4
+              && abs(ofLink.ghost.frame.midX-anchor.midX) <= 4, "A link's grows out of the link: \(grewFrom), the link at \(anchor), the card at \(ofLink.ghost.frame)")
+        escape(); _ = await waitUntil(2) { ofLink.overlay.superview == nil }
 
         // Switching tabs takes it away at once.
         guard let third = try await open("link", in: tab) else { return check(false, "It opens again") }

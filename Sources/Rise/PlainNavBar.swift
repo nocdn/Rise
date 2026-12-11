@@ -14,7 +14,8 @@ import RiseCore
         static let navigationCentres: [CGFloat] = [19.5, 52, 87, 119.5]
         /// Where the text's ink starts, 2 pt past its label's own edge.
         static let textX: CGFloat = 147, textInset: CGFloat = 2
-        static let fieldX: CGFloat = 139.5, fieldHeight: CGFloat = 28.5, fieldRadius: CGFloat = 6
+        static let fieldX: CGFloat = 139.5, fieldHeight: CGFloat = 28.5
+        static var fieldRadius: CGFloat { Corner.control(6) }
         /// The page's buttons, then the pinned extensions, in one row at the bar's end, 28 pt
         /// square: the last centred as far in from the bar's end as the sidebar button is from
         /// its start; the field ends this far before the first's centre.
@@ -343,12 +344,16 @@ import RiseCore
         needsLayout = true; updateFieldControls(animated: motion)
     }
 
+    /// Drawn at 14 with a 16-point icon's stroke, as it fills more of its box than the icons beside it.
+    static let siteControlsImage = TablerIcon.image(TablerIcon.settings, size: 14, strokeWidth: 4/3, description: "Site controls")
+    /// The same for developer mode's bar, the size and stroke of the symbols beside it there.
+    static let developerSiteControlsImage = TablerIcon.image(TablerIcon.settings, size: 17, strokeWidth: 1.2, description: "Site controls")
     init(copy: @escaping () -> Void, settings: @escaping () -> Void, zoom: @escaping () -> Void, permission: @escaping () -> Void = {},
          currency: @escaping () -> Void = {}) {
         copyButton = SidebarCopyButton(action: copy)
         settingsButton = SidebarHoverButton(symbol: "slider.horizontal.3", size: 14, title: "Site controls", action: settings)
         settingsButton.setHoverHint("Site controls")
-        settingsButton.image = TablerIcon.image(TablerIcon.adjustments, size: 16, description: "Site controls")
+        settingsButton.image = Self.siteControlsImage; settingsButton.actsOnPress = true
         zoomButton = SidebarHoverButton(symbol: "plus.magnifyingglass", size: 14, title: "Zoom", action: zoom)
         zoomButton.image = TablerIcon.image(TablerIcon.zoomIn, size: 16, description: "Zoom")
         zoomButton.setHoverHint("Reset page zoom to 100%")
@@ -358,7 +363,8 @@ import RiseCore
         currencyButton.image = TablerIcon.coinsImage(size: 16)
         super.init(frame: .zero)
         wantsLayer = true
-        field.cornerRadius = Metrics.fieldRadius; field.cornerCurve = .continuous; field.opacity = 0
+        StyleSet.follow(field) { $0.cornerRadius = Metrics.fieldRadius }
+        field.cornerCurve = .continuous; field.opacity = 0
         layer?.addSublayer(field); layer?.addSublayer(hairline); layer?.addSublayer(progressLine)
         progressLine.isHidden = true
         text.font = Metrics.font; text.lineBreakMode = .byTruncatingTail; text.cell?.usesSingleLineMode = true
@@ -818,7 +824,7 @@ import RiseCore
         didSet {
             guard holdsHover != oldValue else { return }
             settingsButton.holdsHover = holdsHover
-            // The pointer may have left while the popover covered the bar.
+            // The pointer may have left while the menu was open.
             if !holdsHover, let window {
                 let point = window.mouseLocationOutsideOfEventStream
                 pointerHovered = hoverArea(contains: convert(point, from: nil)) && isFrontmost(at: point)
@@ -889,6 +895,7 @@ import RiseCore
         get { words.dotted }
         set { words.dotted = newValue; needsLayout = true }
     }
+    static let cookieImage = TablerIcon.image(TablerIcon.cookie, size: 14, description: nil), clearedImage = TablerIcon.image(TablerIcon.bin, size: 14, description: nil)
     static let linkImage = TablerIcon.image(TablerIcon.linkCopied, size: 16, description: nil)
     static let copyImage = TablerIcon.image(TablerIcon.copy, size: 14, description: nil)
     /// The arrows of the full screen notices, drawn as heavy as the link.

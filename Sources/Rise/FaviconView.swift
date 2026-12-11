@@ -36,7 +36,7 @@ final class FaviconView: NSImageView {
         let scale = min(bounds.width, bounds.height) / 16
         let size = 14 * scale
         emptyPlaceholder.frame = NSRect(x: bounds.midX-size/2, y: bounds.midY-size/2, width: size, height: size)
-        emptyPlaceholder.cornerRadius = 3 * scale
+        emptyPlaceholder.cornerRadius = Corner.small(3) * scale
         CATransaction.commit()
     }
 }

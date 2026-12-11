@@ -67,22 +67,23 @@ enum SidebarScrollCues {
         layer?.masksToBounds = false
         layer?.cornerRadius = Self.size.height/2; layer?.cornerCurve = .continuous
         layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: Self.size.height/2, cornerHeight: Self.size.height/2, transform: nil)
-        layer?.shadowColor = NSColor.black.cgColor; layer?.shadowOffset = CGSize(width: 0, height: 2)
-        layer?.shadowRadius = 6
         arrow.imageScaling = .scaleNone
-        tabLook.frame = bounds; tabLook.radius = Self.size.height/2
+        // In the style set its one shadow is that of something over the list.
+        tabLook.frame = bounds; tabLook.radius = Self.size.height/2; tabLook.lift = .raised
+        StyleSet.follow(self) { $0.applyShadow() }
         tabLook.show(chosen: true, hovered: false, animated: false)
         [tabLook, icon, arrow].forEach(addSubview)
     }
     required init?(coder: NSCoder) { fatalError() }
     /// Rows take a click through to the window's first mouse; so does this.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    private func applyShadow() { layer?.cast(StyleSet.isOn ? CastShadow(0, blur: 0, y: 0) : CastShadow(tabLook.dark ? 0.32 : 0.12, blur: 12, y: 2)) }
     func apply(_ theme: RiseTheme) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         // Drawn as the chosen tab is, over the sidebar's own colour, so it's solid as the rows pass under it.
         layer?.backgroundColor = theme.background.cgColor
         tabLook.dark = theme.isDark
-        layer?.shadowOpacity = theme.isDark ? 0.32 : 0.12
+        applyShadow()
         CATransaction.commit()
         arrow.contentTintColor = theme.sidebarIcon
     }

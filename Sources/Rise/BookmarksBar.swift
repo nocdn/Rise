@@ -36,7 +36,6 @@ import RiseCore
         super.init(frame: .zero)
         wantsLayer = true; layer?.masksToBounds = true
         overflow.actionBlock = { [weak self] in self?.showOverflow() }
-        overflow.layer?.cornerRadius = 6
         emptyLabel.font = Self.font; emptyLabel.lineBreakMode = .byTruncatingTail
         addSubview(emptyLabel); addSubview(overflow)
         layer?.addSublayer(hairline)
@@ -254,7 +253,8 @@ import RiseCore
     init(id: UUID) {
         bookmarkID = id
         super.init(frame: .zero)
-        wantsLayer = true; layer?.cornerRadius = 6; layer?.cornerCurve = .continuous
+        wantsLayer = true; layer?.cornerCurve = .continuous
+        StyleSet.follow(self) { $0.layer?.cornerRadius = Corner.control(6) }
         label.font = BookmarksBar.font; label.lineBreakMode = .byTruncatingTail; label.cell?.usesSingleLineMode = true
         addSubview(icon); addSubview(label)
         setAccessibilityElement(true); setAccessibilityRole(.button)

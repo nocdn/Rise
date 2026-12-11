@@ -134,6 +134,8 @@ extension BrowserController: NSMenuItemValidation {
         case #selector(reload), #selector(hardReload), #selector(savePageScreenshot), #selector(capturePageImage), #selector(capturePagePDF),
              #selector(showSiteInformation): return hasPage
         case #selector(resetSitePermissions): return SitePermissions.origin(page?.url) != nil
+        case #selector(toggleStyleSet):
+            item.state = StyleSet.isOn ? .on : .off; return true
         case #selector(toggleCardMotionTester):
             item.state = CardMotionTester.shared.isOn ? .on : .off; return true
         case #selector(toggleLinkPulseTester):

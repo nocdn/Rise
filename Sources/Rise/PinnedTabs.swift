@@ -618,7 +618,7 @@ extension PinnedLayout {
         guard let layer = view.layer, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let shown = layer.presentation()?.value(forKeyPath: "transform.translation.y") as? CGFloat ?? 0
         let slide = CABasicAnimation(keyPath: "transform.translation.y")
-        slide.fromValue = offset+shown; slide.toValue = 0; slide.duration = TabListMotion.duration
+        slide.fromValue = offset+shown; slide.toValue = 0; slide.duration = TabListMotion.pace.duration
         slide.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
         layer.add(slide, forKey: slideKey)
     }
@@ -633,7 +633,8 @@ extension PinnedLayout {
     /// How wide the two halves' colours blend where they meet.
     static let splitBlend: CGFloat = 12
     /// A Peek's chip, at the tile's bottom right, and where the tile's own favicon moves to make room.
-    static let peekChip: CGFloat = 20, peekChipInset: CGFloat = 3, peekChipRadius: CGFloat = 7
+    static let peekChip: CGFloat = 20, peekChipInset: CGFloat = 3
+    static var peekChipRadius: CGFloat { Corner.control(7) }
     /// How far the tile's favicon sits from its top and left edges with a Peek open, and the
     /// Peek's chip from the bottom and right ones: the same each way, in any tile's width.
     static let peekMargin: CGFloat = 7

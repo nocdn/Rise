@@ -42,8 +42,6 @@ extension NSTextView {
         super.init(frame: NSRect(origin: .zero, size: AIChatStyle.chipSize))
         fill.layer?.cornerCurve = .continuous; tile.layer?.cornerCurve = .continuous
         tile.layer?.borderWidth = 0.5
-        tile.layer?.shadowColor = NSColor.black.cgColor; tile.layer?.shadowOpacity = 0.06
-        tile.layer?.shadowRadius = 1.5; tile.layer?.shadowOffset = NSSize(width: 0, height: -1)
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.image = attachment.favicon ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
@@ -67,6 +65,7 @@ extension NSTextView {
 
     func applyColors(_ colors: AIChatColors) {
         fill.fill = colors.chip; tile.fill = colors.tile; tile.layer?.borderColor = colors.tileBorder.cgColor
+        tile.cast(Lift.resting(dark: colors.dark, CastShadow(0.06, blur: 3, y: -1)))
         title.textColor = colors.text; site.textColor = colors.dark ? colors.muted : NSColor(hex: 0x797A7A)
         if attachment.favicon == nil { icon.contentTintColor = colors.muted }
         removeButton?.applyColors(colors)
@@ -301,7 +300,7 @@ extension NSTextView {
         status.show("Thinking…", thinking: false, animated: false)
         copyButton.actionBlock = { [weak self] in self?.onCopy?() }
         regenerateButton.actionBlock = { [weak self] in self?.onRegenerate?() }
-        [copyButton, regenerateButton].forEach { $0.alphaValue = 0; $0.isHidden = true; $0.layer?.cornerRadius = 6 }
+        [copyButton, regenerateButton].forEach { $0.alphaValue = 0; $0.isHidden = true }
         actions.configure(response: FindMotion.swapResponse, bounce: 0)
         [status, textView, copyButton, regenerateButton].forEach(addSubview)
     }

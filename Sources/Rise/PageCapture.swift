@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// The camera button's captures of the whole page, as a JPEG or a PDF: saved to the captures
+/// Captures of the whole page, as a JPEG or a PDF: saved to the captures
 /// folder (Downloads unless chosen in settings) or wherever the save sheet says, copied to the
 /// clipboard unless that's off, and told in a notice with a preview of the picture.
 @MainActor extension BrowserController {
@@ -14,7 +14,7 @@ import UniformTypeIdentifiers
     func setCopiesCaptures(_ value: Bool) { preferences.set(value, forKey: Self.copiesCapturesKey) }
     var capturesFolder: URL { preferences.url(forKey: Self.capturesFolderKey) ?? downloadsFolder }
 
-    /// JPEG and PDF, in a popover from the camera button `anchor`.
+    /// JPEG and PDF, in a popover from developer mode's camera button, `anchor`.
     func showCaptureChoices(from anchor: NSView) {
         if capturePopover.isShown { capturePopover.performClose(nil); return }
         let content = CaptureChoicesView(theme: theme) { [weak self] format in
@@ -109,12 +109,13 @@ import UniformTypeIdentifiers
     }
 }
 
-/// The capture popover: JPEG and PDF, side by side, as the settings popover's top row looks.
+/// The capture popover: JPEG and PDF, side by side.
 @MainActor final class CaptureChoicesView: FlippedView {
+    static let scale: CGFloat = 0.96
     private let cancel: () -> Void
     init(theme: RiseTheme, choose: @escaping (PageCaptureFormat) -> Void, cancel: @escaping () -> Void) {
         self.cancel = cancel
-        let scale = SiteControlsLayout.scale
+        let scale = Self.scale
         let size = NSSize(width: (52*scale).rounded(), height: (34*scale).rounded()), gap: CGFloat = 4, inset: CGFloat = 10
         super.init(frame: NSRect(x: 0, y: 0, width: inset*2+size.width*2+gap, height: inset*2+size.height))
         for (index, (label, format)) in [("JPEG", PageCaptureFormat.jpeg), ("PDF", .pdf)].enumerated() {

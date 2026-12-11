@@ -19,7 +19,7 @@ import AppKit
     static let countFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
     static let loadingText = "Loading breakdown"
 
-    private let panel = Surface(radius: FindBar.radius)
+    private let panel = CardPanel()
     private let rows = Rows()
     private(set) var isShown = false
     /// The hovered text's corner, in the card's own coordinates.
@@ -30,11 +30,6 @@ import AppKit
         super.init(frame: .zero)
         isHidden = true
         wantsLayer = true; layer?.masksToBounds = false; clipsToBounds = false
-        // The pull request card's surface, smaller.
-        panel.layer?.cornerCurve = .continuous; panel.layer?.borderWidth = 0.5
-        panel.layer?.shadowColor = NSColor.black.cgColor; panel.layer?.shadowOpacity = 0.12
-        panel.layer?.shadowRadius = 10; panel.layer?.shadowOffset = NSSize(width: 0, height: -3)
-        panel.clipsToBounds = false
         panel.addSubview(rows); addSubview(panel)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -47,9 +42,7 @@ import AppKit
               in area: NSRect, theme: RiseTheme, background: NSColor, text: NSColor) {
         guard breakdown != nil || loading else { hide(); return }
         rows.breakdown = breakdown; rows.total = total; rows.theme = theme; rows.text = text
-        panel.fill = background; KeroLitEdge.apply(to: panel, theme: theme)
-        // The pull request card's shadow: a dark page swallows a light one, so it weighs more there.
-        panel.layer?.shadowOpacity = theme.isDark ? 0.45 : 0.12
+        panel.fill = background; panel.applyTheme(theme)
         let size = rows.size
         let width = size.width+2*Self.inset.width, height = size.height+2*Self.inset.height
         let cornerX = corner == .bottomRight ? link.maxX : link.minX

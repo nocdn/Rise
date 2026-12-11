@@ -23,24 +23,6 @@ import RiseCore
         item.submenu = submenu
         return item
     }
-    func siteMenu() {
-        if siteControlsPopover.isShown { siteControlsPopover.close(); return }
-        guard commandTab != nil else { return }
-        permissionCoordinator.cancel(); siteInfoPopover.close(); historySwipe.cancel()
-        let controller = SiteControlsController(browser: self)
-        siteControlsPopover.appearance = theme.appearance
-        siteControlsPopover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        siteControlsPopover.contentViewController = controller
-        siteControlsPopover.contentSize = controller.view.frame.size
-        // Its button shows only once the page has an address, and may not be laid out yet.
-        selectedBar.layoutSubtreeIfNeeded()
-        siteControlsPopover.show(relativeTo: selectedBar.settingsButton.bounds, of: selectedBar.settingsButton, preferredEdge: .maxY)
-        let bar = selectedBar; bar.holdsHover = true; siteControlsBar = bar
-    }
-    func popoverDidClose(_ notification: Notification) {
-        guard notification.object as? NSPopover === siteControlsPopover else { return }
-        siteControlsBar?.holdsHover = false; siteControlsBar = nil; siteControlsReload = nil
-    }
     func makeSiteMenu() -> NSMenu {
         let menu = NSMenu()
         menu.addItem(menuItem("Copy URL") { [weak self] in self?.copyURL() })
@@ -161,10 +143,9 @@ import RiseCore
     /// The card a Peek's page sits on, with its shadow, and the surface inside it that rounds the page.
     static func makePeekCard(theme: RiseTheme) -> (card: PageSurface, clip: PageSurface) {
         // Smoothed corners, as the page's, so it's one shape as it becomes a tab or a split's half.
-        let card = PageSurface(color: theme.page, radius: 8); card.layer?.masksToBounds = false; card.layer?.cornerCurve = .continuous
-        card.layer?.shadowColor = NSColor.black.cgColor; card.layer?.shadowOpacity = 0.25
-        card.layer?.shadowRadius = 8; card.layer?.shadowOffset = NSSize(width: 0, height: -2)
-        let clip = PageSurface(color: theme.page, radius: 8); clip.layer?.masksToBounds = true; clip.clipsToBounds = true; clip.layer?.cornerCurve = .continuous; clip.autoresizingMask = [.width, .height]
+        let card = PageSurface(color: theme.page, radius: PeekGhost.radius); card.layer?.masksToBounds = false; card.layer?.cornerCurve = .continuous
+        StyleSet.follow(card) { $0.layer?.cast(PeekGhost.shadow(theme)) }
+        let clip = PageSurface(color: theme.page, radius: PeekGhost.radius); clip.layer?.masksToBounds = true; clip.clipsToBounds = true; clip.layer?.cornerCurve = .continuous; clip.autoresizingMask = [.width, .height]
         card.addSubview(clip)
         return (card, clip)
     }
@@ -268,9 +249,7 @@ import RiseCore
         content.view.appearance = theme.appearance
         siteInfoPopover.contentViewController = content
         siteInfoPopover.contentSize = content.view.fittingSize
-        let anchor: NSView = !showsPeekBar && selectedTab?.developer == true ? devButtons[4] : selectedBar.settingsButton
-        let rect = anchor.bounds
-        siteInfoPopover.show(relativeTo: rect, of: anchor, preferredEdge: .minY)
+        siteInfoPopover.show(relativeTo: siteControlsButton.bounds, of: siteControlsButton, preferredEdge: .minY)
     }
     func navigateDeveloperAddress(_ text: String) {
         guard let url = AddressResolver.resolve(text, search: searchProvider.searchURL), let tab = selectedTab else { return }

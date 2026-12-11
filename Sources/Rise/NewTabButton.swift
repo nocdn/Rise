@@ -14,7 +14,8 @@ final class NewTabButton: NSButton {
     init() {
         super.init(frame: .zero)
         isBordered = false; title = ""; wantsLayer = true
-        layer?.cornerRadius = TabAppearance.radius; layer?.cornerCurve = .continuous
+        layer?.cornerCurve = .continuous
+        StyleSet.follow(self) { $0.layer?.cornerRadius = TabAppearance.radius }
         caption.stringValue = "New Tab"
         plus.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
         plus.contentTintColor = theme.muted; caption.textColor = theme.muted

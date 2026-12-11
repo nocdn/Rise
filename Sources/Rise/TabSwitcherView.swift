@@ -15,13 +15,16 @@ final class TabPreviewCard: NSButton {
         tabID = tab.id
         super.init(frame: .zero)
         isBordered = false; title = ""; wantsLayer = true
-        layer?.cornerRadius = TabSwitcherView.cornerRadius - TabSwitcherView.padding; layer?.cornerCurve = .continuous
+        layer?.cornerCurve = .continuous
+        StyleSet.follow(self) { $0.layer?.cornerRadius = Corner.card(TabSwitcherView.cornerRadius - TabSwitcherView.padding) }
         appearance = NSAppearance(named: .aqua)
         titleField.font = .systemFont(ofSize: 13, weight: .medium)
         titleField.textColor = NSColor(hex: 0x494949)
         thumbnailClip.layer?.masksToBounds = true; thumbnailClip.clipsToBounds = true
         thumbnailClip.layer?.cornerCurve = .continuous
-        thumbnailClip.layer?.borderWidth = 1; thumbnailClip.layer?.borderColor = NSColor(hex: 0xE3E3E3).cgColor
+        StyleSet.follow(thumbnailClip) {
+            $0.layer?.borderWidth = Hairline.width(1); $0.layer?.borderColor = Hairline.quiet(dark: false, NSColor(hex: 0xE3E3E3)).cgColor
+        }
         preview.imageScaling = .scaleProportionallyUpOrDown
         thumbnailClip.addSubview(preview); thumbnailClip.addSubview(placeholder)
         placeholder.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
@@ -75,7 +78,8 @@ final class TabPreviewCard: NSButton {
 /// Control-Tab's cards, five to a row, every one in sight: they shrink to fit the window rather
 /// than scroll.
 final class TabSwitcherView: Surface {
-    static let cornerRadius: CGFloat = 27, padding: CGFloat = 12
+    static var cornerRadius: CGFloat { Corner.panel(27) }
+    static let padding: CGFloat = 12
     static let cardSize = NSSize(width: 182, height: 158), columns = 5
     private let cardsHost = FlippedView()
     private(set) var cards: [TabPreviewCard] = []
@@ -88,9 +92,11 @@ final class TabSwitcherView: Surface {
     init() {
         super.init(color: NSColor(hex: 0xF7F7F7), radius: Self.cornerRadius)
         appearance = NSAppearance(named: .aqua); layer?.cornerCurve = .continuous
-        layer?.borderColor = NSColor.black.withAlphaComponent(0.344).cgColor; layer?.borderWidth = 0.5
-        // Positive Y casts the shadow below this flipped AppKit surface.
-        shadow = chromeShadow(opacity: 0.25, blur: 30, offset: 4)
+        layer?.borderWidth = 0.5
+        StyleSet.follow(self) {
+            $0.layer?.borderColor = Hairline.strong(dark: false, .black.withAlphaComponent(0.344)).cgColor
+            $0.cast(Lift.floating(dark: false, CastShadow(0.25, blur: 60, y: 4)))
+        }
         addSubview(cardsHost); isHidden = true
         setAccessibilityRole(.group); setAccessibilityLabel("Tab switcher")
     }

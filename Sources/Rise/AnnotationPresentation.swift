@@ -3,7 +3,7 @@ import AppKit
 /// The page-world badge takes its paint from the actual Ask panel rather than maintaining a
 /// second light/dark palette. Its native collapsing stand-in uses that same panel styling.
 @MainActor enum AnnotationAppearance {
-    static let badgeRadius: CGFloat = 7
+    static var badgeRadius: CGFloat { Corner.control(7) }
     static func badgeStyle(panel: Surface, theme: RiseTheme) -> [String: String] {
         func css(_ color: NSColor) -> String {
             let c = color.usingColorSpace(.sRGB) ?? .black
@@ -11,11 +11,13 @@ import AppKit
         }
         let layer = panel.layer!
         let background = layer.backgroundColor.flatMap(NSColor.init(cgColor:)) ?? theme.popup
-        let border = layer.borderColor.flatMap(NSColor.init(cgColor:)) ?? theme.border
+        // In the style set, Dark's edge is a view of its own over the panel, so the badge's is plain.
+        let border = StyleSet.isOn ? Hairline.strong.color(dark: theme.isDark) : layer.borderColor.flatMap(NSColor.init(cgColor:)) ?? theme.border
+        let shade = layer.shadowColor.flatMap(NSColor.init(cgColor:))?.alphaComponent ?? 1
         return ["background": css(background), "color": css(theme.text), "border": css(border),
                 "borderWidth": "\(layer.borderWidth)px", "radius": "\(badgeRadius)px",
                 "openingFade": "\(max(0.12, CardMotion.selected.fadeIn))s",
-                "shadow": "0 \(-layer.shadowOffset.height)px \(layer.shadowRadius*2)px rgba(0,0,0,\(layer.shadowOpacity))"]
+                "shadow": "0 \(abs(layer.shadowOffset.height))px \(layer.shadowRadius*2)px rgba(0,0,0,\(shade*CGFloat(layer.shadowOpacity)))"]
     }
 }
 
@@ -24,7 +26,7 @@ import AppKit
 @MainActor final class AnnotationCollapse: FlippedView {
     static let duration = 0.18
     static let handoffDuration = 0.06
-    let panel = Surface(radius: FindBar.radius)
+    let panel = CardPanel(isLit: false)
     private let content = FlippedView(), image = NSImageView(), number: NSTextField
     private var from = NSRect.zero, to = NSRect.zero
     private var link: CADisplayLink?, started: CFTimeInterval = 0
@@ -33,7 +35,7 @@ import AppKit
         self.number = label(String(number), size: 11, weight: .semibold)
         super.init(frame: .zero)
         wantsLayer = true; clipsToBounds = false
-        FindBar.stylePanel(panel, content: content); FindBar.applyPanelTheme(panel, theme: theme)
+        FindBar.stylePanel(content: content); FindBar.applyPanelTheme(panel, theme: theme)
         self.number.alignment = .center; self.number.textColor = theme.text
         image.image = snapshot; image.imageScaling = .scaleProportionallyUpOrDown
         image.wantsLayer = true; self.number.wantsLayer = true

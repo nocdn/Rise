@@ -187,7 +187,7 @@ struct PeekUndo {
     }
     /// A still of the card, standing in for it while it grows.
     private func coverPeek(_ card: Surface, with image: NSImage, bar: PeekBarStill?) -> PeekGhost {
-        let ghost = PeekGhost(color: theme.page)
+        let ghost = PeekGhost(theme: theme)
         ghost.pageImage = image; ghost.link.alphaValue = 0
         shapePeekGhost(ghost, like: card.frame, bar: bar)
         // Terminal, so a Peek closing meanwhile leaves the page's return to this card.

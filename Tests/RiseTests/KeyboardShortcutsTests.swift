@@ -84,7 +84,7 @@ final class KeyboardShortcutsTests: XCTestCase {
             XCTAssertEqual(annotations.items.map(\.title), ["Annotate Selection", "Remove All Annotations on This Page"])
             let developerTools = try XCTUnwrap(view.item(withTitle: "Developer Tools")?.submenu)
             XCTAssertEqual(developerTools.items.filter { !$0.isSeparatorItem }.map(\.title), [
-                "Developer Mode", "Inspect Elements", "Show Console", "JavaScript Console…", "Show Page Source", "Components", "Card Motion Tester", "Link Pulse Tester"
+                "Developer Mode", "Inspect Elements", "Show Console", "JavaScript Console…", "Show Page Source", "Components", "Simplified Styles", "Card Motion Tester", "Link Pulse Tester"
             ])
             let page = try XCTUnwrap(view.item(withTitle: "Page Options")?.submenu)
             let options = page.items.filter { !$0.isSeparatorItem }

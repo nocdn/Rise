@@ -39,10 +39,63 @@ import RiseCore
                     XCTAssertGreaterThan(min(size.width, size.height), 4, "\(specimen.component.name) is \(size)")
                 }
                 if ProcessInfo.processInfo.environment["RISE_COMPONENTS_LIST"] != nil {
-                    print(theme.isDark ? "DARK " : "LIGHT", specimen.component.name, "|", specimen.subjectSizes.map { "\(Int($0.width))×\(Int($0.height))" }.joined(separator: " "), "|",
+                    print(StyleSet.isOn ? "SET" : "OWN", theme.isDark ? "DARK " : "LIGHT", specimen.component.name, "|", specimen.subjectSizes.map { "\(Int($0.width))×\(Int($0.height))" }.joined(separator: " "), "|",
                           specimen.specification.map { "\($0.key): \($0.value)" }.joined(separator: "; "))
                 }
             }
         }
+    }
+
+    func testTheStyleSetDrawsEveryComponentFromItsFewValuesAndBackAgain() throws {
+        let (browser, end) = makeBrowser(); defer { end() }
+        browser.showComponents()
+        let gallery = try XCTUnwrap(browser.selectedTab?.page as? ComponentsPage).gallery
+        func values() -> [String: Set<GalleryValue>] { gallery.specimens.reduce(into: [:]) { $0[$1.component.name] = $1.values } }
+        // Until everything's been drawn and reads the same twice, however busy the Mac is.
+        func settle() {
+            var last: [String: Set<GalleryValue>] = [:]
+            for _ in 0..<12 {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.6))
+                gallery.displayIfNeeded(); gallery.measure()
+                let now = values()
+                if now == last { return }
+                last = now
+            }
+        }
+        settle()
+        let before = values()
+        defer { StyleSet.turn(false) }
+        StyleSet.turn(true)
+        for theme in [RiseTheme.neutral, .dark] {
+            gallery.appTheme = theme; settle()
+            var corners = Set<ComponentLook.Corner>(), shadows = Set<[ComponentLook.Shadow]>(), borders = Set<ComponentLook.Edge>()
+            for specimen in gallery.specimens {
+                for value in specimen.values {
+                    switch value {
+                    case .corner(let corner): corners.insert(corner)
+                    case .shadow(let shadow): shadows.insert(shadow)
+                    case .edge(let edge) where edge.ink.isNeutral: borders.insert(edge)
+                    default: break
+                    }
+                }
+                if ProcessInfo.processInfo.environment["RISE_COMPONENTS_LIST"] != nil {
+                    print("SET", theme.isDark ? "DARK " : "LIGHT", specimen.component.name, "|", specimen.specification.map { "\($0.key): \($0.value)" }.joined(separator: "; "))
+                }
+            }
+            // A tab in a group is 2 pt inside its card, too close for the step below.
+            XCTAssertEqual(corners, [.radius(4), .radius(8), .radius(10), .radius(12), .radius(16), .full])
+            // The tab switcher is Light in both themes, so Dark has its shadow and border as well.
+            let drawnIn = theme.isDark ? [true, false] : [false]
+            let allowed = Set(drawnIn.flatMap { dark in [Lift.resting, .raised, .floating].map { lift -> String in
+                let shadow = lift.shadow(dark: dark)
+                return "Black \(Int((shadow.opacity*100).rounded()))%, blur \(Int(shadow.blur)), y \(Int(shadow.y))"
+            } })
+            for shadow in shadows { XCTAssertTrue(shadow.count == 1 && allowed.contains(shadow[0].text), "\(shadow.map(\.text))") }
+            let edges = Set(drawnIn.flatMap { dark in [Hairline.quiet, .strong].compactMap { ComponentLook.Ink($0.color(dark: dark).cgColor) }.map { ComponentLook.Edge(width: 0.5, ink: $0) } })
+            XCTAssertTrue(borders.isSubset(of: edges), "\(borders.map(\.text))")
+        }
+        gallery.appTheme = .neutral; settle()
+        StyleSet.turn(false); settle()
+        for (name, values) in values() { XCTAssertEqual(values, before[name], "\(name) has its own look again") }
     }
 }

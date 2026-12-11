@@ -92,7 +92,7 @@ extension AIChatBrowserTools {
         copyButton.makeMenu = { [weak self] in self?.makeCopyMenu() }
         copyButton.alignsMenuTrailing = true
         openButton.actionBlock = { [weak self] in guard let self else { return }; self.onOpen?(self.draft) }
-        [copyButton, openButton].forEach { $0.layer?.cornerRadius = 6; addSubview($0) }
+        [copyButton, openButton].forEach(addSubview)
         fromField.onCommit = { [weak self] value in self?.update { $0.from = value } }
         toField.onCommit = { [weak self] value in self?.update { $0.to = value } }
         ccField.onCommit = { [weak self] value in self?.update { $0.cc = value } }

@@ -236,7 +236,7 @@ final class TabGroupTests: XCTestCase {
         XCTAssertEqual(sidebar.rows[tabs[2].id]?.layer?.cornerRadius, TabAppearance.radius-TabGroupLayout.indent-TabSelectionLayout.indent)
     }
 
-    @MainActor func testCardsAreRoundedAsTabsOpenOrFoldedAndFoldedShowOnlyUnderThePointer() throws {
+    @MainActor func testCardsAreRoundedAsTabsAndKeepTheirColourOpenOrFolded() throws {
         let (browser, tabs) = browser(tabs: 3); defer { clean(browser) }
         browser.select(tabs[0].id)
         let id = try XCTUnwrap(browser.groupTabs([tabs[1].id, tabs[2].id], rename: false))
@@ -268,11 +268,10 @@ final class TabGroupTests: XCTestCase {
         header.setHovered(false)
         browser.toggleGroup(id); browser.sidebar.relayout(animated: false)
         XCTAssertEqual(card.radius, TabAppearance.radius, "Folded, it's rounded the same")
-        XCTAssertEqual(card.alphaValue, 0, "Folded, its card shows only under the pointer")
-        header.setHovered(true)
-        XCTAssertEqual(card.alphaValue, 1)
-        header.setHovered(false)
-        XCTAssertEqual(card.alphaValue, 0)
+        XCTAssertEqual(card.alphaValue, 1, "Its card still shows, round its header"); XCTAssertEqual(card.frame, header.frame)
+        XCTAssertEqual(card.layer?.backgroundColor, TabGroupColor.fill(color, theme).cgColor, "In the same colour")
+        XCTAssertEqual(card.layer?.borderColor, TabGroupColor.edge(color, theme).cgColor)
+        for hovered in [true, false] { header.setHovered(hovered); XCTAssertEqual(card.alphaValue, 1, "Under the pointer or not") }
         click(tabs[0], browser, shift: true); settle(browser)
         XCTAssertEqual(browser.sidebar.selectionCards.first?.radius, TabAppearance.radius)
         XCTAssertEqual(browser.sidebar.rows[tabs[0].id]?.layer?.cornerRadius, TabAppearance.radius-TabSelectionLayout.indent,
@@ -297,56 +296,213 @@ final class TabGroupTests: XCTestCase {
         browser.select(tabs[3].id); browser.sidebar.relayout(animated: false)
         XCTAssertEqual(sidebar.orderedIDs, [id, tabs[0].id, tabs[3].id], "Another tab chosen, it folds away")
         XCTAssertEqual(frame(card, browser), frame(sidebar.groupHeaders[id], browser))
-        XCTAssertEqual(card.alphaValue, 0)
+        XCTAssertEqual(card.alphaValue, 1)
     }
-    @MainActor func testFoldingFadesAGroupsTabsWhereTheyAreUnderTheRowsBelowAndOpeningBringsThemBackInPlace() throws {
-        let (browser, tabs) = browser(tabs: 4); defer { clean(browser) }
-        browser.select(tabs[0].id)
-        let id = try XCTUnwrap(browser.groupTabs([tabs[1].id, tabs[2].id], rename: false))
-        let sidebar: SidebarView = browser.sidebar
-        let row = try XCTUnwrap(sidebar.rows[tabs[2].id])
-        let place = frame(row, browser)
-        browser.toggleGroup(id)
-        XCTAssertEqual(row.frame, place, "It fades where it is")
-        XCTAssertEqual(row.layer?.zPosition, -1, "Under the rows sliding up over it")
-        XCTAssertNotNil(sidebar.foldingRows[tabs[2].id])
-        browser.toggleGroup(id)
-        XCTAssertEqual(row.frame, place, "Opening, it's back in its place at once")
-        XCTAssertFalse(row.isHidden)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
-        XCTAssertEqual(row.alphaValue, 1); XCTAssertEqual(row.layer?.zPosition, 0)
-        XCTAssertNil(sidebar.foldingRows[tabs[2].id])
-        XCTAssertNil(row.layer?.animation(forKey: SidebarView.foldScaleKey), "At its full size")
-    }
-    @MainActor func testFoldingShrinksItsTabsTogetherAndOpeningGrowsThemBackOneAfterAnother() throws {
+    @MainActor func testFoldingClosesTheCardOverItsTabsWhereTheyAreAndOpeningUncoversThem() throws {
         let (browser, tabs) = browser(tabs: 5); defer { clean(browser) }
         browser.select(tabs[0].id)
         let id = try XCTUnwrap(browser.groupTabs([tabs[1].id, tabs[2].id, tabs[3].id], rename: false))
-        let rows = try [tabs[1], tabs[2], tabs[3]].map { try XCTUnwrap(browser.sidebar.rows[$0.id]) }
-        _ = frame(rows[0], browser)
-        func animation(_ row: TabRow, _ key: String) -> CABasicAnimation? { row.layer?.animation(forKey: key) as? CABasicAnimation }
-        browser.toggleGroup(id)
-        let folding = rows.compactMap { animation($0, SidebarView.foldScaleKey) }
-        XCTAssertEqual(folding.count, 3)
-        XCTAssertEqual(Set(folding.map(\.beginTime)).count, 1, "Folding, they go together")
-        XCTAssertEqual(folding.first?.duration, TabGroupLayout.foldOutDuration)
-        let small = try XCTUnwrap(folding.first?.toValue as? CATransform3D)
-        XCTAssertEqual(small.m11, TabGroupLayout.foldedScale, accuracy: 0.001, "Shrinking a little as they fade")
-        XCTAssertEqual((animation(rows[0], SidebarView.foldOpacityKey)?.toValue as? Float), 0)
+        let sidebar: SidebarView = browser.sidebar
+        let rows = try [tabs[1], tabs[2], tabs[3]].map { try XCTUnwrap(sidebar.rows[$0.id]) }
+        let places = rows.map { frame($0, browser) }, card = try XCTUnwrap(sidebar.groupBackgrounds[id])
         RunLoop.current.run(until: Date().addingTimeInterval(0.4))
-        XCTAssertTrue(rows.allSatisfy(\.isHidden))
-        browser.toggleGroup(id)
-        let opening = rows.compactMap { animation($0, SidebarView.foldScaleKey) }
-        XCTAssertEqual(opening.count, 3)
-        for (earlier, later) in zip(opening, opening.dropFirst()) {
-            XCTAssertEqual(later.beginTime-earlier.beginTime, TabGroupLayout.revealStagger, accuracy: 0.001, "Opening, each comes a moment after the one above")
+        let open = card.frame
+        /// Each tab is all there, in its place, with only the cover over it moving.
+        func checkStill(_ when: String) {
+            for (row, place) in zip(rows, places) {
+                XCTAssertEqual(row.frame, place, "\(when), it stays where it is"); XCTAssertFalse(row.isHidden)
+                XCTAssertEqual(row.alphaValue, 1, "\(when), it doesn't fade")
+                XCTAssertEqual(row.layer?.animationKeys() ?? [], [], "\(when), nothing of its own moves, shrinks or fades")
+            }
         }
-        XCTAssertEqual(opening.first?.duration, TabGroupLayout.foldInDuration)
-        XCTAssertEqual((opening.first?.fromValue as? CATransform3D)?.m11 ?? 0, TabGroupLayout.foldedScale, accuracy: 0.001, "Growing back")
-        XCTAssertEqual(animation(rows[2], SidebarView.foldOpacityKey)?.fromValue as? Float, 0)
-        XCTAssertEqual(animation(rows[2], SidebarView.foldOpacityKey)?.fillMode, .both, "Waiting its turn, it doesn't show")
+        browser.toggleGroup(id)
+        let folded = card.frame
+        XCTAssertEqual(folded.height, TabGroupLayout.headerHeight)
+        checkStill("Folding")
+        let covers = try rows.map { try XCTUnwrap($0.layer?.mask as? GroupCover) }
+        let cardMove = try XCTUnwrap(card.layer?.animation(forKey: SidebarView.cardSizeKey) as? CABasicAnimation)
+        let below = try XCTUnwrap(sidebar.rows[tabs[4].id]?.layer?.animation(forKey: TabListMotion.movementKey) as? CABasicAnimation)
+        for (cover, place) in zip(covers, places) {
+            XCTAssertEqual(cover.edge.from, open.maxY-place.minY, "It shows down to the card's bottom edge")
+            XCTAssertEqual(cover.edge.to, folded.maxY-place.minY, "Which comes up over it to the header"); XCTAssertLessThan(cover.edge.to, 0)
+            let move = try XCTUnwrap(cover.animation(forKey: GroupCover.moveKey) as? CABasicAnimation)
+            for other in [cardMove, below] {
+                XCTAssertEqual(move.duration, other.duration); XCTAssertEqual(move.beginTime, other.beginTime, "In step with the card and the rows below")
+                XCTAssertEqual(move.timingFunction?.description, other.timingFunction?.description)
+            }
+        }
+        // Opened again in the middle of it, the edge turns round where it is.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        browser.toggleGroup(id)
+        checkStill("Opening")
+        let cover = try XCTUnwrap(rows[0].layer?.mask as? GroupCover)
+        XCTAssertEqual(cover.edge.to, open.maxY-places[0].minY)
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
-        XCTAssertTrue(rows.allSatisfy { !$0.isHidden && $0.alphaValue == 1 && $0.layer?.animation(forKey: SidebarView.foldScaleKey) == nil })
+        XCTAssertTrue(rows.allSatisfy { !$0.isHidden && $0.layer?.mask == nil && $0.layer?.zPosition == 0 }, "Open, they're whole")
+        XCTAssertTrue(sidebar.foldingRows.isEmpty)
+        browser.toggleGroup(id)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertTrue(rows.allSatisfy { $0.isHidden && $0.layer?.mask == nil }, "Folded, they're put away")
+        XCTAssertTrue(sidebar.foldingRows.isEmpty); XCTAssertTrue(sidebar.passingRows.isEmpty)
+    }
+    @MainActor func testTheCurrentTabPassesOverTheTabsItsGroupFoldsAway() throws {
+        let (browser, tabs) = browser(tabs: 5); defer { clean(browser) }
+        browser.select(tabs[2].id)
+        let id = try XCTUnwrap(browser.groupTabs([tabs[1].id, tabs[2].id, tabs[3].id], rename: false))
+        let sidebar: SidebarView = browser.sidebar
+        _ = frame(sidebar.rows[tabs[1].id], browser)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        browser.toggleGroup(id)
+        XCTAssertEqual(sidebar.passingRows[id], tabs[2].id)
+        let current = try XCTUnwrap(sidebar.rows[tabs[2].id]), other = try XCTUnwrap(sidebar.rows[tabs[1].id])
+        XCTAssertNil(current.layer?.mask, "It slides up under the header whole")
+        XCTAssertNotNil(current.layer?.animation(forKey: TabListMotion.movementKey))
+        XCTAssertEqual(other.layer?.mask?.sublayers?.count, 2, "The tab it passes over shows over it and under it")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertTrue(other.isHidden); XCTAssertFalse(current.isHidden)
+        // Another of its tabs chosen while it's folded takes that place at once: the card doesn't move.
+        browser.select(tabs[3].id)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertTrue(current.isHidden); XCTAssertFalse(sidebar.rows[tabs[3].id]!.isHidden); XCTAssertNil(sidebar.rows[tabs[3].id]!.layer?.mask)
+    }
+    @MainActor func testUngroupingAFoldedGroupShowsItsTabsAgain() throws {
+        let (browser, tabs) = browser(tabs: 4); defer { clean(browser) }
+        browser.select(tabs[0].id)
+        let id = try XCTUnwrap(browser.groupTabs([tabs[1].id, tabs[2].id], rename: false))
+        _ = frame(sidebarRow(tabs[1], browser), browser)
+        browser.toggleGroup(id)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        browser.ungroup(id)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertTrue([tabs[1], tabs[2]].allSatisfy { sidebarRow($0, browser).map { !$0.isHidden && $0.alphaValue == 1 && $0.layer?.mask == nil } == true })
+    }
+    @MainActor private func sidebarRow(_ tab: BrowserTab, _ browser: BrowserController) -> TabRow? { browser.sidebar.rows[tab.id] }
+
+    // MARK: Dragging a group
+
+    /// Presses a group's header and drags it so its top is at `y` in the list, in steps.
+    @MainActor private func drag(_ id: UUID, to y: CGFloat, _ browser: BrowserController, drop: Bool = true) throws {
+        let header = try XCTUnwrap(browser.sidebar.groupHeaders[id]), host = browser.sidebar.rowsHost
+        if browser.sidebar.drag == nil { send(.leftMouseDown, NSPoint(x: 120, y: 12), in: header, browser: browser) }
+        let start = (browser.sidebar.heldGroup.map { host.convert($0.frame, from: $0.superview) } ?? header.frame).minY
+        for step in 1...8 { send(.leftMouseDragged, NSPoint(x: 126, y: start+(y-start)*CGFloat(step)/8+12), in: host, browser: browser) }
+        if drop { send(.leftMouseUp, NSPoint(x: 126, y: y+12), in: host, browser: browser); browser.sidebar.finishReturningTab(); settle(browser) }
+    }
+    /// Every view of the group's is the list's, where the plan has it.
+    @MainActor private func checkLanded(_ browser: BrowserController, line: UInt = #line) {
+        let sidebar: SidebarView = browser.sidebar
+        XCTAssertNil(sidebar.heldGroup, line: line)
+        let plan = sidebar.planList(width: sidebar.bounds.width)
+        for (row, place) in zip(sidebar.displayedRows, plan.rows) {
+            XCTAssertTrue(row.superview === sidebar.rowsHost, line: line); XCTAssertEqual(row.frame, place, line: line); XCTAssertFalse(row.isHidden, line: line)
+        }
+        for (id, group) in plan.groups {
+            XCTAssertTrue(sidebar.groupHeaders[id]?.superview === sidebar.rowsHost, line: line)
+            XCTAssertEqual(sidebar.groupHeaders[id]?.frame, group.header, line: line)
+            XCTAssertEqual(sidebar.groupBackgrounds[id]?.frame, group.background, line: line)
+        }
+        XCTAssertFalse(sidebar.rowsHost.subviews.contains { $0 is TabGroupBlock }, line: line)
+    }
+    @MainActor func testDraggingAnOpenGroupByItsHeaderMovesAllOfItPastTabs() throws {
+        let (browser, tabs) = browser(tabs: 5); defer { clean(browser) }
+        browser.select(tabs[0].id)
+        let id = try XCTUnwrap(browser.groupTabs([tabs[1].id, tabs[2].id], title: "Work", rename: false))
+        let sidebar: SidebarView = browser.sidebar
+        let card = frame(sidebar.groupBackgrounds[id], browser)
+        try drag(id, to: frame(sidebar.rows[tabs[3].id], browser).minY, browser, drop: false)
+        let block = try XCTUnwrap(sidebar.heldGroup)
+        XCTAssertEqual(block.frame.size, card.size, "It's lifted as it is, card and all")
+        XCTAssertTrue([tabs[1], tabs[2]].allSatisfy { sidebar.rows[$0.id]?.superview === block }, "With its tabs in it")
+        XCTAssertEqual(sidebar.displayedRows.filter { $0 === block }.count, 1)
+        try drag(id, to: 1000, browser)
+        XCTAssertEqual(browser.tabs.map(\.id), [tabs[0], tabs[3], tabs[4], tabs[1], tabs[2]].map(\.id), "Dragged to the end, it's last")
+        XCTAssertEqual(browser.tabGroups.first?.tabIDs, [tabs[1].id, tabs[2].id]); XCTAssertEqual(browser.tabGroups.first?.collapsed, false, "Dropping it doesn't fold it")
+        checkLanded(browser)
+        try drag(id, to: -200, browser)
+        XCTAssertEqual(browser.tabs.map(\.id), [tabs[1], tabs[2], tabs[0], tabs[3], tabs[4]].map(\.id), "And back to the top")
+        checkLanded(browser)
+        // It still folds and opens on a click.
+        let header = try XCTUnwrap(sidebar.groupHeaders[id])
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { send(type, NSPoint(x: header.bounds.width-40, y: 15), in: header, browser: browser) }
+        XCTAssertEqual(browser.tabGroups.first?.collapsed, true)
+    }
+    @MainActor func testAFoldedGroupDragsWithTheCurrentTabUnderItAndPastOtherGroupsWhole() throws {
+        let (browser, tabs) = browser(tabs: 7); defer { clean(browser) }
+        browser.select(tabs[1].id)
+        let first = try XCTUnwrap(browser.groupTabs([tabs[0].id, tabs[1].id, tabs[2].id], title: "One", rename: false))
+        let second = try XCTUnwrap(browser.groupTabs([tabs[3].id, tabs[4].id, tabs[5].id], title: "Two", rename: false))
+        let sidebar: SidebarView = browser.sidebar
+        browser.toggleGroup(first); RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        let height = frame(sidebar.groupBackgrounds[first], browser).height
+        // A little over half way past the open group, it takes its place, never between its tabs.
+        let step = frame(sidebar.groupBackgrounds[second], browser).height
+        try drag(first, to: step/2-12, browser, drop: false)
+        XCTAssertEqual(browser.tabs.first?.id, tabs[0].id, "Not half way past, it keeps its place")
+        XCTAssertEqual(sidebar.heldGroup?.frame.height, height, "Folded, it's its header and the current tab")
+        try drag(first, to: step/2+20, browser)
+        XCTAssertEqual(browser.tabs.map(\.id), [tabs[3], tabs[4], tabs[5], tabs[0], tabs[1], tabs[2], tabs[6]].map(\.id), "Past the other group whole")
+        XCTAssertEqual(browser.tabGroups.first { $0.id == first }?.tabIDs, [tabs[0], tabs[1], tabs[2]].map(\.id))
+        XCTAssertEqual(browser.tabGroups.first { $0.id == second }?.tabIDs, [tabs[3], tabs[4], tabs[5]].map(\.id))
+        XCTAssertEqual(sidebar.orderedIDs, [tabs[3].id, tabs[4].id, tabs[5].id, first, tabs[1].id, tabs[6].id])
+        XCTAssertTrue(sidebar.rows[tabs[0].id]!.isHidden, "Its other tabs stay folded away")
+        checkLanded(browser)
+    }
+    @MainActor func testFoldingAGroupAtTheEndOfALongListScrollsBackWithoutAnythingJumping() throws {
+        let (browser, tabs) = browser(tabs: 45); defer { clean(browser) }
+        let sidebar: SidebarView = browser.sidebar
+        browser.select(tabs[44].id)
+        let id = try XCTUnwrap(browser.groupTabs(tabs[34...41].map(\.id), title: "Work", rename: false))
+        sidebar.relayout(animated: false); settle(browser)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        let clip = sidebar.scroll.contentView
+        clip.scroll(to: NSPoint(x: 0, y: sidebar.rowsHost.frame.height-clip.bounds.height)); sidebar.scroll.reflectScrolledClipView(clip)
+        let offset = clip.bounds.minY
+        let views: [NSView] = [sidebar.rows[tabs[33].id]!, sidebar.groupHeaders[id]!, sidebar.groupBackgrounds[id]!, sidebar.rows[tabs[36].id]!]
+        let before = views.map { $0.frame.minY-offset }, last = sidebar.rows[tabs[44].id]!, lastBefore = last.frame.maxY-offset
+        browser.toggleGroup(id)
+        let now = clip.bounds.minY
+        XCTAssertLessThan(now, offset, "It's scrolled back by what the list lost")
+        for (view, place) in zip(views, before) {
+            let move = try XCTUnwrap(view.layer?.animation(forKey: TabListMotion.movementKey) as? CABasicAnimation)
+            let start = try XCTUnwrap((move.fromValue as? NSValue)?.pointValue), end = try XCTUnwrap(view.layer).position
+            XCTAssertEqual(view.frame.minY+start.y-end.y-now, place, accuracy: 0.01, "It starts from where it was on screen")
+        }
+        XCTAssertEqual(last.frame.maxY-now, lastBefore, accuracy: 0.01, "The last tab stays where it is")
+    }
+    @MainActor func testAGroupTallerThanTheListDragsWithItsHeaderInSight() throws {
+        let (browser, tabs) = browser(tabs: 45); defer { clean(browser) }
+        let sidebar: SidebarView = browser.sidebar
+        browser.select(tabs[0].id)
+        let id = try XCTUnwrap(browser.groupTabs(tabs[1...35].map(\.id), title: "Work", rename: false))
+        sidebar.relayout(animated: false); settle(browser)
+        let clip = sidebar.scroll.contentView
+        clip.scroll(to: .zero)
+        XCTAssertGreaterThan(sidebar.groupBackgrounds[id]!.frame.height, clip.bounds.height)
+        let top = sidebar.groupHeaders[id]!.frame.minY
+        try drag(id, to: top+80, browser, drop: false)
+        let held = try XCTUnwrap(sidebar.heldGroup)
+        XCTAssertEqual(sidebar.rowsHost.convert(held.frame, from: held.superview).minY, top+80, accuracy: 1, "It follows the pointer")
+        XCTAssertEqual(Array(browser.tabs.map(\.id)[1...2]), [tabs[36].id, tabs[37].id], "Two tabs' height down, it's past two tabs")
+        try drag(id, to: top, browser)
+        XCTAssertEqual(browser.tabs.map(\.id), tabs.map(\.id)); checkLanded(browser)
+    }
+    @MainActor func testEscapePutsADraggedGroupBackAndItsTabsCanCloseWhileItsHeld() throws {
+        let (browser, tabs) = browser(tabs: 5); defer { clean(browser) }
+        browser.select(tabs[0].id)
+        let id = try XCTUnwrap(browser.groupTabs([tabs[1].id, tabs[2].id], rename: false))
+        let before = browser.tabs.map(\.id), sidebar: SidebarView = browser.sidebar
+        try drag(id, to: 1000, browser, drop: false)
+        XCTAssertNotEqual(browser.tabs.map(\.id), before)
+        sidebar.cancelTabInteractions()
+        XCTAssertEqual(browser.tabs.map(\.id), before, "Let go of with Escape, it's back where it was")
+        settle(browser); checkLanded(browser)
+        // A tab closing in it leaves it shorter; the last one closing lets it go.
+        try drag(id, to: 1000, browser, drop: false)
+        browser.closeTab(tabs[1].id)
+        XCTAssertEqual(sidebar.heldGroup?.height, TabGroupLayout.headerHeight+TabGroupLayout.topPadding+TabAppearance.height+TabGroupLayout.bottomPadding)
+        browser.closeTab(tabs[2].id)
+        XCTAssertTrue(browser.tabGroups.isEmpty); XCTAssertNil(sidebar.drag)
+        settle(browser); checkLanded(browser)
     }
     @MainActor func testHoveringAFoldedGroupsHeaderShowsItsTabsInACardBesideItAndAClickOnOneGoesToIt() throws {
         let (browser, tabs) = browser(tabs: 5); defer { clean(browser) }

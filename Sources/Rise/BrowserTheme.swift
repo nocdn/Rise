@@ -11,6 +11,16 @@ import AppKit
         theme = choice ?? systemTheme(); update()
     }
 
+    @objc func toggleStyleSet() { StyleSet.turn(!StyleSet.isOn) }
+    /// Takes up the style set's values, or its own again, once it's switched (`StyleSet`).
+    func restyle() {
+        closeQRCode(animated: false)
+        palette.applyTheme(theme)
+        if !palette.isHidden { palette.render() }
+        aiChat.restyle()
+        update()
+    }
+
     /// Light or Dark, matching macOS's current appearance.
     func systemTheme() -> RiseTheme {
         // In Automatic, the app leaves its appearance to macOS, so its

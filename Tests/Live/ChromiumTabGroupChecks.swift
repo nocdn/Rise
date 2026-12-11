@@ -1,8 +1,9 @@
-// Tab groups in a real Rise window: three groups, one folded. Folding hides a group's rows and
-// opening shows them again, the chevron springs round as the iPhone's history chevron does, and
+// Tab groups in a real Rise window: three groups, one folded. Folding closes a group's card over its
+// rows where they are and opening uncovers them, dragging a header moves its whole group, the chevron springs round as the iPhone's history chevron does, and
 // clicks on a header as quick as you like each fold or open it, everything turning round smoothly.
 // Where RISE_GROUP_SHOTS names a folder, the sidebar is photographed, Light and Dark, plain and
-// with the headers hovered, and the quick clicks are recorded (quick-clicks.mov).
+// with the headers hovered, folding and opening moment by moment, and a group held in a drag; and, on
+// the real screen (RISE_ONSCREEN=1), the quick clicks are recorded (quick-clicks.mov).
 // Needs the network, for the sites' titles and icons. Run:
 // RISE_GROUP_SHOTS=<folder> python3 scripts/test-chromium-live.py Tests/Live/ChromiumTabGroupChecks.swift
 import AppKit
@@ -31,6 +32,8 @@ import RiseCore
     /// Records the sidebar's part of the screen, only while the window is in front: anything else's
     /// window over it would be recorded instead.
     func record(_ browser: BrowserController, to path: URL, seconds: Int, wider: CGFloat = 0) -> Process? {
+        // Hidden, the screen there shows whatever's in front, which isn't the check's to record.
+        guard ProcessInfo.processInfo.environment["RISE_ONSCREEN"] == "1" else { return nil }
         guard NSApp.isActive, browser.window?.isKeyWindow == true else { print("NOT RECORDED \(path.lastPathComponent): the window isn't in front"); return nil }
         try? FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: path)
@@ -177,51 +180,55 @@ import RiseCore
             let rows = opened[5...7].compactMap { browser.sidebar.rows[$0.id] }
             check(rows.allSatisfy(\.isHidden), "Its tabs are put away")
             if let recording { recording.waitUntilExit(); print("RECORDED quick-clicks.mov") }
-            // The relayouts after the clicks read where the pointer really is; it's put back over the header.
-            header.setHovered(true)
-            try? await Task.sleep(for: .milliseconds(300))
-            check(card.alphaValue == 1 && (card.layer?.presentation()?.opacity ?? 1) > 0.99, "Folded under the pointer, its card shows")
             header.setHovered(false)
             try? await Task.sleep(for: .milliseconds(300))
-            check(card.alphaValue == 0 && (card.layer?.presentation()?.opacity ?? 0) < 0.01, "And fades away as the pointer leaves")
+            check(card.alphaValue == 1 && (card.layer?.presentation()?.opacity ?? 1) > 0.99, "Folded, its card still shows, the pointer away from it")
             browser.toggleGroup(trip)
             try? await Task.sleep(for: .milliseconds(600))
             check(abs(card.radius-TabAppearance.radius) < 0.01 && card.alphaValue == 1 && rows.allSatisfy { !$0.isHidden && $0.alphaValue == 1 },
                   "Opened, its tabs show in its card, rounded the same")
-            // As Scribe's folders: folding, its tabs fade and shrink together; opening, they come
-            // back one after another down the list.
+            // Folding, its card's edge comes up over its tabs where they are, and opening, it
+            // uncovers them, at every moment just where the card's is and as far over the row below.
             try? await Task.sleep(for: .milliseconds(700))
-            func sample(for seconds: Double) async -> [[Float]] {
-                var frames: [[Float]] = []
-                let begin = Date()
+            let nextHeader = reading.flatMap { browser.sidebar.groupHeaders[$0] }!
+            func sample(for seconds: Double) async -> [(card: CGFloat, covers: [CGFloat], below: CGFloat, still: Bool)] {
+                var frames: [(CGFloat, [CGFloat], CGFloat, Bool)] = []
+                let places = rows.map(\.frame), begin = Date()
                 while Date().timeIntervalSince(begin) < seconds {
-                    frames.append(rows.map { $0.isHidden ? 0 : $0.layer?.presentation()?.opacity ?? $0.layer?.opacity ?? 0 })
+                    let shown = TabListMotion.shownFrame(of: card)
+                    let covers = rows.compactMap { row -> CGFloat? in
+                        // Nil until it's first on screen.
+                        guard let cover = row.layer?.mask?.presentation() else { return nil }
+                        return row.frame.minY+cover.position.y
+                    }
+                    let still = zip(rows, places).allSatisfy { row, place in
+                        let layer = row.layer?.presentation() ?? row.layer
+                        return row.frame == place && layer?.opacity == 1 && CATransform3DIsIdentity(layer?.transform ?? CATransform3DIdentity)
+                    }
+                    frames.append((shown.maxY, covers, TabListMotion.shownFrame(of: nextHeader).minY, still))
                     try? await Task.sleep(for: .milliseconds(8))
                 }
                 return frames
             }
-            browser.toggleGroup(trip)
-            let folding = await sample(for: 0.4)
-            try? await Task.sleep(for: .milliseconds(400))
-            browser.toggleGroup(trip)
-            let opening = await sample(for: 0.6)
-            func half(_ frames: [[Float]], _ index: Int, below: Bool) -> Int? {
-                frames.firstIndex { below ? $0[index] < 0.5 : $0[index] >= 0.5 }
+            for name in ["Folding", "Opening"] {
+                browser.toggleGroup(trip)
+                let frames = await sample(for: 0.4)
+                try? await Task.sleep(for: .milliseconds(300))
+                print("\(name), the card's edge: \(frames.map { Int($0.card.rounded()) })")
+                let moving = frames.filter { !$0.covers.isEmpty }
+                check(moving.count > 8, "\(name), the edge is seen passing over its tabs (\(moving.count) samples)")
+                check(moving.allSatisfy { frame in frame.covers.allSatisfy { abs($0-frame.card) < 0.6 } }, "\(name), its tabs show just down to its card's edge")
+                let gaps = moving.map { $0.below-$0.card }
+                check((gaps.max() ?? 0)-(gaps.min() ?? 0) < 0.6, "The row below keeps its distance from it (\(gaps.min() ?? 0) to \(gaps.max() ?? 0))")
+                check(frames.allSatisfy(\.still), "\(name), its tabs stay where they are, as they are")
             }
-            print("Folding, opacities: \(folding.map { $0.map { String(format: "%.2f", $0) }.joined(separator: "/") })")
-            print("Opening, opacities: \(opening.map { $0.map { String(format: "%.2f", $0) }.joined(separator: "/") })")
-            let goneAt = (0..<rows.count).compactMap { half(folding, $0, below: true) }
-            let backAt = (0..<rows.count).compactMap { half(opening, $0, below: false) }
-            check(goneAt.count == rows.count && (goneAt.max() ?? 0)-(goneAt.min() ?? 0) <= 1, "Folding, its tabs fade together (half gone at samples \(goneAt))")
-            check(backAt.count == rows.count && zip(backAt, backAt.dropFirst()).allSatisfy { $1 > $0 },
-                  "Opening, they come back one after another down the list (half shown at samples \(backAt))")
-            check(rows.allSatisfy { !$0.isHidden && $0.alphaValue == 1 && ($0.layer?.presentation()?.opacity ?? 0) > 0.99 }, "And all show in the end")
+            check(rows.allSatisfy { !$0.isHidden && $0.layer?.mask == nil }, "And all show in the end")
             // Recorded, at full speed and at a quarter, folding and opening, the window brought to the
             // front for it so nothing else is recorded.
             if let shots, let window = browser.window, let host = browser.sidebar.rowsHost.layer {
                 NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
                 try? await Task.sleep(for: .milliseconds(500))
-                for (name, speed, seconds) in [("stagger", Float(1), 3), ("stagger-slow", Float(0.25), 7)] {
+                for (name, speed, seconds) in [("reveal", Float(1), 3), ("reveal-slow", Float(0.25), 7)] {
                     retime(host, speed: speed)
                     let recording = record(browser, to: shots.appendingPathComponent(name+".mov"), seconds: seconds)
                     try? await Task.sleep(for: .milliseconds(500))
@@ -235,7 +242,10 @@ import RiseCore
             }
             // Frame by frame: the list's motion held still at each moment, and the window photographed.
             if let shots, let window = browser.window, let host = browser.sidebar.rowsHost.layer {
-                for (step, moments) in [("fold", [0, 25, 50, 75, 100, 130]), ("open", [0, 20, 40, 60, 80, 100, 130, 170, 220])] {
+                let folding = [0, 30, 60, 90, 130, 180, 240]
+                for (step, moments) in [("fold", folding), ("open", folding), ("current-fold", folding), ("current-open", folding)] {
+                    // With the current tab the group's middle one, it passes over those above it.
+                    if step == "current-fold" { browser.select(opened[6].id); try? await Task.sleep(for: .milliseconds(500)) }
                     let start = host.convertTime(CACurrentMediaTime(), from: nil)
                     host.speed = 0; host.timeOffset = start
                     browser.toggleGroup(trip)
@@ -249,7 +259,41 @@ import RiseCore
                     host.beginTime = host.convertTime(CACurrentMediaTime(), from: nil)-held
                     try? await Task.sleep(for: .milliseconds(600))
                 }
+                browser.select(opened[3].id)
+                try? await Task.sleep(for: .milliseconds(400))
             }
+            // Dragged by its header, the whole group moves: down past the folded group under it and the
+            // last tab, and back, each a photograph of it held.
+            let sidebar: SidebarView = browser.sidebar, host = sidebar.rowsHost
+            func send(_ type: NSEvent.EventType, _ point: NSPoint) {
+                window.sendEvent(NSEvent.mouseEvent(with: type, location: host.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!)
+            }
+            let grab = NSPoint(x: 120, y: header.frame.minY+14), before = browser.tabs.map(\.id)
+            func pull(to y: CGFloat, from start: CGFloat) async {
+                for step in 1...20 { send(.leftMouseDragged, NSPoint(x: grab.x+4, y: start+(y-start)*CGFloat(step)/20)); try? await Task.sleep(for: .milliseconds(12)) }
+            }
+            send(.leftMouseDown, grab)
+            await pull(to: grab.y+24, from: grab.y)
+            check(sidebar.heldGroup?.groupID == trip && rows.allSatisfy { $0.superview === sidebar.heldGroup }, "Dragging its header lifts the whole group")
+            if let shots { photograph(browser, window, as: "drag-lifted", in: shots) }
+            await pull(to: grab.y+140, from: grab.y+24)
+            try? await Task.sleep(for: .milliseconds(300))
+            if let shots { photograph(browser, window, as: "drag-down", in: shots) }
+            check(browser.tabs.map(\.id) == Array(before[..<5])+Array(before[8...])+Array(before[5...7]), "It goes past the folded group whole, and the last tab")
+            send(.leftMouseUp, NSPoint(x: grab.x+4, y: grab.y+140))
+            try? await Task.sleep(for: .milliseconds(600))
+            check(sidebar.heldGroup == nil && rows.allSatisfy { $0.superview === host && !$0.isHidden }, "Let go, it settles into its place")
+            if let shots { photograph(browser, window, as: "drag-dropped", in: shots) }
+            let down = NSPoint(x: 120, y: header.frame.minY+14)
+            send(.leftMouseDown, down)
+            await pull(to: 10, from: down.y)
+            if let shots { photograph(browser, window, as: "drag-up", in: shots) }
+            send(.leftMouseUp, NSPoint(x: 124, y: 10))
+            try? await Task.sleep(for: .milliseconds(600))
+            check(browser.tabs.map(\.id) == Array(before[5...7])+Array(before[..<5])+Array(before[8...]), "And up to the top of the list, past the other group")
+            browser.reorderTabs(before, animated: false)
+            try? await Task.sleep(for: .milliseconds(300))
         }
         // A group's rows sit in from its background's edges.
         if let work, let background = browser.sidebar.groupBackgrounds[work], let row = browser.sidebar.rows[opened[2].id] {

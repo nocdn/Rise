@@ -73,7 +73,8 @@ final class DownloadRow: NSView {
         removeButton.image = TablerIcon.image(TablerIcon.cross, size: 18, strokeWidth: 1.75, description: "Remove from List")
         removeGlyph = removeButton.image
         previewButton.setHoverHint("Quick Look")
-        for button in [previewButton!, removeButton!, pauseButton] as [NSView] { button.layer?.cornerRadius = 7; button.layer?.cornerCurve = .continuous }
+        [previewButton!, removeButton!].forEach { $0.round(Corner.control(7)); $0.layer?.cornerCurve = .continuous }
+        pauseButton.round(Corner.control(7))
         icon.imageScaling = .scaleProportionallyUpOrDown
         title.font = .systemFont(ofSize: 13); title.textColor = .labelColor; title.lineBreakMode = .byTruncatingMiddle
         titleShimmer.configureForSmartRename(field: title)

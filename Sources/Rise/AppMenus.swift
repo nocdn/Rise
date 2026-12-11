@@ -124,6 +124,7 @@ import AppKit
         item(developerTools, "Show Page Source", #selector(BrowserController.showPageSource), "u", modifiers: [.command, .option], target: frontTarget)
         developerTools.addItem(.separator())
         item(developerTools, "Components", #selector(BrowserController.showComponents), target: frontTarget)
+        item(developerTools, "Simplified Styles", #selector(BrowserController.toggleStyleSet), target: frontTarget)
         item(developerTools, "Card Motion Tester", #selector(BrowserController.toggleCardMotionTester), target: frontTarget)
         item(developerTools, "Link Pulse Tester", #selector(BrowserController.toggleLinkPulseTester), target: frontTarget)
 

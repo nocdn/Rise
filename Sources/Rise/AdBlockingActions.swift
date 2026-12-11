@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor extension BrowserController {
-    /// The shield: turns blocking off or on for the site showing. With blocking off everywhere, it
+    /// Block Ads and Trackers, in the site controls: turns blocking off or on for the site showing. With blocking off everywhere, it
     /// turns it back on, for this site too.
     func toggleAdBlockingHere() {
         let url = commandTab?.url
@@ -25,10 +25,6 @@ import AppKit
             do {
                 try await change.value
                 guard self.blockingChangeGeneration == generation else { return }
-                // Switched in the site controls, they stay open through the reload it takes.
-                if self.siteControlsPopover.isShown, let tab = self.commandTab, let url = tab.page.url {
-                    self.siteControlsReload = (tab.id, url, Date().addingTimeInterval(5))
-                }
                 let visible = Set(self.visibleTabIDs)
                 for tab in self.tabs where tab.page.url != nil {
                     if visible.contains(tab.id) { tab.needsBlockingReload = false; tab.page.reloadIgnoringCache() }

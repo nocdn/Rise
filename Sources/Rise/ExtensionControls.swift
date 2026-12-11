@@ -2,7 +2,7 @@ import AppKit
 import RiseChromium
 
 /// Chrome extensions in Rise's chrome, as Arc has them: pinned ones in the sidebar's address row,
-/// every one in the site controls popover (where they're pinned and unpinned), and their popups in
+/// every one in the site controls (where they're pinned and unpinned), and their popups in
 /// the hover cards' card, under the button that opened them.
 @MainActor extension BrowserController {
     static let pinnedExtensionsKey = "Rise.PinnedExtensions"
@@ -44,7 +44,6 @@ import RiseChromium
     /// `anchor` (in the page bar), or the site controls button.
     func runExtension(_ id: String, anchor: NSView? = nil) {
         guard let tab = commandChromiumView, let action = extensionActions.first(where: { $0.extensionID == id }) else { return }
-        siteControlsPopover.close()
         guard let url = action.click(inTab: tab) else { return }
         showExtensionPopup(url, extensionID: id, anchor: anchor)
     }
@@ -59,7 +58,6 @@ import RiseChromium
             AuthenticationDiagnostics.popups.notice("Popup refused invalidActionOrExistingPopup=1")
             completion?(false); return
         }
-        siteControlsPopover.close()
         // One the extension opens itself (chrome.action.openPopup) comes from its pinned button
         // too, as a click on it does; or the site controls, as when it isn't pinned.
         let anchor = anchor ?? navBar.extensionButtons.first {
@@ -67,7 +65,7 @@ import RiseChromium
         }
         // An open Peek's comes out of its own bar's site controls, and stays inside its card.
         let anchorView: NSView = showsPeekBar ? (anchor.flatMap { $0.isDescendant(of: peekBar) ? $0 : nil } ?? peekBar.settingsButton)
-            : anchor ?? selectedBar.settingsButton
+            : anchor ?? siteControlsButton
         guard anchorView.window != nil else {
             AuthenticationDiagnostics.popups.notice("Popup refused missingWindow=1")
             completion?(false); return
@@ -164,7 +162,6 @@ import RiseChromium
     }
     /// Chrome's extensions page, as rise://extensions; open on one extension, given its id.
     func showExtensions(_ id: String? = nil) {
-        siteControlsPopover.close()
         addTab(url: URL(string: id.map { "rise://extensions/?id=\($0)" } ?? "rise://extensions")!)
     }
 
@@ -178,7 +175,6 @@ import RiseChromium
     func isExtensionInstalled(_ id: String) -> Bool { RCExtensions.actions.contains { $0.extensionID == id } }
     /// Installs a Web Store extension, after Rise's install sheet asks, and pins it, so it shows.
     func addFromWebStore(_ id: String) {
-        siteControlsPopover.close()
         ExtensionWindow.setUpInstallPrompt()
         RCExtensions.install(fromWebStore: id) { [weak self] success, error in
             MainActor.assumeIsolated {
@@ -531,7 +527,7 @@ import RiseChromium
 
 /// The hover cards' surface around an extension's page: their fill, edge, shadow and corners.
 @MainActor final class ExtensionPopupCard: FlippedView {
-    private let panel = Surface(radius: FindBar.radius)
+    private let panel = CardPanel(darkShadow: 0.12)
     /// The page's place, rounded as the card is.
     let content = FlippedView()
     var onPointer: ((Bool) -> Void)?
@@ -541,10 +537,6 @@ import RiseChromium
     init() {
         super.init(frame: .zero)
         wantsLayer = true; clipsToBounds = false; layer?.masksToBounds = false
-        panel.layer?.cornerCurve = .continuous; panel.layer?.borderWidth = 0.5
-        panel.layer?.shadowColor = NSColor.black.cgColor; panel.layer?.shadowOpacity = 0.12
-        panel.layer?.shadowRadius = 10; panel.layer?.shadowOffset = NSSize(width: 0, height: -3)
-        panel.clipsToBounds = false
         content.wantsLayer = true; content.layer?.cornerRadius = FindBar.radius
         content.layer?.cornerCurve = .continuous; content.layer?.masksToBounds = true
         panel.addSubview(content); addSubview(panel)
@@ -555,7 +547,7 @@ import RiseChromium
         appearance = theme.appearance
         fill = theme.isDark ? theme.popup : TabAppearance.selectedFill(theme)
         panel.fill = fill
-        KeroLitEdge.apply(to: panel, theme: theme)
+        panel.applyTheme(theme)
     }
     override func layout() {
         super.layout()

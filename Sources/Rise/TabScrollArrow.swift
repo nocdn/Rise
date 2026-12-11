@@ -13,9 +13,7 @@ final class TabScrollArrow: FlippedView {
         super.init(frame: NSRect(origin: .zero, size: Self.size))
         wantsLayer = true; clipsToBounds = false; layer?.masksToBounds = false
         setAccessibilityElement(false)
-        shade.shadowColor = NSColor.black.cgColor; shade.shadowRadius = 2
-        shade.shadowOffset = NSSize(width: 0, height: 1)
-        ring.fillColor = nil; ring.strokeColor = KeroLitEdge.ringColor
+        ring.fillColor = nil
         // The fill covers the inner half, leaving Light's half-point ring outside.
         ring.lineWidth = KeroLitEdge.ringWidth*2
         edge.startPoint = CGPoint(x: 0.5, y: 0); edge.endPoint = CGPoint(x: 0.5, y: 1)
@@ -25,6 +23,7 @@ final class TabScrollArrow: FlippedView {
         // Clipping the centred stroke leaves Dark's one-point gradient edge inside.
         edge.mask = edgeStroke; edgeHost.mask = edgeClip; edgeHost.addSublayer(edge)
         [shade, ring, base, fill, edgeHost].forEach { layer?.addSublayer($0) }
+        StyleSet.follow(self) { arrow in if let theme = arrow.theme { arrow.theme = nil; arrow.apply(theme) } }
     }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -36,8 +35,9 @@ final class TabScrollArrow: FlippedView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         base.fillColor = theme.background.cgColor
         fill.fillColor = PlainTabBackground.chosen(dark: dark).cgColor
-        ring.isHidden = dark; edgeHost.isHidden = !dark
-        shade.shadowOpacity = dark ? 0.16 : 0.08
+        ring.strokeColor = KeroLitEdge.ringColor(dark: dark)
+        ring.isHidden = dark && !StyleSet.isOn; edgeHost.isHidden = !ring.isHidden
+        shade.cast(Lift.resting(dark: dark, CastShadow(dark ? 0.16 : 0.08, blur: 4, y: 1)))
         CATransaction.commit()
     }
     override func layout() {

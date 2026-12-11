@@ -9,7 +9,8 @@ final class SkeletonLine: NSView {
     private let duration = Double.random(in: 1.3...1.7), delay = Double.random(in: 0...0.5)
     override init(frame: NSRect) {
         super.init(frame: frame)
-        wantsLayer = true; layer?.cornerRadius = 2; layer?.masksToBounds = true
+        wantsLayer = true; layer?.masksToBounds = true
+        StyleSet.follow(self) { $0.layer?.cornerRadius = Corner.small(2) }
         shimmer.startPoint = CGPoint(x: 0, y: 0.5); shimmer.endPoint = CGPoint(x: 1, y: 0.5)
         layer?.addSublayer(shimmer)
         applyTheme(dark: false)
@@ -214,7 +215,7 @@ final class PullRequestMetaRow: CardLinkRow {
     /// A label's cell insets its text by 2 pt; undo that so the title lines up with the description.
     static let labelPadding: CGFloat = 2
 
-    private let panel = Surface(radius: FindBar.radius)
+    private let panel = CardPanel()
     private let content = FlippedView()
     let titleLabel = CardTitleField(wrappingLabelWithString: "")
     let meta = PullRequestMetaRow()
@@ -289,12 +290,6 @@ final class PullRequestMetaRow: CardLinkRow {
         isHidden = true
         // The card is exactly the panel's size, so it must not clip the shadow around it.
         wantsLayer = true; layer?.masksToBounds = false; clipsToBounds = false
-        panel.layer?.cornerCurve = .continuous; panel.layer?.borderWidth = 0.5
-        panel.layer?.shadowColor = NSColor.black.cgColor; panel.layer?.shadowOpacity = 0.12
-        panel.layer?.shadowRadius = 10; panel.layer?.shadowOffset = NSSize(width: 0, height: -3)
-        // Giving a layer a corner radius turns clipping back on, which would cut the shadow
-        // off; the inner content view does the clipping instead.
-        panel.clipsToBounds = false
         content.wantsLayer = true; content.layer?.masksToBounds = true
         content.layer?.cornerRadius = FindBar.radius; content.layer?.cornerCurve = .continuous
         titleLabel.font = .systemFont(ofSize: 14, weight: .medium)
@@ -669,9 +664,7 @@ final class PullRequestMetaRow: CardLinkRow {
         return result
     }
     func applyTheme() {
-        panel.fill = background; KeroLitEdge.apply(to: panel, theme: theme)
-        // A dark page swallows a light shadow; it needs more weight to read at all.
-        panel.layer?.shadowOpacity = theme.isDark ? 0.45 : 0.12
+        panel.fill = background; panel.applyTheme(theme)
         titleLabel.textColor = theme.text
         meta.dark = theme.isDark; meta.muted = theme.muted
         moreButton.contentTintColor = theme.muted; moreButton.hoverColor = theme.text.withAlphaComponent(0.07)

@@ -77,21 +77,23 @@ import RiseCore
     var groupHeaders: [UUID: TabGroupHeader] = [:]
     var groupBackgrounds: [UUID: TabGroupBackground] = [:]
     var rowGroups: [UUID: UUID] = [:]
-    /// Rows of folded groups, out of the list, fading where they were; each folded group's rows in
-    /// order, the current tab's included; and the current tab's, kept in the list under its folded
-    /// group's header.
+    /// Rows of folded groups, out of the list, where they were; each folded group's rows in order,
+    /// the current tab's included, as a dragged group's are; and the current tab's, kept in the list
+    /// under its folded group's header.
     var foldedRows: [UUID: (row: NSView, group: UUID)] = [:]
     var foldedOrder: [UUID: [UUID]] = [:]
     var foldedKept: [UUID: UUID] = [:]
-    /// Rows a group opening brought back into the list, which fade in where they go rather than
-    /// sliding there.
-    var openingRows = Set<UUID>()
+    /// Rows just folded out of the list, or brought back into it, for the next layout to cover or
+    /// uncover where they are (`SidebarGroupReveal.swift`); and, for each group with any, the current
+    /// tab's row, which stays in the list and passes over them.
+    var turningRows = Set<UUID>()
+    var passingRows: [UUID: UUID] = [:]
     /// A dragged tab joined a group, or left one: the tab, and its group now.
     var onTabGroupChanged: ((UUID, UUID?) -> Void)?
-    /// Folded rows still fading, each with its fade's number, so an earlier fade ending late, after
-    /// quick clicks folded and opened the group again, leaves the row as it is.
+    /// Rows still being covered or uncovered, each with its motion's number, so an earlier one ending
+    /// late, after quick clicks folded and opened the group again, leaves the row as it is.
     var foldingRows: [UUID: Int] = [:]
-    var foldFades = 0
+    var reveals = 0
     var onToggleGroup: ((UUID) -> Void)?
     var onGroupMenu: ((UUID, NSEvent) -> Void)?
     var onRenameGroup: ((UUID, String) -> Void)?
@@ -244,7 +246,7 @@ import RiseCore
                                               pullRequestState: pullRequestState ?? { _ in nil }))
             row.setPlayback(paused: playbackState?(tab.id))
             if pinned.contains(tab.id) || inTiles.contains(tab.id) { if row.superview === rowsHost { row.removeFromSuperview() } }
-            else if group == nil && row.superview !== rowsHost && drag?.view !== row && returningDrag?.view !== row { rowsHost.addSubview(row) }
+            else if group == nil && !isInPlace(row) { rowsHost.addSubview(row) }
         }
         for id in Array(splitRows.keys) where !splits.contains(where: { $0.id == id }) { splitRows.removeValue(forKey: id)?.removeFromSuperview() }
         for group in splits {
@@ -253,7 +255,7 @@ import RiseCore
             splitRows[group.id] = row
             let groupID = group.id
             row.onMenu = { [weak self] event in self?.onSplitMenu?(groupID, event) }
-            if row.superview !== rowsHost && drag?.view !== row && returningDrag?.view !== row { rowsHost.addSubview(row) }
+            if !isInPlace(row) { rowsHost.addSubview(row) }
             row.update(selected: selected.map { group.contains($0.id) } ?? false, theme: theme)
         }
         displayedRows = []; orderedIDs = []
@@ -339,10 +341,9 @@ import RiseCore
         if shift != 0, animatesRows, window != nil, newTab.frame.width > 0 {
             [newTab, searchRow, scroll].forEach { PinnedLayout.slideVertically($0, from: -shift) }
         }
-        // At the list's end, a shorter list scrolls back by what it lost: the rows above slide down
-        // into the gap while those below stay where they are, rather than all jumping.
+        // Scrolled past a shorter list's end, it scrolls back by what it lost: the rows above slide
+        // down into the gap while those below stay where they are, rather than all jumping.
         let clip = scroll.contentView, oldHeight = rowsHost.frame.height, oldOffset = clip.bounds.minY
-        let atEnd = isScrolledToEnd
         // Where each row is now, which a card coming in grows out from.
         var shownFrames: [UUID: NSRect] = [:]
         for (row, id) in zip(displayedRows, orderedIDs) where row.frame.width > 0 { shownFrames[id] = row.frame }
@@ -352,21 +353,28 @@ import RiseCore
         targetFrames = [:]
         let plan = planList(width: w)
         let newHeight = max(plan.height+8, scroll.bounds.height)
-        let offset = atEnd && newHeight < oldHeight ? max(0, min(oldOffset, newHeight-clip.bounds.height)) : oldOffset
+        let furthest = max(0, newHeight-clip.bounds.height)
+        let offset = newHeight < oldHeight && oldOffset > furthest ? furthest : oldOffset
         let scrollShift = animatesRows && window != nil && drag == nil ? offset-oldOffset : 0
+        let stands = groupStands(shift: scrollShift), animatesGroups = animatesRows && window != nil && steadyWidth
+        // Everything that moves now starts in the same frame, at the same pace.
+        CATransaction.begin()
+        if !turningRows.isEmpty { TabListMotion.pace = .fold }
         for (index, row) in displayedRows.enumerated() {
             let target = plan.rows[index]
             targetFrames[orderedIDs[index]] = target
             if drag?.view !== row && returningDrag?.view !== row {
-                let opening = openingRows.contains(orderedIDs[index])
+                let opening = turningRows.contains(orderedIDs[index])
                 moveRow(row, to: target, animated: animatesRows && row.frame.width > 0 && !opening, reshaping: steadyWidth && window != nil,
                         shift: row.frame.width > 0 && !opening ? scrollShift : 0)
             }
         }
-        openingRows = []
         dropRowReshapes(keeping: displayedRows)
-        placeGroups(plan, from: shownFrames, animated: animatesRows && window != nil, reshaping: steadyWidth)
-        placeSelections(plan, from: shownFrames, animated: animatesRows && window != nil)
+        placeGroups(plan, from: shownFrames, stands: stands, animated: animatesGroups, reshaping: steadyWidth, shift: scrollShift)
+        coverRows(plan, from: stands, animated: animatesGroups && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        placeSelections(plan, from: shownFrames, animated: animatesGroups, shift: scrollShift)
+        TabListMotion.pace = .list
+        CATransaction.commit()
         rowsHost.frame = NSRect(x: 0, y: 0, width: w, height: newHeight)
         leavingRows.frame = rowsHost.bounds
         if offset != oldOffset {

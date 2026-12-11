@@ -137,6 +137,8 @@ struct AddressSuggestion {
         emptyCommands.textColor = style.detail(theme)
         fill = background; cornerRadius = style.cornerRadius
         let border = style.border(theme); layer?.borderColor = border.color.cgColor; layer?.borderWidth = border.width
+        // The style set's cards are all lit from above in Dark, this one among them.
+        if StyleSet.isOn { KeroLitEdge.apply(to: self, theme: theme) } else { KeroLitEdge.remove(from: self) }
         let shadows = style.shadows(theme)
         // Two shadows, as one NSShadow can't: CSS blurs, whose spread is twice a layer's radius.
         shadow = nil

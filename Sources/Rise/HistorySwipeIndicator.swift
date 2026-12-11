@@ -75,7 +75,7 @@ struct HistoryListEntry {
         bubble.layerUsesCoreImageFilters = true
         addSubview(bubble)
         for layer in [fill, ring] { layer.cornerCurve = .continuous }
-        ring.borderWidth = KeroLitEdge.ringWidth; ring.borderColor = KeroLitEdge.ringColor
+        ring.borderWidth = KeroLitEdge.ringWidth
         litEdge.startPoint = CGPoint(x: 0.5, y: 0); litEdge.endPoint = CGPoint(x: 0.5, y: 1)
         litEdge.colors = KeroLitEdge.colors; litEdgeShape.fillRule = .evenOdd; litEdge.mask = litEdgeShape
         chevron.fillColor = nil; chevron.lineCap = .round; chevron.lineJoin = .round; chevron.lineWidth = 2.6
@@ -89,7 +89,7 @@ struct HistoryListEntry {
         bubble.layer?.addSublayer(litEdge)
         bubble.layer?.addSublayer(chevron)
         resetSprings()
-        applyTheme()
+        StyleSet.follow(self) { $0.applyTheme() }
     }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -116,7 +116,8 @@ struct HistoryListEntry {
         highlight.dark = dark
         shadows.forEach { $0.removeFromSuperlayer() }
         // Kero's raised surface (PageSurface), a little deeper as it floats over the page.
-        let specs: [(y: CGFloat, blur: CGFloat, opacity: Float)] = dark
+        let raised = Lift.raised.shadow(dark: dark)
+        let specs: [(y: CGFloat, blur: CGFloat, opacity: Float)] = StyleSet.isOn ? [(raised.y, raised.blur, Float(raised.opacity))] : dark
             ? [(1, 1, 0.25), (2, 4, 0.22), (8, 20, 0.3)] : [(1, 2, 0.08), (2, 6, 0.06), (8, 22, 0.1)]
         shadows = specs.map { spec in
             let shadow = CALayer()

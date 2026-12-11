@@ -40,7 +40,8 @@ import RiseCore
             // Half a row is narrower, so its close button is smaller too.
             close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: close.toolTip)?
                 .withSymbolConfiguration(.init(pointSize: isSplitMember ? Self.splitCloseSymbol : 13, weight: .regular))
-            close.layer?.cornerRadius = isSplitMember ? 5 : 6
+            let member = isSplitMember
+            close.round(member ? Corner.small(5) : Corner.control(6))
             style()
         }
     }
@@ -48,7 +49,7 @@ import RiseCore
     /// Its corners: a tab's, or, set into a group's card, the card's less the room between them, so
     /// the two curves run alongside. A split's halves take their pair's, a little less again.
     var listRadius = TabAppearance.radius { didSet { if listRadius != oldValue { round() } } }
-    var cornerRadius: CGFloat { isSplitMember ? max(0, listRadius-3) : listRadius }
+    var cornerRadius: CGFloat { isSplitMember ? Corner.inside(listRadius, by: 3) : listRadius }
     /// Its corners follow `cornerRadius` at once, a frame at a time as it moves into a card.
     private func round() {
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -456,7 +457,8 @@ final class TabBadge: FlippedView {
     private var color = NSColor.labelColor
     override init(frame: NSRect) {
         super.init(frame: frame)
-        wantsLayer = true; layer?.cornerRadius = 5; layer?.cornerCurve = .continuous
+        wantsLayer = true; layer?.cornerCurve = .continuous
+        StyleSet.follow(self) { $0.layer?.cornerRadius = Corner.small(5) }
         setAccessibilityElement(false)
     }
     required init?(coder: NSCoder) { fatalError() }

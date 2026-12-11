@@ -50,6 +50,12 @@ Google profile card, pausing downloads, what Page Assistant reads, site search l
 the swipe's page probe and hard reloads (Tests/Live/ChromiumMediaChecks.swift). Both are tests written for XCTest
 (Tests/Live/LiveXCTest.swift), with pages at the addresses they name (scripts/live-fixture-server.py).
 
+Nothing comes up on the screen: the checks' windows stay under the desktop picture, where they draw,
+take the checks' clicks and can be photographed by number, and the app in front stays in front
+(Tests/Offstage/Offstage.m). RISE_ONSCREEN=1 shows them, for what needs the real screen: native full
+screen, pop-up menus, photographs of an area of the screen, and the pointer itself. Whoever's at the
+Mac loses the keyboard to it, so ask them first.
+
 Chromium only runs from an app bundle with its helpers, so the check runs as the main program of
 a copy of build/Rise.app (made by ./scripts/build.sh with the engine built), or of the app at
 RISE_LIVE_APP. Frames are kept in RISE_PEEK_OUT, or a temporary folder that's removed afterwards."""
@@ -97,6 +103,8 @@ objects += [str(path) for path in (debug / "RiseCore.build").glob("*.o")]
 # Only objects whose sources are still there: a build keeps those of files since removed.
 engine_sources = {path.name for path in (root / "Sources/RiseChromium").glob("*.m")}
 objects += [str(path) for path in (debug / "RiseChromium.build").glob("*.o") if path.name[:-2] in engine_sources]
+# Keeps the check's windows under the desktop picture, and the app in front in front (Tests/Offstage/Offstage.m).
+objects += [str(path) for path in (debug / "Offstage.build").glob("*.o")]
 # The engine itself: the fork's framework, as the app has it.
 engine_linking = ["-F", str(app / "Contents/Frameworks"), "-framework", "Chromium Framework", "-framework", "Sparkle",
                    "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]
@@ -201,7 +209,7 @@ if check == "features" or check.endswith(".swift"):
     # Media plays without a click, and the camera is Chromium's made-up one, so no real camera is asked for.
     # rise-check.test is an ordinary site to the filter lists, which leave local addresses alone.
     arguments = ["--autoplay-policy=no-user-gesture-required", "--use-fake-device-for-media-stream",
-                 "--host-resolver-rules=MAP rise-check.test 127.0.0.1, MAP other-check.test 127.0.0.1, MAP pagead2.googlesyndication.com 127.0.0.1"]
+                 "--host-resolver-rules=MAP rise-check.test 127.0.0.1, MAP *.rise-check.test 127.0.0.1, MAP other-check.test 127.0.0.1, MAP pagead2.googlesyndication.com 127.0.0.1"]
 if fixtures:
     # One HTTPS server for every fixture address, with a certificate made for the run.
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=rise-check",
@@ -417,7 +425,7 @@ try:
     # RISE_LLDB_BREAK=<function> also prints where that function is called from, each time.
     breaks = [arg for name in filter(None, os.environ.get("RISE_LLDB_BREAK", "").split(","))
               for arg in ("-o", f"breakpoint set -n '{name}'", "-o", "breakpoint command add -o 'bt 25' -o continue 1")]
-    debugger = ["lldb", "--batch", *breaks, "-o", "run", "-k", "bt 40", "-k", "quit 1", "--"] if os.environ.get("RISE_LLDB") else []
+    debugger = ["lldb", "--batch", *breaks, "-o", "process launch -X false", "-k", "bt 40", "-k", "quit 1", "--"] if os.environ.get("RISE_LLDB") else []
     result = subprocess.run([*debugger, str(executable), *arguments], env=environment)
 finally:
     for server in servers:

@@ -15,7 +15,7 @@ import AppKit
     private let swirl = CAGradientLayer()
     private let counter = CAGradientLayer()
     private let dots = CALayer()
-    private var bandWidth: CGFloat = 0
+    private var bandWidth: CGFloat = 0, bandRadius: CGFloat = 0
     private(set) var isShowing = false
 
     override init(frame: NSRect) {
@@ -123,8 +123,8 @@ import AppKit
         // The band the light shows in: wider on a bigger page, in steps, so it's drawn rarely.
         let width = (min(max(min(bounds.width, bounds.height)*0.14, 60), 150)/8).rounded()*8
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        if width != bandWidth || band.contentsScale != scale {
-            bandWidth = width
+        if width != bandWidth || bandRadius != PageAppearance.radius || band.contentsScale != scale {
+            bandWidth = width; bandRadius = PageAppearance.radius
             band.contents = Self.bandImage(width: width, radius: PageAppearance.radius, scale: scale)
             band.contentsScale = scale
             let whole = 2*width+1

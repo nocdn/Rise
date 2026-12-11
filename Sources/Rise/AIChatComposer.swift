@@ -287,12 +287,9 @@ import RiseCore
         // clipping back on, which would cut it off, as with the find bar's panel; `content` clips instead.
         clipsToBounds = false; card.clipsToBounds = false
         card.layer?.cornerCurve = .continuous; card.layer?.borderWidth = 0.5
-        card.layer?.shadowColor = NSColor.black.cgColor; card.layer?.shadowOpacity = 0.12
-        card.layer?.shadowRadius = 3
-        // The card's layer is flipped, so down is positive.
-        card.layer?.shadowOffset = NSSize(width: 0, height: 1.5)
         content.wantsLayer = true; content.layer?.masksToBounds = true
-        content.layer?.cornerRadius = AIChatStyle.composerRadius; content.layer?.cornerCurve = .continuous
+        content.layer?.cornerCurve = .continuous
+        StyleSet.follow(content) { $0.layer?.cornerRadius = AIChatStyle.composerRadius }
 
         // Rich, so undo brings a deleted mention back as itself; what's pasted or dropped in is
         // still plain text (`AIChatInputView`).
@@ -344,7 +341,8 @@ import RiseCore
     func applyColors(_ colors: AIChatColors) {
         self.colors = colors
         card.fill = colors.composer; card.layer?.borderColor = colors.composerBorder.cgColor
-        card.layer?.shadowOpacity = colors.dark ? 0.3 : 0.12
+        card.cast(Lift.resting(dark: colors.dark, CastShadow(colors.dark ? 0.3 : 0.12, blur: 6, y: 1.5)))
+        card.clipsToBounds = false
         input.textColor = colors.text; input.insertionPointColor = colors.text
         input.typingAttributes = inputAttributes(colors.text)
         input.defaultParagraphStyle = AIChatStyle.paragraph(lineHeight: AIChatStyle.inputLineHeight)

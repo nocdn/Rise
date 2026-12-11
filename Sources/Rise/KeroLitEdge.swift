@@ -6,7 +6,8 @@ import AppKit
 /// half a point of faint black just outside.
 enum KeroLitEdge {
     static let ringWidth: CGFloat = 0.5
-    static var ringColor: CGColor { NSColor.black.withAlphaComponent(0.06).cgColor }
+    /// The style set's has an edge for Dark too, in place of the lit one.
+    static func ringColor(dark: Bool) -> CGColor { Hairline.quiet(dark: dark, .black.withAlphaComponent(0.06)).cgColor }
     static let text = NSColor(hex: 0xECECF0)
     static let width: CGFloat = 1
     static var colors: [CGColor] { [text.withAlphaComponent(0.18), text.withAlphaComponent(0.06)].map(\.cgColor) }
@@ -21,13 +22,17 @@ enum KeroLitEdge {
     @MainActor static func apply(to panel: Surface, theme: RiseTheme) {
         let dark = theme.isDark
         panel.layer?.borderColor = dark ? NSColor.clear.cgColor : theme.border.cgColor
-        let edge = panel.subviews.compactMap { $0 as? KeroLitEdgeView }.first ?? {
+        let worn = panel.subviews.compactMap { $0 as? KeroLitEdgeView }.first
+        // Made once Dark wants it, by when the card's contents are in, so it's over them.
+        guard dark else { worn?.isHidden = true; return }
+        let edge = worn ?? {
             let edge = KeroLitEdgeView(frame: panel.bounds); edge.autoresizingMask = [.width, .height]
             panel.addSubview(edge); return edge
         }()
         edge.radius = panel.layer?.cornerRadius ?? 0
-        edge.isHidden = !dark
+        edge.isHidden = false
     }
+    @MainActor static func remove(from panel: Surface) { panel.subviews.first { $0 is KeroLitEdgeView }?.removeFromSuperview() }
 }
 
 /// The lit edge over a card, above its contents and taking no clicks.

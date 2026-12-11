@@ -47,13 +47,20 @@ final class PeekGhost: Surface {
     /// The pages it shows live, kept until it goes.
     var holds: [AnyObject] = []
 
-    init(color: NSColor) {
-        clip = Surface(color: color, radius: 8)
-        super.init(color: .clear, radius: 8)
+    /// A Peek's corners and shadow, a QR code's card's among them.
+    static var radius: CGFloat { Corner.card(8) }
+    static func shadow(_ theme: RiseTheme) -> CastShadow { Lift.floating(dark: theme.isDark, CastShadow(0.25, blur: 16, y: -2)) }
+    private let theme: RiseTheme
+    /// How heavy its shadow is once it's there.
+    var shadowOpacity: Float { Float(Self.shadow(theme).opacity) }
+
+    init(theme: RiseTheme) {
+        self.theme = theme
+        clip = Surface(color: theme.page, radius: Self.radius)
+        super.init(color: .clear, radius: Self.radius)
         // AppKit clips layer-backed views by default, which would hide the shadow.
         layer?.masksToBounds = false
-        layer?.shadowColor = NSColor.black.cgColor; layer?.shadowOpacity = 0.25
-        layer?.shadowRadius = 8; layer?.shadowOffset = NSSize(width: 0, height: -2)
+        layer?.cast(Self.shadow(theme))
         clip.layer?.masksToBounds = true; clip.clipsToBounds = true
         // Smoothed corners, as the Peek card it hands over to.
         layer?.cornerCurve = .continuous; clip.layer?.cornerCurve = .continuous
@@ -173,15 +180,16 @@ extension NSView {
     static let peekPageScale: CGFloat = 0.982
     var peekMotionAllowed: Bool { window?.isVisible == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-    /// Sends the lookup to the page immediately, so it is not queued behind other work.
-    func peekLink(in page: WebPage, locate: Bool, selection: Bool = false, only: Bool = false, completion: @escaping (PeekOrigin?) -> Void) {
-        Task { completion(await peekLink(in: page, locate: locate, selection: selection, only: only)) }
+    /// Sends the lookup to the page immediately, so it is not queued behind other work. It finds the
+    /// link at `place` in the page's view, as where its menu opened, or else under the pointer.
+    func peekLink(in page: WebPage, locate: Bool, selection: Bool = false, only: Bool = false, at place: NSPoint? = nil, completion: @escaping (PeekOrigin?) -> Void) {
+        Task { completion(await peekLink(in: page, locate: locate, selection: selection, only: only, at: place)) }
     }
-    func peekLink(in page: WebPage, locate: Bool, selection: Bool = false, only: Bool = false) async -> PeekOrigin? {
+    func peekLink(in page: WebPage, locate: Bool, selection: Bool = false, only: Bool = false, at place: NSPoint? = nil) async -> PeekOrigin? {
         let web = page.view
         guard let window = web.window, !page.isMagnified, !web.isHiddenOrHasHiddenAncestor, web.bounds.width > 0 else { return nil }
         let zoom = max(0.01, page.zoom)
-        var point = web.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        var point = place ?? web.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         if !web.isFlipped { point.y = web.bounds.height - point.y }
         let inside = point.x >= 0 && point.y >= 0 && point.x <= web.bounds.width && point.y <= web.bounds.height
         let arguments: [String: Any] = ["x": inside ? point.x/zoom : -1, "y": inside ? point.y/zoom : -1, "locate": locate, "selection": selection, "only": only]
@@ -303,7 +311,7 @@ extension NSView {
         if livePeekResize, let start, origin?.rootFrame != nil {
             shrinkIntoPeekLive(card: card, web: page.view, from: start); return
         }
-        let ghost = PeekGhost(color: theme.page)
+        let ghost = PeekGhost(theme: theme)
         shapePeekGhost(ghost, like: target, bar: peekBarStill()); ghost.page.alphaValue = 0
         root.addSubview(ghost, positioned: .above, relativeTo: card)
         showPeekLink(origin, in: ghost)
@@ -313,7 +321,7 @@ extension NSView {
         fadePeekView(ghost.link, to: 0, delay: 0.01, duration: 0.09)
         streamPeekPage(into: ghost, from: page)
         let spring = origin?.rootFrame == nil ? Self.peekOpenSpring : Self.peekUnexpandSpring
-        ghost.layer?.shadowOpacity = 0; ghost.fadeShadow(to: 0.25, duration: spring.perceptualDuration*0.6)
+        ghost.layer?.shadowOpacity = 0; ghost.fadeShadow(to: ghost.shadowOpacity, duration: spring.perceptualDuration*0.6)
         ghost.place(target, spring: spring)
         if peekSwipePull > 0 { applyPeekSwipeTransform() }
         recedePage(true, along: spring)
@@ -349,7 +357,7 @@ extension NSView {
     func playPeekClose(card: Surface, backdrop: Surface?, page: NSImage?, live: WebPage?, origin: PeekOrigin?, bar: PeekBarStill? = nil, token: UUID) {
         guard token == peekMotionToken else { return }
         peekMotionToken = nil; peekLeftovers = []
-        let ghost = PeekGhost(color: theme.page); ghost.pageImage = page
+        let ghost = PeekGhost(theme: theme); ghost.pageImage = page
         shapePeekGhost(ghost, like: card.frame, bar: bar); ghost.link.alphaValue = 0
         let start = visiblePeekFrame(card)
         root.addSubview(ghost, positioned: .above, relativeTo: card)

@@ -5,10 +5,10 @@ import AppKit
 @MainActor final class AdBlockPrompt {
     static let reloads = 3, within: TimeInterval = 20
     static let message = "Disable ad-blocking on this site?"
-    /// The site controls' slashed shield, as heavy and as large as the panel's and the bar's icons.
-    static let icon = AdBlockButton.slashedShield(canvas: 16, pointSize: 14, weight: .medium, stroke: 1.33, description: "Ad-blocking")
+    /// A slashed shield, as heavy and as large as the panel's and the bar's icons.
+    static let icon = SlashedShield.image(canvas: 16, pointSize: 14, weight: .medium, stroke: 1.33, description: "Ad-blocking")
     /// A little smaller in the page bar, in the same box, so the words stay where they'd be.
-    static let noticeIcon = AdBlockButton.slashedShield(canvas: 16, pointSize: 12, weight: .medium, stroke: 1.15, description: "Ad-blocking")
+    static let noticeIcon = SlashedShield.image(canvas: 16, pointSize: 12, weight: .medium, stroke: 1.15, description: "Ad-blocking")
     static let noticeNudge: CGFloat = 3
     weak var browser: BrowserController?
     let panel = PermissionPanel()
@@ -95,10 +95,6 @@ import AppKit
     }
     private func reloadPages(of site: String) {
         guard let browser else { return }
-        // Asked for in the site controls, they stay open through the reload.
-        if browser.siteControlsPopover.isShown, let tab = browser.selectedTab, let url = tab.page.url {
-            browser.siteControlsReload = (tab.id, url, Date().addingTimeInterval(5))
-        }
         let visible = Set(browser.visibleTabIDs)
         for tab in browser.tabs where AdBlocker.site(of: tab.page.url).map({ $0 == site || $0.hasSuffix("."+site) }) == true {
             if visible.contains(tab.id) { tab.needsBlockingReload = false; tab.page.reloadIgnoringCache() }
@@ -129,5 +125,39 @@ private enum AdBlockHiddenPage {
     @MainActor static func close(_ page: WebPage) {
         page.view.superview?.removeFromSuperview()
         (page as? ChromiumPage)?.browserView.close()
+    }
+}
+
+/// Ad blocking's icon: a shield with a slash drawn across it, its own stroke over the symbol, as
+/// `shield.slash` sits differently in its box.
+enum SlashedShield {
+    /// The slash, as `shield.slash` has it, in points with the symbol at `drawnAt`:
+    /// its reach from the middle of the shield's ink, and the gap each side of it.
+    private static let drawnAt: CGFloat = 16.32, reach: CGFloat = 7.5, gap: CGFloat = 1.1
+    /// The middle of the shield's ink in its 18 by 20 box, measured from the bottom left.
+    private static let inkCenter = CGPoint(x: 8.25, y: 9.94)
+    /// `pointSize` is the symbol's; the slash keeps its proportions, in a `stroke` wide line.
+    static func image(canvas: CGFloat, pointSize: CGFloat, weight: NSFont.Weight, stroke: CGFloat, description: String) -> NSImage {
+        let symbol = NSImage(systemSymbolName: "shield", accessibilityDescription: nil)!
+            .withSymbolConfiguration(.init(pointSize: pointSize, weight: weight))!
+        let ratio = pointSize/Self.drawnAt
+        let image = NSImage(size: NSSize(width: canvas, height: canvas), flipped: false) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            let middle = canvas/2
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            symbol.draw(in: NSRect(x: middle-inkCenter.x*ratio, y: middle-inkCenter.y*ratio, width: symbol.size.width, height: symbol.size.height))
+            let reach = Self.reach*ratio
+            context.setLineCap(.round)
+            context.move(to: CGPoint(x: middle-reach, y: middle+reach)); context.addLine(to: CGPoint(x: middle+reach, y: middle-reach))
+            let line = context.path
+            context.setBlendMode(.clear); context.setLineWidth(stroke+2*Self.gap*ratio); context.strokePath()
+            context.setBlendMode(.normal); context.setStrokeColor(NSColor.black.cgColor); context.setLineWidth(stroke)
+            if let line { context.addPath(line) }
+            context.strokePath()
+            context.endTransparencyLayer()
+            return true
+        }
+        image.isTemplate = true; image.accessibilityDescription = description
+        return image
     }
 }

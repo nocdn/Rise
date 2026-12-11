@@ -27,43 +27,66 @@ final class SiteControlsTests: XCTestCase {
         store.setAutomaticPictureInPicture(false, origin: origin)
         XCTAssertFalse(SitePermissions(preferences: defaults).automaticPictureInPicture(origin: origin))
     }
-    @MainActor func testNativeSettingsUseOneMaterialAndKeepActionsWithoutRedundantControls() throws {
+    @MainActor private func browser(at address: String, _ defaults: UserDefaults) -> BrowserController {
         _ = NSApplication.shared
-        let suite = "Rise.SettingsTests.\(UUID())", defaults = UserDefaults(suiteName: suite)!
         let browser = BrowserController(sessionURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), restore: false, preferences: defaults)
-        defer { browser.siteControlsPopover.animates = false; browser.siteControlsPopover.close(); browser.saveWork?.cancel(); browser.window?.orderOut(nil); defaults.removePersistentDomain(forName: suite) }
-        let tab = browser.addTab(); tab.requestedURL = URL(string: "https://example.com")
+        browser.addTab().requestedURL = URL(string: address)
         browser.showWindow(nil); browser.update()
-        browser.siteMenu()
-        XCTAssertTrue(browser.siteControlsPopover.isShown)
-        XCTAssertEqual(browser.siteControlsPopover.behavior, .transient)
-        XCTAssertTrue(browser.selectedBar.isHovered, "The address stays as if hovered while its controls show")
-        XCTAssertTrue(browser.selectedBar.settingsButton.allowsInteraction && browser.selectedBar.settingsButton.hover == false && browser.selectedBar.settingsButton.holdsHover)
-        let content = try XCTUnwrap(browser.siteControlsPopover.contentViewController as? SiteControlsController)
-        XCTAssertEqual(content.view.frame.width, 240)
-        XCTAssertEqual(content.quickActions.count, 4)
-        XCTAssertEqual(content.quickActions.map(\.toolTip), ["Share Page", "Capture Whole Page", "Block Ads", "More Site Controls"])
-        let adBlock = try XCTUnwrap(content.quickActions[2] as? AdBlockButton)
-        XCTAssertFalse(adBlock.showsSlash)
-        XCTAssertEqual(adBlock.title, "", "Only the symbol shows on it")
-        adBlock.performClick(nil)
+        return browser
+    }
+    @MainActor func testSiteControlsAreAMenuUnderTheirButton() throws {
+        let suite = "Rise.SettingsTests.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+        let browser = browser(at: "https://example.com", defaults)
+        defer { browser.saveWork?.cancel(); browser.window?.orderOut(nil); defaults.removePersistentDomain(forName: suite) }
+        let bar = browser.selectedBar, button = bar.settingsButton, tab = try XCTUnwrap(browser.selectedTab)
+        var menus: [NSMenu] = []
+        browser.presentContextMenu = { menu, point, view in
+            menus.append(menu.separatingIconSections())
+            XCTAssertTrue(view === button); XCTAssertGreaterThanOrEqual(point.y, button.bounds.maxY, "Below it")
+            XCTAssertTrue(bar.isHovered, "The address stays as if hovered while its controls show")
+            XCTAssertTrue(button.allowsInteraction && button.holdsHover && browser.siteControlsBar === bar)
+        }
+        // The menu opens on the press, as macOS's do.
+        button.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: button.convert(NSPoint(x: 14, y: 14), to: nil), modifierFlags: [], timestamp: 0,
+                                                  windowNumber: browser.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        let menu = try XCTUnwrap(menus.first)
+        XCTAssertEqual(menus.count, 1)
+        XCTAssertFalse(button.holdsHover || browser.siteControlsBar != nil, "Closed, the bar follows the pointer again")
+        let airDrop = AirDropMenuItem.canSend([try XCTUnwrap(tab.url)]) ? ["AirDrop"] : []
+        XCTAssertEqual(menu.items.map(\.title), ["Share…"]+airDrop+["", "Capture Whole Page", "", "Block Ads and Trackers", "", "Extensions", "Site Settings", "", "More Site Controls…"])
+        XCTAssertFalse(menu.mixesIconsInASection)
+        XCTAssertNil(menu.item(withTitle: "Capture Whole Page")?.image)
+        XCTAssertTrue(menu.items.filter { !$0.isSeparatorItem }.allSatisfy(\.isEnabled))
+        func submenu(_ title: String, in menu: NSMenu) -> [String] { menu.item(withTitle: title)?.submenu?.items.map(\.title) ?? [] }
+        XCTAssertEqual(submenu("Capture Whole Page", in: menu), ["JPEG", "PDF"])
+        XCTAssertEqual(submenu("Extensions", in: menu), ["Get Extensions…"])
+        XCTAssertEqual(submenu("Site Settings", in: menu), ["Clear Cache", "Clear Cookies", "Clear Both"])
+
+        // The check turns blocking off and on for this site alone.
+        func blocking() throws -> NSMenuItem { try XCTUnwrap(browser.makeSiteControlsMenu().item(withTitle: "Block Ads and Trackers")) }
+        func choose(_ item: NSMenuItem) { _ = item.target?.perform(item.action) }
+        XCTAssertEqual(try blocking().state, .on)
+        choose(try blocking())
         XCTAssertTrue(browser.adBlocker.enabled, "It's only this site")
         XCTAssertFalse(browser.adBlocker.isBlocking(on: tab.url))
         XCTAssertTrue(browser.adBlocker.isBlocking(on: URL(string: "https://example.org")))
-        XCTAssertTrue(adBlock.showsSlash)
-        XCTAssertEqual(adBlock.accessibilityValue() as? String, "Off")
-        XCTAssertTrue(browser.siteControlsPopover.isShown, "It stays open to show the change")
-        adBlock.performClick(nil)
+        XCTAssertEqual(try blocking().state, .off)
+        choose(try blocking())
         XCTAssertTrue(browser.adBlocker.isBlocking(on: tab.url))
-        XCTAssertFalse(adBlock.showsSlash)
-        XCTAssertFalse(content.view.subviews.contains { $0 is NSVisualEffectView })
-        XCTAssertEqual(content.extensionsButton.layer?.cornerRadius, content.quickActions[0].layer?.cornerRadius)
-        XCTAssertFalse(content.view.subviews.contains { ($0 as? NSButton)?.title == "Secure" || ($0 as? NSButton)?.title == "Not Secure" })
-        XCTAssertTrue(content.rows.values.allSatisfy { $0.subviews.filter { $0 is NSImageView }.count == 1 }, "Each row has only its status icon")
-        XCTAssertTrue(content.rows.isEmpty, "The Settings heading and all four toggles have moved out of the popover")
-        XCTAssertFalse(content.view.subviews.contains { ($0 as? NSTextField)?.stringValue == "Settings" })
-        XCTAssertLessThan(content.view.frame.height, 180, "The popover ends below its extension tiles")
-        XCTAssertEqual(browser.makeMoreSiteMenu().items.filter { !$0.isSeparatorItem }.map(\.title), ["Copy URL", "Site Information", "Save Page Screenshot…", "Split View", "Search Engine", "Theme", "AI Provider", "Gmail Preview Category", "Hide Notification Counts", "Show Repository Under Pull and Merge Request Tabs", "Live Page While Expanding Peek", "Animate Developer Tools", "Simulated Full Screen", "Clear Browsing History…", "Camera Permissions…", "Microphone Permissions…", "Location Permissions…"])
+
+        // A permission shows once it has been answered, with its answers in a menu of its own.
+        let origin = try XCTUnwrap(SitePermissions.origin(tab.url))
+        browser.setSitePermission(.block, for: .camera, origin: origin)
+        let decided = browser.makeSiteControlsMenu(), camera = try XCTUnwrap(decided.item(withTitle: "Camera")?.submenu)
+        XCTAssertEqual(camera.items.map(\.title), ["Ask Every Time", "Allow", "Block"])
+        XCTAssertEqual(camera.items.map(\.state), [.off, .off, .on])
+        choose(camera.items[1])
+        XCTAssertEqual(browser.sitePermissions.permission(.camera, origin: origin), .allow)
+
+        // Without the engine, More is a menu too.
+        menus = []; browser.presentContextMenu = { menu, _, _ in menus.append(menu) }
+        choose(try XCTUnwrap(decided.items.last))
+        XCTAssertEqual(menus.first?.items.filter { !$0.isSeparatorItem }.map(\.title), ["Copy URL", "Site Information", "Save Page Screenshot…", "Split View", "Search Engine", "Theme", "AI Provider", "Gmail Preview Category", "Hide Notification Counts", "Show Repository Under Pull and Merge Request Tabs", "Live Page While Expanding Peek", "Animate Developer Tools", "Simulated Full Screen", "Clear Browsing History…", "Microphone", "Location"])
         XCTAssertFalse(browser.cookieConsent.isEnabled(for: tab.url))
         let privacy = browser.riseSettingRows("privacy")
         XCTAssertEqual(privacy.first?["key"] as? String, "notificationPermission")
@@ -71,14 +94,55 @@ final class SiteControlsTests: XCTestCase {
         XCTAssertEqual(browser.sitePermissions.permission(.notifications, origin: SitePermissions.origin(tab.url)), .block)
         browser.setRiseSetting("permission|notifications|https://example.com:443", "ask")
         XCTAssertEqual(browser.sitePermissions.permission(.notifications, origin: SitePermissions.origin(tab.url)), .ask)
-        browser.refreshSiteControls()
-        XCTAssertTrue(browser.siteControlsPopover.contentViewController === content)
-        browser.siteControlsPopover.animates = false
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-        browser.siteControlsPopover.close()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        XCTAssertFalse(browser.siteControlsPopover.isShown)
-        XCTAssertFalse(browser.navBar.settingsButton.holdsHover, "Closed, the bar follows the pointer again")
+    }
+    @MainActor func testDeveloperModesBarHasTheSameSiteControls() throws {
+        let suite = "Rise.SettingsTests.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+        let browser = browser(at: "http://localhost:3000", defaults)
+        defer { browser.saveWork?.cancel(); browser.window?.orderOut(nil); defaults.removePersistentDomain(forName: suite) }
+        let regular = browser.makeSiteControlsMenu().separatingIconSections().items.map(\.title)
+        try XCTUnwrap(browser.selectedTab).developer = true; browser.update()
+        let button = browser.developerSiteControls
+        XCTAssertEqual(browser.devButtons.map(\.toolTip), ["Copy URL", "Capture whole page", "JavaScript Console", "View page source", "Site controls", "Split view"])
+        XCTAssertTrue(button.superview === browser.developerBar && browser.siteControlsButton === button)
+        XCTAssertEqual(button.image, PlainNavBar.developerSiteControlsImage); XCTAssertEqual(button.contentTintColor, browser.devButtons[0].contentTintColor)
+        var menus: [NSMenu] = []
+        browser.presentContextMenu = { menu, point, view in
+            menus.append(menu.separatingIconSections())
+            XCTAssertTrue(view === button && button.holdsHover); XCTAssertGreaterThanOrEqual(point.y, button.bounds.maxY, "Below it")
+        }
+        button.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: button.convert(NSPoint(x: 14, y: 14), to: nil), modifierFlags: [], timestamp: 0,
+                                                  windowNumber: browser.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        XCTAssertEqual(menus.map { $0.items.map(\.title) }, [regular])
+        XCTAssertFalse(button.holdsHover || browser.siteControlsBar != nil)
+    }
+    @MainActor func testSiteControlsOnAPageWithNoSite() throws {
+        let suite = "Rise.SettingsTests.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+        let browser = browser(at: "rise://settings", defaults)
+        defer { browser.saveWork?.cancel(); browser.window?.orderOut(nil); defaults.removePersistentDomain(forName: suite) }
+        let menu = browser.makeSiteControlsMenu()
+        XCTAssertFalse(try XCTUnwrap(menu.item(withTitle: "Block Ads and Trackers")).isEnabled)
+        XCTAssertFalse(try XCTUnwrap(menu.item(withTitle: "Site Settings")).isEnabled, "Nothing of a site's to clear")
+        XCTAssertTrue(try XCTUnwrap(menu.item(withTitle: "More Site Controls…")).isEnabled)
+    }
+    func testClearingCookiesTakesOnlyTheSitesOwn() {
+        func isSites(_ domain: String, _ host: String, _ registered: String?, partition: String? = nil) -> Bool {
+            var cookie: [String: Any] = ["name": "a", "domain": domain, "path": "/"]
+            if let partition { cookie["partitionKey"] = ["topLevelSite": partition, "hasCrossSiteAncestor": true] }
+            return SiteData.isCookie(cookie, ofSiteAt: host, registered: registered)
+        }
+        for domain in ["example.co.uk", ".example.co.uk", "www.example.co.uk", ".accounts.EXAMPLE.co.uk"] {
+            XCTAssertTrue(isSites(domain, "www.example.co.uk", "example.co.uk"), domain)
+        }
+        for domain in ["notexample.co.uk", "other.co.uk", ".co.uk", "example.co.uk.evil.net", ""] {
+            XCTAssertFalse(isSites(domain, "www.example.co.uk", "example.co.uk"), domain)
+        }
+        // Where the registered domain can't be told: what the page is sent, and its subdomains'.
+        for domain in ["localhost", "a.localhost"] { XCTAssertTrue(isSites(domain, "localhost", nil), domain) }
+        for domain in [".example.com", "mail.example.com", "x.mail.example.com"] { XCTAssertTrue(isSites(domain, "mail.example.com", nil), domain) }
+        for domain in ["docs.example.com", "ample.com"] { XCTAssertFalse(isSites(domain, "mail.example.com", nil), domain) }
+        // Another site's, kept for its frames in this one's pages, and this one's kept for another's.
+        XCTAssertTrue(isSites("widget.net", "example.com", "example.com", partition: "https://example.com"))
+        XCTAssertFalse(isSites("widget.net", "example.com", "example.com", partition: "https://other.com"))
     }
     @MainActor func testAdBlockingIsLeftOffBySite() {
         let suite = "Rise.AdBlockSiteTests.\(UUID())", defaults = UserDefaults(suiteName: suite)!

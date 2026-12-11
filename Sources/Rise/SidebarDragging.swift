@@ -2,7 +2,7 @@ import AppKit
 
 @MainActor extension SidebarView {
     func canonicalID(for row: NSView) -> UUID? {
-        (row as? TabRow)?.tabID ?? (row as? SplitTabRow)?.group.leftID ?? (row as? TabGroupHeader)?.groupID
+        (row as? TabRow)?.tabID ?? (row as? SplitTabRow)?.group.leftID ?? (row as? TabGroupHeader)?.groupID ?? (row as? TabGroupBlock)?.groupID
     }
     func displayedRow(for id: UUID) -> NSView? {
         displayedRows.first { ($0 as? TabRow)?.tabID == id || ($0 as? SplitTabRow)?.group.contains(id) == true }
@@ -29,6 +29,10 @@ import AppKit
         (row as? TabRow)?.dragFill = fill
         (row as? SplitTabRow)?.dragFill = fill
         rowsHost.addSubview(row, positioned: .above, relativeTo: nil)
+        startDrag(drag)
+    }
+    /// Lifts what's dragged over the window, and follows the pointer from there.
+    func startDrag(_ drag: SidebarDrag) {
         liftDraggedTab(drag)
         if let shadow = drag.overlay?.shadowView { TabDragMotion.showShadow(shadow) }
         (window as? BrowserWindow)?.isDraggingTab = true
@@ -40,6 +44,7 @@ import AppKit
     }
     func moveTabDrag(_ event: NSEvent) {
         guard let drag else { return }; drag.event = event
+        if let block = drag.view as? TabGroupBlock { moveGroupDrag(drag, block); return }
         defer { if self.drag === drag { onTabDragMoved?(drag) } }
         let pinning = updatePinning(drag, event: event)
         if pinning == .pinning { return }
@@ -112,7 +117,7 @@ import AppKit
                                                width: frame.width, height: frame.height), spring: true)
         }
     }
-    private func layoutDragSlots() { needsLayout = true; layoutSubtreeIfNeeded() }
+    func layoutDragSlots() { needsLayout = true; layoutSubtreeIfNeeded() }
     private func liftDraggedTab(_ drag: SidebarDrag) {
         guard drag.overlay == nil, let host = window?.contentView else { return }
         let overlay = TabDragOverlay(frame: host.bounds)
@@ -131,7 +136,7 @@ import AppKit
         roundRow(drag.view, at: x)
         if let shadow = drag.overlay?.shadowView { shadow.cornerRadius = drag.view.layer?.cornerRadius ?? TabAppearance.radius }
     }
-    private func placeDraggedTab(_ drag: SidebarDrag, frame: NSRect, spring: Bool = false) {
+    func placeDraggedTab(_ drag: SidebarDrag, frame: NSRect, spring: Bool = false) {
         var target = drag.overlay.map { rowsHost.convert(frame, to: $0) } ?? frame
         target.size = frame.size
         if let shadow = drag.overlay?.shadowView { TabDragMotion.move(shadow, to: target, spring: spring) }
@@ -201,6 +206,7 @@ import AppKit
         guard let drag = returningDrag else { return }
         returningDrag = nil; drag.returnWork?.cancel()
         drag.view.layer?.removeAnimation(forKey: TabDragMotion.springKey)
+        if let block = drag.view as? TabGroupBlock { releaseGroup(block); drag.overlay?.removeFromSuperview(); return }
         if let target = targetFrames[drag.id], displayedRows.contains(where: { $0 === drag.view }) {
             rowsHost.addSubview(drag.view, positioned: .above, relativeTo: nil)
             TabListMotion.move(drag.view, to: target, animated: false)
@@ -219,6 +225,7 @@ import AppKit
                 row.dragFill = nil; row.refreshHover(at: location)
             }
             (view as? SplitTabRow)?.dragFill = nil
+            (view as? TabGroupBlock)?.clearFill()
         }
         if let pair = view as? SplitTabRow {
             clearDragFill(pair.left, at: location, animated: animated)
@@ -236,6 +243,7 @@ import AppKit
         endPinnedDrag(cancelled: true)
         finishReturningTab()
         rows.values.forEach { $0.cancelPress(); $0.refreshHover(); $0.finishRename(save: false) }
+        groupHeaders.values.forEach { $0.cancelPress() }
     }
     private func autoscrollDraggedTab() {
         guard let drag else { dragScrollTimer?.invalidate(); dragScrollTimer = nil; return }

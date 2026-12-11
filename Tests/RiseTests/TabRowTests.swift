@@ -146,7 +146,8 @@ final class TabRowTests: XCTestCase {
         _ = NSApplication.shared
         let tab = BrowserTab(); tab.developer = true; tab.requestedURL = URL(string: "http://localhost:3000")
         let row = TabRow(tab: tab, onClose: {})
-        row.update(tab: tab, selected: true, theme: .neutral, configuration: .forTab(tab, theme: .neutral))
+        let look = DeveloperTabLook(border: true)
+        row.update(tab: tab, selected: true, theme: .neutral, configuration: .forTab(tab, theme: .neutral, developerLook: look))
         row.frame = NSRect(x: 0, y: 0, width: 240, height: row.rowHeight); row.layoutSubtreeIfNeeded()
         XCTAssertFalse(row.constructionBorder.isHidden)
         let card = try XCTUnwrap(row.subviews.firstIndex(of: row.plainBackground)), border = try XCTUnwrap(row.subviews.firstIndex(of: row.constructionBorder))
@@ -160,24 +161,23 @@ final class TabRowTests: XCTestCase {
             return c.redComponent > 0.9 && c.greenComponent > 0.75 && c.blueComponent < 0.4
         }
         XCTAssertTrue(yellow)
-        row.update(tab: tab, selected: false, theme: .neutral, configuration: .forTab(tab, theme: .neutral))
+        row.update(tab: tab, selected: false, theme: .neutral, configuration: .forTab(tab, theme: .neutral, developerLook: look))
         XCTAssertTrue(row.constructionBorder.isHidden, "Only the chosen tab has it")
     }
 
-    @MainActor func testDeveloperTabLookTurnsEachPartOff() {
+    @MainActor func testDeveloperTabLookTurnsEachPartOnOrOff() {
         _ = NSApplication.shared
         let tab = BrowserTab(); tab.developer = true; tab.requestedURL = URL(string: "http://localhost:3000")
-        let all = TabRowConfiguration.forTab(tab, theme: .neutral)
-        XCTAssertEqual(all.subtitle?.text, "localhost:3000"); XCTAssertTrue(all.constructionBorder)
-        let noAddress = TabRowConfiguration.forTab(tab, theme: .neutral, developerLook: .init(address: false))
+        let usual = TabRowConfiguration.forTab(tab, theme: .neutral)
+        XCTAssertEqual(usual.subtitle?.text, "localhost:3000"); XCTAssertFalse(usual.constructionBorder, "A tab's own border, unless it's turned on")
+        let noAddress = TabRowConfiguration.forTab(tab, theme: .neutral, developerLook: .init(address: false, border: true))
         XCTAssertNil(noAddress.subtitle); XCTAssertTrue(noAddress.constructionBorder)
-        XCTAssertFalse(TabRowConfiguration.forTab(tab, theme: .neutral, developerLook: .init(border: false)).constructionBorder)
         let row = TabRow(tab: tab, onClose: {})
         row.update(tab: tab, selected: true, theme: .neutral, configuration: noAddress)
         XCTAssertEqual(row.rowHeight, TabAppearance.height)
     }
 
-    @MainActor func testDeveloperTabSettingsAreOnByDefaultAndReachTheSidebar() throws {
+    @MainActor func testDeveloperTabsShowTheirAddressButNoBorderByDefaultAndTheSettingsReachTheSidebar() throws {
         _ = NSApplication.shared
         let preferences = try XCTUnwrap(UserDefaults(suiteName: "RiseTests.\(UUID().uuidString)"))
         let browser = BrowserController(sessionURL: FileManager.default.temporaryDirectory
@@ -185,12 +185,12 @@ final class TabRowTests: XCTestCase {
         defer { browser.tabs.forEach { $0.page.stopLoading() }; browser.saveWork?.cancel() }
         let tab = browser.addTab(); tab.developer = true; tab.requestedURL = URL(string: "http://localhost:3000"); browser.update()
         let rows = browser.riseSettingRows("tabs").filter { ($0["key"] as? String)?.hasPrefix("developerTab") == true }
-        XCTAssertEqual(rows.compactMap { $0["value"] as? Bool }, [true, true])
+        XCTAssertEqual(rows.compactMap { $0["value"] as? Bool }, [true, false])
         let row = try XCTUnwrap(browser.sidebar.rows[tab.id])
-        XCTAssertTrue(row.showsSubtitle); XCTAssertFalse(row.constructionBorder.isHidden)
-        browser.setRiseSetting("developerTabAddress", false); browser.setRiseSetting("developerTabBorder", false)
-        XCTAssertFalse(row.showsSubtitle); XCTAssertTrue(row.constructionBorder.isHidden)
-        XCTAssertEqual(browser.developerTabLook, DeveloperTabLook(address: false, border: false))
+        XCTAssertTrue(row.showsSubtitle); XCTAssertTrue(row.constructionBorder.isHidden)
+        browser.setRiseSetting("developerTabAddress", false); browser.setRiseSetting("developerTabBorder", true)
+        XCTAssertFalse(row.showsSubtitle); XCTAssertFalse(row.constructionBorder.isHidden)
+        XCTAssertEqual(browser.developerTabLook, DeveloperTabLook(address: false, border: true))
     }
 
     @MainActor func testSplitMergeRequestHasRoomForRepositorySubtitle() throws {

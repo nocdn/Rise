@@ -17,8 +17,8 @@ import RiseCore
     }
 }
 
-/// The site controls' shield, and reloading a page again, leave its site alone and every other site
-/// blocked, in an open popover, on pages uBlock Origin blocks.
+/// The site controls' Block Ads and Trackers, and reloading a page again, leave its site alone and
+/// every other site blocked, on pages uBlock Origin blocks.
 @MainActor final class AdBlockButtonRun: NSObject, NSApplicationDelegate {
     let folder: URL
     var failures = 0
@@ -95,67 +95,45 @@ import RiseCore
         _ = await waitUntil(10) { await loaded() }
         check(await showsAd(), "But not on the site left alone, as uBlock Origin keeps its list")
 
-        // On that site the shield shows the slash, and blocks it again.
-        browser.selectedBar.layoutSubtreeIfNeeded(); browser.update()
-        browser.siteMenu()
-        guard let content = browser.siteControlsPopover.contentViewController as? SiteControlsController,
-              let button = content.quickActions[2] as? AdBlockButton else { check(false, "The popover has the button"); exit(1) }
-        try? await Task.sleep(for: .milliseconds(500))
-        check(button.showsSlash, "The shield is slashed on the site left alone")
-        button.performClick(nil)
-        check(!button.showsSlash, "Clicked, it's whole again")
+        // On that site the site controls' Block Ads and Trackers is unchecked, and blocks it again.
+        func blocking() -> NSMenuItem { browser.makeSiteControlsMenu().item(withTitle: "Block Ads and Trackers")! }
+        func choose(_ item: NSMenuItem) { _ = item.target?.perform(item.action) }
+        check(blocking().state == .off && blocking().isEnabled, "It's unchecked on the site left alone")
+        choose(blocking())
+        check(blocking().state == .on, "Chosen, it's checked again")
         check(await says("Ad-blocking enabled on this site"), "The bar says it's enabled")
         check(await waitUntil(15) { await hidden() == true }, "And the page's ad is hidden after its reload")
-        check(browser.siteControlsPopover.isShown && browser.siteControlsPopover.contentViewController === content, "The popover stays through it")
         check(kept() == [], "And the site is off the list")
-        let tiles = browser.extensionActions.count
 
-        // From whole, it's this site only, and the popover stays through the reload.
-        let start = Date(), popoverFrame = button.window?.frame ?? .zero
-        button.performClick(nil)
-        check(button.showsSlash && kept() == ["rise-check.test"], "Clicked, this site is left alone")
+        // From checked, it's this site only.
+        choose(blocking())
+        check(blocking().state == .off && kept() == ["rise-check.test"], "Chosen, this site is left alone")
         check(await says("Ad-blocking disabled on this site"), "The bar says it's disabled")
         try? await Task.sleep(for: .milliseconds(250))
         check(browser.selectedBar.notice?.text == "Ad-blocking disabled on this site", "Through the page's reload")
         check(browser.adBlocker.enabled && RCAdBlock.enabled, "With uBlock Origin still on")
-        var moved = false
-        while Date().timeIntervalSince(start) < 1.6 {
-            if button.window?.frame != popoverFrame { moved = true }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        check(!moved && browser.siteControlsPopover.isShown, "The popover stays open where it was")
         _ = await waitUntil(15) { await loaded() }
         check(await showsAd(), "The page reloads with its ad")
-        check(browser.extensionActions.count == tiles, "Its extension tiles don't change")
-        browser.refreshSiteControls()
-        check(browser.siteControlsPopover.contentViewController === content, "A refresh keeps the popover")
         // With this site left alone, a page showing on another site is still blocked.
-        browser.siteControlsPopover.close()
         browser.select(elsewhere.id); browser.update()
         elsewhere.page.reload()
         _ = await waitUntil(10) { !elsewhere.page.isLoading }
         check(await waitUntil(15) { await hidden(elsewhere.page) == true }, "And elsewhere stays blocked")
         browser.select(tab.id); browser.update()
         try? await Task.sleep(for: .milliseconds(300))
-        browser.siteMenu()
-        let again = (browser.siteControlsPopover.contentViewController as? SiteControlsController)?.quickActions[2] as? AdBlockButton
-        again?.performClick(nil)
-        check(again?.showsSlash == false && kept() == [], "Clicked again, the shield is whole")
+        choose(blocking())
+        check(blocking().state == .on && kept() == [], "Chosen again, it's checked")
         check(await waitUntil(15) { await hidden() == true }, "The page reloads without its ad")
 
-        // Off everywhere, as a setting can leave it, the shield is the way back.
-        browser.siteControlsPopover.close()
+        // Off everywhere, as a setting can leave it, it's the way back.
         browser.toggleAdBlocking()
         _ = await waitUntil(15) { RCAdBlock.enabled == false }
-        let off = SiteControlsController(browser: browser); off.loadViewIfNeeded()
-        let offButton = off.quickActions[2] as? AdBlockButton
-        check(offButton?.showsSlash == true, "Off everywhere it's slashed")
-        offButton?.performClick(nil)
+        check(blocking().state == .off, "Off everywhere it's unchecked")
+        choose(blocking())
         check(browser.adBlocker.enabled, "And turns it back on")
         _ = await waitUntil(15) { RCAdBlock.enabled == true }
         check(await waitUntil(20) { await hidden() == true }, "Its page's ad hidden again")
-        let next = SiteControlsController(browser: browser); next.loadViewIfNeeded()
-        check((next.quickActions[2] as? AdBlockButton)?.showsSlash == false, "Opened afresh it shows the state")
+        check(blocking().state == .on, "Opened afresh it shows the state")
 
         // Reloading as people do: real ⌘R, and real clicks on the button, quicker than pages load.
         let menus = AppDelegate(); menus.browser = browser; menus.buildMenu()

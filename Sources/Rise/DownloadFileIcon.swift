@@ -10,7 +10,8 @@ import UniformTypeIdentifiers
     private var request: QLThumbnailGenerator.Request?
     private var requestedScale: CGFloat?
     private let thumbnailMask = CAShapeLayer()
-    static let maximumPreviewWidth: CGFloat = 24, previewRadius: CGFloat = 2
+    static let maximumPreviewWidth: CGFloat = 24
+    static var previewRadius: CGFloat { Corner.small(2) }
     private(set) var hasThumbnail = false { didSet { needsLayout = true } }
 
     override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true }

@@ -277,7 +277,8 @@ enum SidebarRollMotion {
     init(id: UUID) {
         bookmarkID = id
         super.init(frame: .zero)
-        wantsLayer = true; layer?.cornerRadius = TabAppearance.radius; layer?.cornerCurve = .continuous
+        wantsLayer = true; layer?.cornerCurve = .continuous
+        StyleSet.follow(self) { $0.layer?.cornerRadius = TabAppearance.radius; $0.background.radius = TabAppearance.radius }
         titleField.delegate = self; titleField.focusRingType = .none
         icon.wantsLayer = true
         titleField.cell?.usesSingleLineMode = true

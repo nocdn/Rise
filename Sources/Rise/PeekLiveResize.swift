@@ -130,7 +130,7 @@ import QuartzCore
         finishPeekLiveMotion()
         let spring = Self.peekUnexpandSpring, target = card.frame
         card.alphaValue = 1
-        fadeLiveCardShadow(card, to: 0.25, from: 0, duration: spring.perceptualDuration*0.6)
+        fadeLiveCardShadow(card, to: Float(PeekGhost.shadow(theme).opacity), from: 0, duration: spring.perceptualDuration*0.6)
         recedePage(true, along: spring)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = spring.perceptualDuration*0.7; peekBackdrop?.animator().alphaValue = 1

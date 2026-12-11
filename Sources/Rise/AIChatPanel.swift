@@ -716,6 +716,8 @@ private final class PassthroughView: FlippedView {
         let widest = max(AIChatStyle.minimumWidth, room-DevToolsPanel.minimumPageWidth-PageAppearance.inset)
         return min(max(chosenWidth ?? AIChatStyle.defaultWidth, AIChatStyle.minimumWidth), widest)
     }
+    /// The colours again, as the style set's borders are among them.
+    func restyle() { if let theme { self.theme = nil; applyTheme(theme) } }
     func applyTheme(_ theme: RiseTheme) {
         guard theme != self.theme else { return }
         self.theme = theme

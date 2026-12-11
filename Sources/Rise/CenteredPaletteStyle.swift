@@ -8,7 +8,7 @@ import AppKit
     static let width: CGFloat = 600
     /// The tallest it gets; the palette is placed so that, this tall, it's centred.
     static let maximumHeight: CGFloat = 460
-    static let cornerRadius: CGFloat = 14
+    static var cornerRadius: CGFloat { Corner.panel(14) }
     static let fieldHeight: CGFloat = 50
     static let fieldPadding: CGFloat = 16
     static let fieldFont = NSFont.systemFont(ofSize: 14.5)
@@ -51,12 +51,17 @@ import AppKit
     static func detail(_ theme: RiseTheme) -> NSColor { NSColor(hex: dark(theme) ? 0x83838F : 0xA3A3AD) }
     /// In the dark, a hairline lit edge, as shadows hardly show there.
     static func border(_ theme: RiseTheme) -> (color: NSColor, width: CGFloat) {
-        dark(theme) ? (NSColor(hex: 0xECECF0).withAlphaComponent(0.12), 1) : (.clear, 0)
+        if StyleSet.isOn { return (dark(theme) ? .clear : Hairline.strong.color(dark: false), 0.5) }
+        return dark(theme) ? (NSColor(hex: 0xECECF0).withAlphaComponent(0.12), 1) : (.clear, 0)
     }
     /// The two shadows, CSS-like (offset y, blur, colour): a tight one at the edge and a wide
     /// soft one below.
     static func shadows(_ theme: RiseTheme) -> (tight: (CGFloat, CGFloat, NSColor), wide: (CGFloat, CGFloat, NSColor)) {
-        dark(theme)
+        if StyleSet.isOn {
+            let shadow = Lift.floating.shadow(dark: dark(theme))
+            return ((0, 0, .clear), (shadow.y, shadow.blur, .black.withAlphaComponent(shadow.opacity)))
+        }
+        return dark(theme)
             ? ((4, 6, NSColor.black.withAlphaComponent(0.24)), (16, 40, NSColor.black.withAlphaComponent(0.45)))
             : ((1, 3, NSColor.black.withAlphaComponent(0.07)), (16, 40, NSColor(srgbRed: 20/255, green: 20/255, blue: 40/255, alpha: 0.14)))
     }

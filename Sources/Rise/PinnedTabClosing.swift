@@ -16,7 +16,7 @@ import AppKit
             return false
         }
         pinnedCloseRequest = (id, Date().addingTimeInterval(Self.pinnedCloseWindow))
-        siteInfoPopover.close(); siteControlsPopover.close(); permissionCoordinator.cancel(); hidePalette()
+        siteInfoPopover.close(); permissionCoordinator.cancel(); hidePalette()
         selectedBar.showNotice("Press ⌘W again to unpin tab", image: BarNotice.unpinImage, hold: Self.pinnedCloseWindow)
         return true
     }

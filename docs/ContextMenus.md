@@ -36,20 +36,21 @@ including whitespace. Clipboard actions use the existing notice/toast with the Q
 icon; conversion stays on-device. Inputs above 64 KiB and binary decoded payloads
 are omitted from these text utilities.
 
-**Encode → QR Code** puts the selection, without the spaces and line breaks around
-it, in a QR code made on-device by the shared `SelectionQRCode` (CoreImage, medium
+**Encode → QR Code** puts the selection, without the spaces and line breaks around it,
+in a QR code made on-device by the shared `SelectionQRCode` (CoreImage, medium
 correction where the text leaves room, up to a code's 2,953 bytes; longer selections
-offer Base64 alone). On the Mac the selection opens, where it is, into a small square card
-holding nothing but the code, on Peek's springs: the card is centred over the selection,
-moved only as far as it must to stay 10 points inside its page, and the text stays put as
-the code grows out of its middle. Where the page can't say where the selection is, as for
-one in a frame, the card opens where the menu did. The page behind steps back a third as
-far as it does behind a Peek (0.994) under a lighter dimming; Escape or a click anywhere
-outside the card shrinks it back into the selection, found again in case the page has
-scrolled. On iOS the bar grows into **Encoded**, the code its whole body, with its X on the
-right; the bar's own corners are the same as for every other panel. A held link's menu has
-**Encode** right under Copy Link (or Copy Phone Number and the like), for the whole link,
-except `javascript:` ones.
+offer Base64 alone). On the Mac the selection opens, where it is, into a small square
+card holding nothing but the code, on Peek's springs: the card is centred over the
+selection, moved only as far as it must to stay 10 points inside its page, and the text
+stays put as the code grows out of its middle. Where the page can't say where the
+selection is, as for one in a frame, the card opens where the menu did. The page behind
+steps back a third as far as it does behind a Peek (0.994) under a lighter dimming;
+Escape or a click anywhere outside the card shrinks it back into the selection, found
+again in case the page has scrolled. On iOS the bar grows into **Encoded**, the code its
+whole body, with its X on the right; the bar's own corners are the same as for every
+other panel. A link's menu has **Encode** too, for the whole link, except `javascript:`
+ones: on the Mac under **Share…** and **AirDrop**, its card growing out of the link; on
+iOS, for a held link, right under Copy Link (or Copy Phone Number and the like).
 
 On both, the code sits straight on its card or panel in Light, and on white in Dark, for a
 camera to read it there. Corners are concentric: the Mac's card is rounded by 24, the white
@@ -80,6 +81,23 @@ checkable actions. Cookie dismissal and YouTube autoplay default off on desktop;
 Automatic PiP and link preloading default on. Cookie dismissal and PiP follow the
 current site, while preloading and YouTube autoplay are browser-wide (the latter
 also in Settings → Tabs; see `docs/YouTubeAutoplay.md`).
-Explicit choices persist. The site-controls popover has no Settings heading or
-the former four toggles; Developer Mode remains in Develop. iOS keeps its existing
-cookie-dismissal default.
+Explicit choices persist. The site controls don't repeat these four; Developer Mode
+remains in Develop. iOS keeps its existing cookie-dismissal default.
+
+The **site controls**, the hexagon in the page bar and in developer mode's, are a menu
+(`SiteControlsMenu.swift`), the same from either, that opens as the button's pressed:
+**Share…** and **AirDrop**; **Capture Whole Page** (JPEG, PDF); **Block Ads and
+Trackers**, checked while they're blocked on this site; **Extensions**, each of which
+runs from there, with **Pinned** for which show in the page bar; the camera, microphone
+and location once the site has been answered about one; and **Site Settings**. **More
+Site Controls…** opens rise://settings.
+
+Site Settings (`SiteData.swift`) has **Clear Cache**, **Clear Cookies** and **Clear
+Both**, each reloading the page after. Cookies are the site's alone: those on its
+registered domain and everything under it, so clearing mail.google.com's clears
+google.com's too, and those other sites' frames keep inside its pages. What the site
+saved itself, such as local storage, stays. The cache is the whole browser's, as in
+Chrome's Empty Cache and Hard Reload: Chromium keeps it by each file's own address, so
+a site's files on other domains can't be told apart.
+
+Validation: `python3 scripts/test-chromium-live.py Tests/Live/ChromiumSiteDataChecks.swift`.

@@ -176,7 +176,9 @@ enum DevToolsTool: String {
         }
         root.addSubview(panel.shadow, positioned: .above, relativeTo: pageShadow)
         root.addSubview(panel.handle, positioned: .above, relativeTo: panel.shadow)
-        panel.shadow.shadow = chromeShadow(opacity: PageAppearance.shadowOpacity, blur: PageAppearance.shadowBlur, offset: PageAppearance.shadowOffset)
+        StyleSet.follow(panel.shadow) {
+            $0.cast(Lift.resting(dark: false, CastShadow(PageAppearance.shadowOpacity, blur: 2*PageAppearance.shadowBlur, y: PageAppearance.shadowOffset)))
+        }
         if let width = preferences.object(forKey: DevToolsPanel.widthKey) as? Double { panel.chosenWidth = CGFloat(width) }
         // Dragged, as the split is: left widens DevTools, right gives the page room back.
         var start: CGFloat?

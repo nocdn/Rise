@@ -13,7 +13,6 @@ final class CopyLinkTests: XCTestCase {
         return browser
     }
     @MainActor private func clean(_ browser: BrowserController) {
-        browser.siteControlsPopover.animates = false; browser.siteControlsPopover.close()
         browser.saveWork?.cancel(); browser.tabs.forEach { $0.cancelLoad() }; browser.window?.orderOut(nil)
         browser.linkPasteboard.releaseGlobally()
         try? FileManager.default.removeItem(at: browser.sessionURL.deletingLastPathComponent())

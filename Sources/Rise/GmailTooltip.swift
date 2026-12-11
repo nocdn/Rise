@@ -199,7 +199,7 @@ extension CardListRow {
     static var width: CGFloat { Row.cardWidth }
     static var maximumHeight: CGFloat { Row.cardMaximumHeight }
     let scroll = CardScrollView()
-    private let panel = Surface(radius: FindBar.radius)
+    private let panel = CardPanel(darkShadow: 0.12)
     private let clip = FlippedView(), stack = FlippedView()
     private(set) var rows: [Row] = []
     let footer = NSTextField(labelWithString: "")
@@ -221,10 +221,6 @@ extension CardListRow {
     init() {
         super.init(frame: .zero)
         isHidden = true; wantsLayer = true; clipsToBounds = false; layer?.masksToBounds = false
-        panel.layer?.cornerCurve = .continuous; panel.layer?.borderWidth = 0.5
-        panel.layer?.shadowColor = NSColor.black.cgColor; panel.layer?.shadowOpacity = 0.12
-        panel.layer?.shadowRadius = 10; panel.layer?.shadowOffset = NSSize(width: 0, height: -3)
-        panel.clipsToBounds = false
         clip.wantsLayer = true; clip.layer?.cornerRadius = FindBar.radius
         clip.layer?.cornerCurve = .continuous; clip.layer?.masksToBounds = true
         scroll.useCardScroller()
@@ -283,7 +279,7 @@ extension CardListRow {
         frame.origin.x = left; self.anchorTop = anchorTop; self.maxBottom = maxBottom; tabPoint = growsFrom
         appearance = theme.appearance
         panel.fill = theme.isDark ? theme.popup : TabAppearance.selectedFill(theme)
-        KeroLitEdge.apply(to: panel, theme: theme)
+        panel.applyTheme(theme)
         if switching { rows.forEach { $0.removeFromSuperview() }; rows = []; scroll.contentView.scroll(to: .zero); scroll.hideScrollerUntilScrolled() }
         fill()
         if appearing { height.settle(); if !glides { top.settle() }; render(); updateHover() }

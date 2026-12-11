@@ -5,7 +5,7 @@ import SwiftUI
 /// continuous corners, and a tight shadow concentrated below the page.
 enum PageAppearance {
     static let inset: CGFloat = 6
-    static let radius: CGFloat = 9.5
+    static var radius: CGFloat { Corner.card(9.5) }
     static let shadowOpacity: CGFloat = 0.14
     static let shadowBlur: CGFloat = 2
     static let shadowOffset: CGFloat = 1

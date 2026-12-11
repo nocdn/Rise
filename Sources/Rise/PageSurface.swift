@@ -6,7 +6,7 @@ final class PageSurface: Surface {
     private let shapedFill = CAShapeLayer()
     private let shapedMask = CAShapeLayer()
     private var pageColor: NSColor
-    private let radius: CGFloat
+    private let radius: @MainActor () -> CGFloat
     /// The resting shape when it isn't one rounded rectangle, such as two pages side by side.
     private(set) var restingOutline: CGPath?
     private var restingClips = false
@@ -16,7 +16,11 @@ final class PageSurface: Surface {
         /// As CSS writes them: down, blur, spread and black's opacity. Light's soft pair is its
         /// edge, with no line; Dark's three tight layers go under its lit edge.
         var specs: [(y: CGFloat, blur: CGFloat, spread: CGFloat, opacity: Float)] {
-            switch self {
+            if StyleSet.isOn, self != .none {
+                let shadow = Lift.resting.shadow(dark: self == .dark)
+                return [(shadow.y, shadow.blur, 0, Float(shadow.opacity))]
+            }
+            return switch self {
             case .none: []
             case .light: [(1, 2, 0, 0.07), (1, 6, 0, 0.035)]
             case .dark: [(1, 1, 0, 0.2), (2, 2, -1, 0.2), (4, 6, -3, 0.24)]
@@ -36,12 +40,13 @@ final class PageSurface: Surface {
             CATransaction.commit()
         }
     }
-    override init(color: NSColor = .clear, radius: CGFloat = 0) {
+    override init(color: NSColor = .clear, radius: @autoclosure @escaping @MainActor () -> CGFloat = 0) {
         pageColor = color; self.radius = radius
-        super.init(color: color, radius: radius)
+        super.init(color: color, radius: radius())
         shapedFill.isHidden = true; shapedFill.fillColor = color.cgColor
         shapedMask.fillColor = NSColor.white.cgColor
         layer?.insertSublayer(shapedFill, at: 0)
+        StyleSet.follow(self) { $0.setKeroShadows() }
     }
     required init?(coder: NSCoder) { fatalError() }
     private func setKeroShadows() {
@@ -79,7 +84,7 @@ final class PageSurface: Surface {
         super.fill = outline == nil ? pageColor : .clear
         shapedMask.path = outline
         layer?.mask = clips && outline != nil ? shapedMask : nil
-        let shape = outline ?? PageOutline.path(in: bounds, radius: radius, continuous: layer?.cornerCurve == .continuous)
+        let shape = outline ?? PageOutline.path(in: bounds, radius: radius(), continuous: layer?.cornerCurve == .continuous)
         layer?.shadowPath = shape
         for (shadow, spec) in zip(shadowLayers, keroShadows.specs) {
             // A spread grows or shrinks the shape that casts it: drawn from the page's outline,

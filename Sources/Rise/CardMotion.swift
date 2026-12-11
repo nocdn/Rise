@@ -203,13 +203,17 @@ struct CardMotion: Equatable {
     init() {
         super.init(radius: 12)
         layer?.borderWidth = 0.5; layer?.cornerCurve = .continuous
-        layer?.shadowColor = NSColor.black.cgColor; layer?.shadowOpacity = 0.15
-        layer?.shadowRadius = 10; layer?.shadowOffset = NSSize(width: 0, height: -3)
-        clipsToBounds = false
+        StyleSet.follow(self) { $0.applyEdge() }
         detail.alignment = .center; title.alignment = .center; delay.alignment = .center
         [title, detail, delay].forEach(addSubview)
     }
     required init?(coder: NSCoder) { fatalError() }
+    private var theme = RiseTheme.neutral
+    private func applyEdge() {
+        cast(Lift.raised(dark: theme.isDark, CastShadow(0.15, blur: 20, y: -3)))
+        clipsToBounds = false
+        if StyleSet.isOn { KeroLitEdge.apply(to: self, theme: theme) } else { KeroLitEdge.remove(from: self); layer?.borderColor = theme.border.cgColor }
+    }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override var fittingSize: NSSize {
         let width = max(title.intrinsicContentSize.width, detail.intrinsicContentSize.width, delay.intrinsicContentSize.width)+32
@@ -225,7 +229,7 @@ struct CardMotion: Equatable {
         detail.stringValue = summary
         delay.stringValue = footer
         fill = theme.isDark ? theme.popup : TabAppearance.selectedFill(theme)
-        layer?.borderColor = theme.border.cgColor
+        self.theme = theme; applyEdge()
         title.textColor = theme.text; detail.textColor = theme.muted; delay.textColor = theme.text
         let size = fittingSize
         title.frame = NSRect(x: 0, y: 9, width: size.width, height: 17)

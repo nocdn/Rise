@@ -10,9 +10,13 @@ import AppKit
     private var hovering = false
     override init(frame: NSRect) {
         super.init(frame: frame)
-        wantsLayer = true; layer?.cornerRadius = 6; layer?.cornerCurve = .continuous
+        wantsLayer = true; layer?.cornerCurve = .continuous
+        StyleSet.follow(self) { $0.layer?.cornerRadius = $0.corner() }
     }
     required init?(coder: NSCoder) { fatalError() }
+    private var corner: () -> CGFloat = { Corner.control(6) }
+    /// Its corners, worked out again when the style set's switched.
+    func round(_ corner: @autoclosure @escaping () -> CGFloat) { self.corner = corner; layer?.cornerRadius = corner() }
     override func updateTrackingAreas() {
         super.updateTrackingAreas(); removeOwnTrackingAreas()
         if hoverColor != nil {

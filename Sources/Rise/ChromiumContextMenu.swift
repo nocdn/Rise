@@ -29,7 +29,13 @@ import RiseChromium
             pasteboard.writeObjects([url as NSURL]); pasteboard.setString(url.absoluteString, forType: .string)
         }
         let opener = tabs.first { $0.page === page }
+        let opened = NSPoint(x: info.point.x, y: page.view.isFlipped ? info.point.y : page.view.bounds.height-info.point.y)
         func openInNewTab(_ url: URL) { addTab(url: url, opener: opener?.id ?? selectedID).returnsTo = opener?.id }
+
+        // A script run by the page isn't something to hand anyone.
+        let linkEncodeItem = info.linkURL.flatMap { link in
+            link.scheme?.lowercased() == "javascript" ? nil : base64EncodeItem(for: link.absoluteString, in: page, at: opened, ofLink: true)
+        }
 
         // An event in the selection heads the menu as its time, opening to Calendar, Reminders and
         // Google Calendar, filled in (`SelectionEvents`); a time selected in another zone, in the
@@ -126,6 +132,8 @@ import RiseChromium
             sharingPicker = picker
             menu.addItem(picker.standardShareMenuItem)
             if let airDrop = AirDropMenuItem.make(for: [link], in: { [weak page] in page?.view.window }) { menu.addItem(airDrop) }
+            // The whole link as Base64 or a QR code, as on the iPhone, its icon showing as theirs do, in line with them.
+            if let encode = linkEncodeItem { encode.showIcon(Self.encodeLinkIcon); menu.addItem(encode) }
             // A repository's link: starred as the person signed in to GitHub, in a section of its own.
             if let repository = GitHubRepository(url: link) {
                 group()
@@ -200,9 +208,10 @@ import RiseChromium
             group()
             add("Print…", enabled: page.browserView.canPrint) { info.printPage() }
         }
-        // Selection utilities share a section near the end, after lookup and editing.
-        let opened = NSPoint(x: info.point.x, y: page.view.isFlipped ? info.point.y : page.view.bounds.height-info.point.y)
-        let utilities = [base64DecodeItem(for: info.selectionText), base64EncodeItem(for: info.selectionText, in: page, at: opened)].compactMap { $0 }
+        // Selection utilities share a section near the end, after lookup and editing. A link's menu
+        // encodes the link, above, rather than any text selected with it.
+        let utilities = [base64DecodeItem(for: info.selectionText),
+                         linkEncodeItem == nil ? base64EncodeItem(for: info.selectionText, in: page, at: opened) : nil].compactMap { $0 }
         if !utilities.isEmpty { group(); utilities.forEach(menu.addItem) }
         // Extensions' entries, where Chrome puts them.
         let entries = info.extensionItems

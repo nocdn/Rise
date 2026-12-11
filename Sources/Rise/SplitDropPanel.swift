@@ -43,7 +43,6 @@ import QuartzCore
     init(side: Side) {
         self.side = side
         card.cornerCurve = .continuous; card.masksToBounds = false
-        card.shadowColor = NSColor.black.cgColor; card.shadowOpacity = 0.16; card.shadowRadius = 14
         dash.fillColor = nil; dash.lineCap = .butt
         label.alignmentMode = .center; label.truncationMode = .end
         label.string = side == .left ? "Add left split" : "Add right split"
@@ -74,11 +73,12 @@ import QuartzCore
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let bounds = NSRect(origin: .zero, size: size)
         layer.bounds = bounds
-        card.frame = bounds; card.cornerRadius = 18*k
-        card.shadowOffset = NSSize(width: 0, height: 3*k)
-        card.shadowPath = CGPath(roundedRect: bounds, cornerWidth: 18*k, cornerHeight: 18*k, transform: nil)
+        let radius = cornerRadius, inner = StyleSet.isOn ? max(0, radius-8.5*k) : 10*k
+        card.frame = bounds; card.cornerRadius = radius
+        card.cast(shadow)
+        card.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
         dash.frame = bounds
-        dash.path = CGPath(roundedRect: bounds.insetBy(dx: 8.5*k, dy: 8.5*k), cornerWidth: 10*k, cornerHeight: 10*k, transform: nil)
+        dash.path = CGPath(roundedRect: bounds.insetBy(dx: 8.5*k, dy: 8.5*k), cornerWidth: inner, cornerHeight: inner, transform: nil)
         dash.lineDashPattern = [NSNumber(value: Double(6*k)), NSNumber(value: Double(6*k))]
         dash.lineWidth = colors(lit: isLit).lineWidth*k
         let box = NSSize(width: snap(22*k), height: snap(17*k))
@@ -122,7 +122,7 @@ import QuartzCore
         CATransaction.setDisableActions(!animated)
         CATransaction.setAnimationDuration(0.06)
         card.backgroundColor = colors.fill.cgColor
-        card.shadowOpacity = dark ? 0.4 : 0.16
+        card.shadowOpacity = Float(shadow.opacity)
         dash.strokeColor = colors.dash.cgColor; dash.lineWidth = colors.lineWidth*unit*scale.value
         label.foregroundColor = colors.ink.cgColor
         icon.opacity = isLit ? 0 : 1; litIcon.opacity = isLit ? 1 : 0
@@ -134,7 +134,9 @@ import QuartzCore
         let size = NSSize(width: Self.restSize.width*unit*scale.value, height: Self.restSize.height*unit*scale.value)
         return NSRect(x: center.x.value-size.width/2, y: center.y.value-size.height/2, width: size.width, height: size.height)
     }
-    var cornerRadius: CGFloat { 18*unit*scale.value }
+    /// The style set's corners are the same on any page.
+    var cornerRadius: CGFloat { StyleSet.isOn ? Corner.panel.radius : 18*unit*scale.value }
+    private var shadow: CastShadow { Lift.raised(dark: dark, CastShadow(dark ? 0.4 : 0.16, blur: 28, y: 3*unit*scale.value)) }
     /// Puts the layer where its springs are, at its size then, on the screen's pixels.
     func render() {
         layOut()

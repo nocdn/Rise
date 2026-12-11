@@ -37,7 +37,9 @@ import RiseCore
         if layer?.backgroundColor != background.cgColor { layer?.removeAnimation(forKey: TabDragMotion.backgroundKey) }
         fill = background
         layer?.borderWidth = selected ? 0.5 : 0
-        layer?.borderColor = NSColor.white.withAlphaComponent(theme.isDark ? 0.08 : 0.7).cgColor
+        layer?.borderColor = Hairline.quiet(dark: theme.isDark, .white.withAlphaComponent(theme.isDark ? 0.08 : 0.7)).cgColor
+        // In the style set it's lifted as the chosen tab is; in Dark its fill would show the shadow through it.
+        if StyleSet.isOn, selected, !theme.isDark { cast(Lift.resting.shadow(dark: false)); clipsToBounds = false } else if shadow != nil { shadow = nil }
         divider.fill = theme.text.withAlphaComponent(0.15)
         divider.isHidden = selected
         setAccessibilityLabel("Split tabs: \(left.titleField.stringValue) and \(right.titleField.stringValue)" + (selected ? ", selected" : ""))

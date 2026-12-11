@@ -178,7 +178,7 @@ import AppKit
         super.layout()
         CATransaction.begin(); CATransaction.setDisableActions(true)
         body.bounds = bounds; body.position = CGPoint(x: bounds.midX, y: bounds.midY)
-        body.cornerRadius = min(7, bounds.height/2); body.cornerCurve = .continuous
+        body.cornerRadius = min(Corner.control(7), bounds.height/2); body.cornerCurve = .continuous
         let scale = window?.backingScaleFactor ?? 2
         // Redrawn in quarter-point steps, so a pinch doesn't redraw it every frame.
         let pointSize = (13*sizeScale*4).rounded()/4

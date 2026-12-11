@@ -169,11 +169,10 @@ struct DownloadFlightPath {
             let dark = theme.isDark
             // A little lighter than the sidebar, with a hairline edge to set it off the page.
             landing.backgroundColor = (theme.background.blended(withFraction: dark ? 0.13 : 0.7, of: .white) ?? theme.background).cgColor
-            landing.cornerRadius = 10; landing.cornerCurve = .continuous
+            landing.cornerRadius = Corner.control(10); landing.cornerCurve = .continuous
             landing.borderWidth = 0.5
-            landing.borderColor = (dark ? NSColor.white.withAlphaComponent(0.1) : NSColor.black.withAlphaComponent(0.09)).cgColor
-            landing.shadowColor = NSColor.black.cgColor; landing.shadowOpacity = 0.16
-            landing.shadowRadius = 3; landing.shadowOffset = CGSize(width: 0, height: 1)
+            landing.borderColor = Hairline.quiet(dark: dark, dark ? .white.withAlphaComponent(0.1) : .black.withAlphaComponent(0.09)).cgColor
+            landing.cast(Lift.resting(dark: dark, CastShadow(0.16, blur: 6, y: 1)))
             slideTile(in: true)
         }
     }
@@ -239,9 +238,8 @@ struct DownloadFlightPath {
         card.backgroundColor = (dark ? NSColor(white: 0.17, alpha: 1) : NSColor.white).cgColor
         card.cornerRadius = DownloadFlightPath.cornerRadius; card.cornerCurve = .continuous
         card.borderWidth = 0.5
-        card.borderColor = (dark ? NSColor.white.withAlphaComponent(0.1) : NSColor.black.withAlphaComponent(0.06)).cgColor
-        card.shadowColor = NSColor.black.cgColor; card.shadowOpacity = 0.18
-        card.shadowRadius = 10; card.shadowOffset = CGSize(width: 0, height: 4)
+        card.borderColor = Hairline.strong(dark: dark, dark ? .white.withAlphaComponent(0.1) : .black.withAlphaComponent(0.06)).cgColor
+        card.cast(Lift.raised(dark: dark, CastShadow(0.18, blur: 20, y: 4)))
         card.shadowPath = CGPath(roundedRect: card.bounds, cornerWidth: card.cornerRadius, cornerHeight: card.cornerRadius, transform: nil)
         // As DownloadRow lays out its icon, ring, name and detail.
         let ring = CGRect(x: 10, y: (size.height-28)/2, width: 28, height: 28)

@@ -2,17 +2,9 @@ import AppKit
 import Vision
 
 @MainActor extension BrowserController {
-    func refreshSiteControls() {
-        guard siteControlsPopover.isShown else { return }
-        siteControlsPopover.appearance = theme.appearance
-        let controller = SiteControlsController(browser: self)
-        if let shown = siteControlsPopover.contentViewController as? SiteControlsController, shown.take(controller) { return }
-        siteControlsPopover.contentViewController = controller
-        siteControlsPopover.contentSize = controller.view.frame.size
-    }
     @objc func shareCurrentPage() {
         guard let url = commandTab?.url else { return }
-        let anchor = (siteControlsPopover.contentViewController as? SiteControlsController)?.quickActions.first ?? selectedBar.settingsButton
+        let anchor = siteControlsButton
         sharingPicker = NSSharingServicePicker(items: [url])
         sharingPicker?.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
     }
@@ -24,9 +16,9 @@ import Vision
     func moreSiteControls() {
         // Rise's settings are among Chrome's, at rise://settings; without the engine, as in unit
         // tests, the menu stands in.
-        if ChromiumEngine.isRunning { siteControlsPopover.close(); showSettings(); return }
-        guard let anchor = (siteControlsPopover.contentViewController as? SiteControlsController)?.quickActions.last else { return }
-        makeMoreSiteMenu().separatingIconSections().popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.maxY), in: anchor)
+        if ChromiumEngine.isRunning { showSettings(); return }
+        let anchor = siteControlsButton
+        presentContextMenu(makeMoreSiteMenu(), NSPoint(x: 0, y: anchor.bounds.maxY), anchor)
     }
     func makeMoreSiteMenu() -> NSMenu {
         let menu = makeSiteMenu()
@@ -59,11 +51,11 @@ import Vision
             })
         }
         menu.addItem(menuItem("Clear Browsing History…") { [weak self] in self?.confirmClearBrowsingHistory() })
-        let visibleRows = (siteControlsPopover.contentViewController as? SiteControlsController)?.rows ?? [:]
-        let capabilities = [SiteCapability.camera, .microphone, .location].filter { visibleRows[$0.title] == nil }
-        if !capabilities.isEmpty { menu.addItem(.separator()) }
-        for capability in capabilities {
-            menu.addItem(menuItem("\(capability.title) Permissions…") { [weak self] in self?.permissionSettingMenu(capability) })
+        if let origin = SitePermissions.origin(commandTab?.url) {
+            // Those the site controls don't already show.
+            let capabilities = Self.siteControlCapabilities.filter { !sitePermissions.hasDecision($0, origin: origin) }
+            if !capabilities.isEmpty { menu.addItem(.separator()) }
+            capabilities.forEach { menu.addItem(makePermissionItem($0, origin: origin)) }
         }
         return menu
     }
@@ -87,29 +79,16 @@ import Vision
         for tab in tabs + allPeekTabs { tab.showsRepositorySubtitle = value }
         update()
     }
-    func permissionSettingMenu(_ capability: SiteCapability) {
-        guard let origin = SitePermissions.origin(commandTab?.url), let view = siteControlsPopover.contentViewController?.view else { return }
-        let row = (siteControlsPopover.contentViewController as? SiteControlsController)?.rows[capability.title]
-        let menu = NSMenu()
-        for permission in SitePermission.allCases {
-            menu.addItem(menuItem(permission == .ask ? "Ask Every Time" : permission == .allow ? "Allow" : "Block",
-                                  checked: sitePermissions.permission(capability, origin: origin) == permission) { [weak self] in
-                self?.setSitePermission(permission, for: capability, origin: origin)
-            })
-        }
-        let anchor = row ?? view
-        menu.separatingIconSections().popUp(positioning: nil, at: NSPoint(x: 40, y: anchor.bounds.maxY), in: anchor)
-    }
-    /// The popover and rise://settings use the same authorization and revocation path.
+    /// The site controls and rise://settings use the same authorization and revocation path.
     func setSitePermission(_ permission: SitePermission, for capability: SiteCapability, origin: String) {
         if permission == .allow, capability == .notifications {
             permissionCoordinator.requestNotificationAuthorization { [weak self] allowed in
                 self?.sitePermissions.set(allowed ? .allow : .block, for: capability, origin: origin)
-                self?.refreshPermissionScripts(); self?.refreshSiteControls()
+                self?.refreshPermissionScripts()
             }
         } else {
             sitePermissions.set(permission, for: capability, origin: origin)
-            refreshPermissionScripts(); refreshSiteControls()
+            refreshPermissionScripts()
             if permission != .allow && (capability == .camera || capability == .microphone) {
                 for tab in tabs + allPeekTabs where SitePermissions.origin(tab.url) == origin { tab.page.reload() }
             }

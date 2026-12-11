@@ -34,15 +34,16 @@ struct ComponentSection {
     static let margin: CGFloat = 48, maximumWidth: CGFloat = 1280
     private let scroll = NSScrollView(), content = FlippedView()
     private let title = NSTextField(labelWithString: "Components"), subtitle = NSTextField(wrappingLabelWithString: "")
-    /// Stays at the top as the page scrolls: the sections, and the dark mode switch.
+    /// Stays at the top as the page scrolls: the sections, the style set's switch and dark mode's.
     private let header = Surface(), hairline = Surface(), contents = GalleryLinks()
+    private let setSwitch = NSSwitch(), setLabel = NSTextField(labelWithString: "Simplified")
     private let darkSwitch = NSSwitch(), darkLabel = NSTextField(labelWithString: "Dark mode")
     private var summaries: [GallerySummary] = []
     private var sections: [GallerySectionView] = []
     private let filterNote = NSTextField(labelWithString: ""), clearFilter = GalleryLink()
     private var filter: GalleryValue?
     private var kit: ComponentKit?
-    private var needsMeasure = false, isBuilt = false
+    private var isBuilt = false, nextMeasure: DispatchWorkItem?
     /// Rise's own theme, which the page starts in; the switch changes only what's on the page.
     var appTheme = RiseTheme.neutral {
         didSet { if appTheme != oldValue || !isBuilt { theme = appTheme } }
@@ -64,13 +65,16 @@ struct ComponentSection {
         subtitle.font = .systemFont(ofSize: 13)
         darkSwitch.controlSize = .small; darkSwitch.target = self; darkSwitch.action = #selector(switchTheme)
         darkSwitch.setAccessibilityLabel("Dark mode"); darkLabel.font = .systemFont(ofSize: 13)
+        setSwitch.controlSize = .small; setSwitch.target = self; setSwitch.action = #selector(switchSet)
+        setSwitch.setAccessibilityLabel("Simplified styles"); setLabel.font = .systemFont(ofSize: 13)
+        for view in [setSwitch, setLabel] { view.toolTip = "Draws all of Rise with five corners, three shadows and two borders" }
         filterNote.font = .systemFont(ofSize: 13, weight: .medium)
         clearFilter.set("Show all", size: 13); clearFilter.onClick = { [weak self] in self?.show(nil); self?.scrollTo(0) }
         contents.onPick = { [weak self] in self?.reveal($0) }
         [title, subtitle, filterNote, clearFilter].forEach(content.addSubview)
-        [contents, darkLabel, darkSwitch, hairline].forEach(header.addSubview)
+        [contents, setLabel, setSwitch, darkLabel, darkSwitch, hairline].forEach(header.addSubview)
         addSubview(scroll); addSubview(header)
-        applyTheme()
+        StyleSet.follow(self) { if $0.isBuilt { $0.rebuild() } else { $0.applyTheme() } }
     }
     required init?(coder: NSCoder) { fatalError() }
     override var acceptsFirstResponder: Bool { true }
@@ -81,12 +85,15 @@ struct ComponentSection {
     }
     override func layout() {
         super.layout()
-        let width = pageWidth, size = darkSwitch.intrinsicContentSize, links = width-size.width-110
-        contents.frame = NSRect(x: Self.margin, y: 14, width: links, height: contents.height(width: links))
-        header.frame = NSRect(x: 0, y: 0, width: bounds.width, height: contents.frame.maxY+12)
-        hairline.frame = NSRect(x: 0, y: header.frame.height-0.5, width: bounds.width, height: 0.5)
+        let width = pageWidth, size = darkSwitch.intrinsicContentSize
         darkSwitch.frame = NSRect(x: Self.margin+width-size.width, y: 24-size.height/2, width: size.width, height: size.height)
         darkLabel.sizeToFit(); darkLabel.setFrameOrigin(NSPoint(x: darkSwitch.frame.minX-8-darkLabel.frame.width, y: 24-darkLabel.frame.height/2))
+        setSwitch.frame = darkSwitch.frame.offsetBy(dx: darkLabel.frame.minX-20-darkSwitch.frame.maxX, dy: 0)
+        setLabel.sizeToFit(); setLabel.setFrameOrigin(NSPoint(x: setSwitch.frame.minX-8-setLabel.frame.width, y: darkLabel.frame.minY))
+        let links = setLabel.frame.minX-24-Self.margin
+        contents.frame = NSRect(x: Self.margin, y: 15.5, width: links, height: contents.height(width: links))
+        header.frame = NSRect(x: 0, y: 0, width: bounds.width, height: contents.frame.maxY+10.5)
+        hairline.frame = NSRect(x: 0, y: header.frame.height-0.5, width: bounds.width, height: 0.5)
         scroll.frame = NSRect(x: 0, y: header.frame.maxY, width: bounds.width, height: max(0, bounds.height-header.frame.maxY))
         place()
     }
@@ -97,9 +104,11 @@ struct ComponentSection {
         layer?.backgroundColor = theme.page.cgColor
         title.textColor = theme.selectedText; subtitle.textColor = theme.muted
         filterNote.textColor = theme.text; clearFilter.theme = theme; contents.theme = theme
-        header.fill = theme.page; hairline.fill = theme.border; darkLabel.textColor = theme.text
-        darkSwitch.state = theme.isDark ? .on : .off
+        header.fill = theme.page; hairline.fill = theme.border
+        darkLabel.textColor = theme.text; setLabel.textColor = theme.text
+        darkSwitch.state = theme.isDark ? .on : .off; setSwitch.state = StyleSet.isOn ? .on : .off
     }
+    @objc private func switchSet() { StyleSet.turn(setSwitch.state == .on) }
     @objc private func switchTheme() { theme = darkSwitch.state == .on ? .dark : .neutral }
 
     /// Makes every component again, in the page's theme.
@@ -129,18 +138,16 @@ struct ComponentSection {
         setNeedsMeasure()
     }
     private func setNeedsMeasure() {
-        guard !needsMeasure else { return }
-        needsMeasure = true
-        DispatchQueue.main.asyncAfter(deadline: .now()+0.4) { [weak self] in
-            guard let self else { return }
-            needsMeasure = false
-            measure()
-        }
+        nextMeasure?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.measure() }
+        nextMeasure = work
+        DispatchQueue.main.asyncAfter(deadline: .now()+0.4, execute: work)
     }
     var specimens: [GallerySpecimen] { sections.flatMap(\.specimens) }
     /// Reads what each component is drawn with, and sums it up.
-    private func measure() {
-        layoutSubtreeIfNeeded()
+    func measure() {
+        // The switches take their real size only once they've been drawn.
+        needsLayout = true; layoutSubtreeIfNeeded()
         let specimens = specimens
         specimens.forEach { $0.measure() }
         sections.forEach { $0.summarise() }
@@ -157,8 +164,9 @@ struct ComponentSection {
             content.addSubview(summary)
             return summary
         }
-        func count(_ kind: GalleryValue.Kind) -> Int { summaries.first { $0.kind == kind }?.values.count ?? 0 }
-        subtitle.stringValue = "\(specimens.count) components, live, with \(count(.corner)) corner radii, \(count(.shadow)) shadows, \(count(.edge)) borders, \(count(.fill)) fills and \(count(.type)) text styles between them. Click a value to see only what uses it."
+        func count(_ kind: GalleryValue.Kind) -> Int { summaries.first { $0.kind == kind }?.values.count { !$0.isColoredBorder } ?? 0 }
+        let colored = summaries.reduce(0) { $0+$1.values.count { $0.isColoredBorder } }
+        subtitle.stringValue = "\(specimens.count) components, live, with \(count(.corner)) corner radii, \(count(.shadow)) shadows, \(count(.edge)) borders\(colored == 0 ? "" : " besides \(colored) in colours of their own"), \(count(.fill)) fills and \(count(.type)) text styles between them. Click a value to see only what uses it."
         place()
     }
 
@@ -259,11 +267,13 @@ enum GalleryValue: Hashable {
     var kind: Kind {
         switch self { case .corner: .corner; case .shadow: .shadow; case .edge: .edge; case .fill: .fill; case .type: .type }
     }
+    /// A border in a colour that means something, as a tab group's, rather than one of the greys.
+    var isColoredBorder: Bool { if case .edge(let edge) = self { return !edge.ink.isNeutral }; return false }
     /// Small to large, light to heavy, and colours from light to dark.
     func comes(before other: GalleryValue) -> Bool {
         switch (self, other) {
         case (.corner(let a), .corner(let b)): return a < b
-        case (.edge(let a), .edge(let b)): return (a.width, a.ink.text) < (b.width, b.ink.text)
+        case (.edge(let a), .edge(let b)): return (a.ink.isNeutral ? 0 : 1, a.width, a.ink.text) < (b.ink.isNeutral ? 0 : 1, b.width, b.ink.text)
         case (.fill(let a), .fill(let b)): return (a.alpha < 100 ? 1 : 0, -a.brightness, a.text) < (b.alpha < 100 ? 1 : 0, -b.brightness, b.text)
         case (.shadow(let a), .shadow(let b)):
             return (a.map(\.blur).max() ?? 0, a.map(\.ink.alpha).max() ?? 0, text) < (b.map(\.blur).max() ?? 0, b.map(\.ink.alpha).max() ?? 0, other.text)
@@ -429,13 +439,13 @@ enum GalleryValue: Hashable {
     func summarise() {
         let values = specimens.reduce(into: Set<GalleryValue>()) { $0.formUnion($1.values) }
         let corners = values.compactMap { value -> ComponentLook.Corner? in if case .corner(let corner) = value { return corner }; return nil }.sorted()
-        func count(_ kind: GalleryValue.Kind, _ one: String) -> String? {
-            let count = values.filter { $0.kind == kind }.count
+        func count(_ kind: GalleryValue.Kind, _ one: String, colored: Bool = false) -> String? {
+            let count = values.count { $0.kind == kind && $0.isColoredBorder == colored }
             return count == 0 ? nil : "\(count) \(one)\(count == 1 ? "" : "s")"
         }
         var parts: [String] = []
         if !corners.isEmpty { parts.append("Corners \(corners.map { $0.text.lowercased() }.joined(separator: ", "))") }
-        parts += [count(.edge, "border"), count(.shadow, "shadow"), count(.fill, "fill")].compactMap { $0 }
+        parts += [count(.edge, "border"), count(.edge, "coloured border", colored: true), count(.shadow, "shadow"), count(.fill, "fill")].compactMap { $0 }
         detail.stringValue = parts.joined(separator: "  ·  ")
         needsLayout = true
     }
@@ -513,6 +523,7 @@ enum GalleryValue: Hashable {
         for (index, shadow) in look.shadows.enumerated() { lines.append((index == 0 ? "Shadow" : "", shadow.text)) }
         if let fill = look.fill { lines.append(("Fill", fill.text)) }
         if !look.type.isEmpty { lines.append(("Text", look.type.joined(separator: ", "))) }
+        if looks.contains(where: \.hasSystemControls) { lines.append(("Others", "macOS’s own controls")) }
         if let part = look.part { lines.append(("Part", "\(ComponentLook.number(part.width)) × \(ComponentLook.number(part.height)), its largest")) }
         if let stand = stands.first { lines.append(("Size", "\(ComponentLook.number(stand.subjectSize.width)) × \(ComponentLook.number(stand.subjectSize.height))")) }
         spec.forEach { $0.key.removeFromSuperview(); $0.value.removeFromSuperview() }

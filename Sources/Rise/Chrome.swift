@@ -54,9 +54,11 @@ extension NSView {
     }
 }
 class Surface: FlippedView {
-    init(color: NSColor = .clear, radius: CGFloat = 0) {
+    /// `radius` is worked out again when the style set's switched (`StyleSet`).
+    init(color: NSColor = .clear, radius: @autoclosure @escaping @MainActor () -> CGFloat = 0) {
         super.init(frame: .zero); wantsLayer = true; clipsToBounds = false
-        layer?.backgroundColor = color.cgColor; layer?.cornerRadius = radius
+        layer?.backgroundColor = color.cgColor; layer?.cornerRadius = radius()
+        if radius() > 0 { StyleSet.follow(self) { $0.cornerRadius = radius() } }
     }
     required init?(coder: NSCoder) { fatalError() }
     /// Only a different color is set: each set is a change Core Animation commits and redraws.
@@ -97,16 +99,29 @@ class ChromeButton: NSButton {
         contentTintColor = NSColor(hex: 0x7D7B7B)
         toolTip = title; setAccessibilityLabel(title)
         target = self; self.action = #selector(runAction); actionBlock = action
-        wantsLayer = true; layer?.cornerRadius = 6
+        wantsLayer = true
+        StyleSet.follow(self) { $0.applyCorner() }
     }
     required init?(coder: NSCoder) { fatalError() }
+    private var corner: () -> CGFloat = { Corner.control(6) }
+    /// Its corners, worked out again when the style set's switched.
+    func round(_ corner: @autoclosure @escaping () -> CGFloat) { self.corner = corner; applyCorner() }
+    private func applyCorner() {
+        layer?.cornerRadius = corner()
+        if StyleSet.isOn { layer?.cornerCurve = .continuous }
+    }
     func setHoverHint(_ text: String, shortcut: String = "") {
         if let hoverHint { hoverHint.update(text: text, shortcut: shortcut) }
         else { hoverHint = ButtonHoverHint(button: self, text: text, shortcut: shortcut) }
         toolTip = nil; setAccessibilityLabel(text)
     }
     @objc func runAction() { hoverHint?.hide(); actionBlock?() }
-    override func mouseDown(with event: NSEvent) { hoverHint?.hide(); super.mouseDown(with: event) }
+    /// Acts as it's pressed, for one that opens a menu: held, the press goes on to an item and picks
+    /// it on release, as macOS's own menus do.
+    var actsOnPress = false
+    override func mouseDown(with event: NSEvent) {
+        if actsOnPress, isEnabled { runAction() } else { hoverHint?.hide(); super.mouseDown(with: event) }
+    }
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window == nil { hoverHint?.setHovered(false) } }
     override func viewDidHide() { super.viewDidHide(); hoverHint?.setHovered(false) }
     override func updateTrackingAreas() {

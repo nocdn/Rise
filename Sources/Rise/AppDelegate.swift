@@ -17,7 +17,8 @@ import AppKit
         if Bundle.main.object(forInfoDictionaryKey: "RiseCloudKitEnabled") as? Bool == true {
             NSApp.registerForRemoteNotifications(matching: [])
         }
-        NSApp.activate(ignoringOtherApps: true)
+        // scripts/restart.sh opens a new build behind the app in use.
+        if ProcessInfo.processInfo.environment["RISE_OPENS_BEHIND"] != "1" { NSApp.activate(ignoringOtherApps: true) }
     }
     func applicationWillTerminate(_ notification: Notification) {
         browser?.annotations.close(); browser?.smartTabSearch.tearDown(); browser?.pictureInPicture.tearDown(); browser?.saveNow()

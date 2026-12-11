@@ -24,7 +24,6 @@ import RiseChromium
     /// The pinned ones' buttons, in the page bar.
     private var buttons: [String: SidebarExtensionButton] = [:]
     private var actionsObservation: Any?
-    private var listed: [String] = []
 
     init(browser: BrowserController) {
         self.browser = browser
@@ -85,8 +84,7 @@ import RiseChromium
     private struct Sent: Equatable { let views: [ObjectIdentifier], pinned: Int, active: Int }
     private var lastSent: Sent?
 
-    /// The pinned extensions' buttons in the page bar, as they are for the selected tab; the site
-    /// controls show the list again when extensions come or go.
+    /// The pinned extensions' buttons in the page bar, as they are for the selected tab.
     func refreshButtons() {
         guard let browser else { return }
         // Extensions don't run in private windows, as in Chrome, so their buttons don't show there.
@@ -108,8 +106,6 @@ import RiseChromium
         }
         buttons = Dictionary(uniqueKeysWithValues: next.map { ($0.extensionID, $0) })
         if browser.navBar.extensionButtons != next { browser.navBar.extensionButtons = next }
-        let ids = actions.map(\.extensionID) + ["|"] + browser.pinnedExtensions
-        if ids != listed { listed = ids; browser.refreshSiteControls() }
     }
 
     private func makeButton(_ id: String) -> SidebarExtensionButton {

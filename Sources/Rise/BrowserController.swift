@@ -1,7 +1,7 @@
 import AppKit
 import RiseCore
 
-@MainActor final class BrowserController: NSWindowController, NSWindowDelegate, NSPopoverDelegate {
+@MainActor final class BrowserController: NSWindowController, NSWindowDelegate {
     let root = Surface()
     /// The window's backdrop, as Kero's: macOS's sidebar material, behind the window,
     /// under 82% of Kero's grey.
@@ -44,11 +44,8 @@ import RiseCore
     let developerAddress = DeveloperAddressField(frame: .zero)
     lazy var developerMotion = DeveloperModeMotion { [weak self] in self?.layoutChrome() }
     let siteInfoPopover = NSPopover()
-    let siteControlsPopover = NSPopover()
-    /// The page bar the site controls opened from, kept looking hovered while they show.
+    /// The page bar the site controls' menu is open from, kept looking hovered while it shows.
     weak var siteControlsBar: PlainNavBar?
-    /// A reload switching a setting in the site controls asked for, which leaves them open.
-    var siteControlsReload: (tab: UUID, url: URL, until: Date)?
     /// The camera button's JPEG and PDF.
     let capturePopover = NSPopover()
     var linkPasteboard: NSPasteboard = .general
@@ -91,6 +88,8 @@ import RiseCore
     let toolbarAccessory = NSTitlebarAccessoryViewController()
     var toolbarButtons: [ChromeButton] = []
     var devButtons: [ChromeButton] = []
+    /// Developer mode's site controls, among its buttons.
+    var developerSiteControls: ChromeButton { devButtons[4] }
     lazy var historySwipe: HistorySwipeController = {
         let controller = HistorySwipeController(window: window as! BrowserWindow, pageAt: { [weak self] event in
             self?.historyPage(at: event)
@@ -684,19 +683,19 @@ import RiseCore
             self.downloadsController.loadViewIfNeeded()
         }
         archivedTabsPopover.behavior = .transient
-        siteControlsPopover.behavior = .transient; siteControlsPopover.delegate = self
         let devActions: [(String, String, () -> Void)] = [
             ("link", "Copy URL", { [weak self] in self?.copyURL() }),
             ("camera", "Capture whole page", { [weak self] in if let self { self.showCaptureChoices(from: self.devButtons[1]) } }),
             ("terminal", "JavaScript Console", { [weak self] in self?.javascriptConsole() }),
             ("doc.text", "View page source", { [weak self] in self?.viewSource() }),
-            ("info.circle", "Site information", { [weak self] in self?.siteInformation() }),
+            ("hexagon", "Site controls", { [weak self] in self?.siteMenu() }),
             ("rectangle.split.2x1", "Split view", { [weak self] in self?.toggleSplit() })
         ]
         for (symbol, title, action) in devActions {
             let button = ChromeButton(symbol: symbol, size: 15, title: title, action: action)
             button.contentTintColor = PlainNavBar.developerRed; developerBar.addSubview(button); devButtons.append(button)
         }
+        developerSiteControls.image = PlainNavBar.developerSiteControlsImage; developerSiteControls.actsOnPress = true
         errorTitle.alignment = .center; errorMessage.alignment = .center
         errorMessage.maximumNumberOfLines = 3
         retryButton = NSButton(title: "Try Again", target: self, action: #selector(retry))
@@ -873,7 +872,7 @@ import RiseCore
     }
     func windowDidResize(_ notification: Notification) { layoutChrome(); watchPlainBarColor(for: 0.5) }
     func windowDidChangeOcclusionState(_ notification: Notification) { if window?.occlusionState.contains(.visible) == true { watchPlainBarColor(for: 0.5) } }
-    func windowWillClose(_ notification: Notification) { aiChat.discardAll(); annotations.close(); smartTabSearch.tearDown(); cancelTabScroll(); githubLinkStatus.hover(nil); timeReplacement.cancelHold(); githubStarrer.tearDown(); signedInPages.tearDown(); linkPullRequests.summaries.tearDown(); tabHoverCards.pullRequestClock?.invalidate(); tabHoverCards.pullRequestClock = nil; plainBarTimer?.invalidate(); plainBarTimer = nil; plainBarMonitor.map(NSEvent.removeMonitor); plainBarMonitor = nil; tabPressed(); gmailInbox.tearDown(); protonMailInbox.tearDown(); chatInbox.tearDown(); calendarAgenda.tearDown(); calendarAgenda.clock?.invalidate(); calendarAgenda.clock = nil; hidePersonCalendar(fades: false); personCalendars.tearDown(); settleSidebarFloat(docking: false); pictureInPicture.tearDown(); googleSearchSuggestions.cancel(); exchangeRateObserver.map(NotificationCenter.default.removeObserver); exchangeRateObserver = nil; quickLookDownloadID = nil; developerMotion.cancel(); sidebar.cancelTabInteractions(); historySwipe.cancel(); siteInfoPopover.close(); siteControlsPopover.close(); permissionCoordinator.cancel(); cancelTabSwitch(); syncedTabMetadata?.cancel(); stopTabSleep(); saveNow(); closePrivateWindow() }
+    func windowWillClose(_ notification: Notification) { aiChat.discardAll(); annotations.close(); smartTabSearch.tearDown(); cancelTabScroll(); githubLinkStatus.hover(nil); timeReplacement.cancelHold(); githubStarrer.tearDown(); signedInPages.tearDown(); linkPullRequests.summaries.tearDown(); tabHoverCards.pullRequestClock?.invalidate(); tabHoverCards.pullRequestClock = nil; plainBarTimer?.invalidate(); plainBarTimer = nil; plainBarMonitor.map(NSEvent.removeMonitor); plainBarMonitor = nil; tabPressed(); gmailInbox.tearDown(); protonMailInbox.tearDown(); chatInbox.tearDown(); calendarAgenda.tearDown(); calendarAgenda.clock?.invalidate(); calendarAgenda.clock = nil; hidePersonCalendar(fades: false); personCalendars.tearDown(); settleSidebarFloat(docking: false); pictureInPicture.tearDown(); googleSearchSuggestions.cancel(); exchangeRateObserver.map(NotificationCenter.default.removeObserver); exchangeRateObserver = nil; quickLookDownloadID = nil; developerMotion.cancel(); sidebar.cancelTabInteractions(); historySwipe.cancel(); siteInfoPopover.close(); permissionCoordinator.cancel(); cancelTabSwitch(); syncedTabMetadata?.cancel(); stopTabSleep(); saveNow(); closePrivateWindow() }
     func windowDidResignKey(_ notification: Notification) {
         cancelTabScroll()
         timeReplacement.cancelHold()
@@ -1070,7 +1069,7 @@ import RiseCore
         historySwipe.cancel()
         cancelTabSwitch()
         siteInfoPopover.close()
-        siteControlsPopover.close(); permissionCoordinator.cancel()
+        permissionCoordinator.cancel()
         if selectedID != id {
             selectedTab?.captureThumbnail()
             selectedTab.map(noteEditsOnLeaving)
@@ -1149,7 +1148,7 @@ import RiseCore
         if searchProvider.isGoogle { googleSearchSuggestions.warmUp() }
         browsingHistory.prepareForTyping()
         historySwipe.cancel(); cancelTabSwitch(); hideLinkStatus()
-        siteControlsPopover.close(); extensionPopup?.close(); permissionCoordinator.cancel()
+        extensionPopup?.close(); permissionCoordinator.cancel()
         let veilWasHidden = dismissArea.isHidden
         dismissArea.isHidden = false
         veil.dismiss = nil
@@ -1362,7 +1361,7 @@ import RiseCore
         guard sidebarVisible != visible else { return }
         tabPressed()
         hidePalette()
-        siteControlsPopover.close(); permissionCoordinator.cancel()
+        permissionCoordinator.cancel()
         let floating = isSidebarFloating
         sidebarVisible = visible
         if !sidebarVisible { sidebar.newTab.resetHover() }

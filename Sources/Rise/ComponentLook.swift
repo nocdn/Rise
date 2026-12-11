@@ -33,6 +33,8 @@ struct ComponentLook {
             return alpha == 100 ? name : "\(name) \(alpha)%"
         }
         var brightness: Double { 0.2126*Double(red)+0.7152*Double(green)+0.0722*Double(blue) }
+        /// Black, white or a grey, however faintly tinted, rather than a colour that says something.
+        var isNeutral: Bool { max(red, green, blue)-min(red, green, blue) < 26 }
     }
     struct Edge: Hashable {
         let width: CGFloat, ink: Ink
@@ -58,6 +60,8 @@ struct ComponentLook {
     var part: CGSize?
     /// Dark's lit edge, in place of a border.
     var hasLitEdge = false
+    /// Some of it is macOS's own controls, whose corners and borders aren't Rise's to choose.
+    var hasSystemControls = false
     /// The sizes and weights of its text: "13", "13 medium".
     var type: [String] = []
 
@@ -69,11 +73,19 @@ struct ComponentLook {
     private struct Shape {
         let frame: CGRect, corner: Corner?, fill: Ink?, edge: Edge?, shadow: Shadow?
         var isSeen: Bool { fill != nil || edge != nil || shadow != nil }
+        /// A border just outside another shape is that shape's edge, its corners no more than that's.
+        func isRing(round other: Shape) -> Bool { fill == nil && edge != nil && corner != nil && other.fill != nil && other.corner != nil && covers(other.frame) }
         func covers(_ other: CGRect) -> Bool {
             abs(frame.minX-other.minX) < 1.6 && abs(frame.minY-other.minY) < 1.6 && abs(frame.maxX-other.maxX) < 1.6 && abs(frame.maxY-other.maxY) < 1.6
         }
     }
 
+    /// Whether a layer, or any within it, is a shape to see, where a label's text or an icon isn't.
+    private static func isShape(_ layer: CALayer) -> Bool {
+        guard !layer.isHidden, layer.opacity > 0.01 else { return false }
+        return layer.cornerRadius > 0 && Ink(layer.backgroundColor) != nil || layer.borderWidth > 0 && Ink(layer.borderColor) != nil
+            || layer.shadowOpacity > 0.001 || layer.sublayers?.contains(where: isShape) == true
+    }
     @MainActor private static func type(of font: NSFont) -> String {
         let traits = font.fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any]
         let weight = (traits?[.weight] as? NSNumber)?.doubleValue ?? 0
@@ -101,7 +113,10 @@ struct ComponentLook {
         func visit(_ layer: CALayer, opacity: Double) {
             guard !layer.isHidden, layer.opacity > 0.01 else { return }
             let opacity = opacity*Double(layer.opacity)
-            if layer.delegate is KeroLitEdgeView { hasLitEdge = true; return }
+            if let view = layer.delegate as? NSView {
+                if view is KeroLitEdgeView { hasLitEdge = true; return }
+                if NSStringFromClass(Swift.type(of: view)).contains("_NS") { if Self.isShape(layer) { hasSystemControls = true }; return }
+            }
             let frame = layer.convert(layer.bounds, to: root)
             if frame.width > 1, frame.height > 1 {
                 let edge = layer.borderWidth > 0 ? Ink(layer.borderColor)?.faded(opacity).map { Edge(width: (layer.borderWidth*100).rounded()/100, ink: $0) } : nil
@@ -130,7 +145,7 @@ struct ComponentLook {
             if let edge = shape.edge, !edges.contains(edge) { edges.append(edge) }
             if let shadow = shape.shadow, !shadows.contains(shadow) { shadows.append(shadow) }
         }
-        inner = Set(shapes.filter { $0.isSeen && !$0.covers(main.frame) }.compactMap(\.corner)).subtracting([self.corner].compactMap { $0 }).sorted()
+        inner = Set(shapes.filter { shape in shape.isSeen && !shape.covers(main.frame) && !shapes.contains { shape.isRing(round: $0) } }.compactMap(\.corner)).subtracting([self.corner].compactMap { $0 }).sorted()
     }
 
     /// How much of a look it has, to tell which of a component's states says most about it.

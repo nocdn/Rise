@@ -218,7 +218,7 @@ class FindInputCell: NSTextFieldCell {
         "Answered by \(provider.modelName)" + (provider.provider == .openCode ? " via OpenCode" : "")
     }
 
-    let panel = Surface(radius: radius)
+    let panel = CardPanel(isLit: false)
     private let content = FlippedView(), row = FlippedView()
     private var stripes: DeveloperStripes!
     /// Over a developer mode page, it takes the page's bar's stripes.
@@ -305,10 +305,11 @@ class FindInputCell: NSTextFieldCell {
         controls = PresenceItem(findControls, shown: true); badgeItem = PresenceItem(badge, shown: false)
         super.init(frame: .zero)
         wantsLayer = true; layer?.masksToBounds = true
-        layer?.cornerRadius = PageAppearance.radius; layer?.cornerCurve = .continuous
+        layer?.cornerCurve = .continuous
+        StyleSet.follow(self) { $0.layer?.cornerRadius = PageAppearance.radius }
         isHidden = true
 
-        stripes = Self.stylePanel(panel, content: content)
+        stripes = Self.stylePanel(content: content)
         // Swapped content travels 15 pt; keep it inside the input row, not over the answer.
         row.wantsLayer = true; row.layer?.masksToBounds = true
 
@@ -387,16 +388,9 @@ class FindInputCell: NSTextFieldCell {
         CATransaction.commit()
     }
 
-    /// The panel's border and shadow. `content` clips to its corners.
+    /// `content` fills the panel and clips to its corners.
     /// Returns the panel's developer mode stripes, hidden until `showDeveloperStripes` shows them.
-    @discardableResult static func stylePanel(_ panel: Surface, content: NSView) -> DeveloperStripes {
-        panel.layer?.cornerCurve = .continuous; panel.layer?.borderWidth = 0.5
-        // The same shadow as the pull request card.
-        panel.layer?.shadowColor = NSColor.black.cgColor; panel.layer?.shadowOpacity = 0.12
-        panel.layer?.shadowRadius = 10; panel.layer?.shadowOffset = NSSize(width: 0, height: -3)
-        // Giving a layer a corner radius turns clipping back on, which would cut the shadow
-        // off; the inner content view does the clipping instead.
-        panel.clipsToBounds = false
+    @discardableResult static func stylePanel(content: NSView) -> DeveloperStripes {
         content.wantsLayer = true; content.layer?.masksToBounds = true
         content.layer?.cornerRadius = radius; content.layer?.cornerCurve = .continuous
         // Under everything the panel holds, filling it as it grows.
@@ -410,10 +404,8 @@ class FindInputCell: NSTextFieldCell {
         stripes.color = theme.developerSurface
         if stripes.isHidden == developer { stripes.isHidden = !developer }
     }
-    static func applyPanelTheme(_ panel: Surface, theme: RiseTheme) {
-        panel.fill = theme.popup; panel.layer?.borderColor = theme.border.cgColor
-        // A dark page swallows a light shadow; it needs more weight to read at all.
-        panel.layer?.shadowOpacity = theme.isDark ? 0.45 : 0.12
+    static func applyPanelTheme(_ panel: CardPanel, theme: RiseTheme) {
+        panel.fill = theme.popup; panel.applyTheme(theme)
     }
     /// Where a panel `height` tall sits at `slide` (0 above the page's top edge, or tucked under
     /// the bar over it, 1 in place): it drops straight down into the page's top-right corner.

@@ -112,7 +112,7 @@ import AppKit
         super.init(frame: .zero)
         card.layer?.cornerCurve = .continuous; card.layer?.borderWidth = 0.5
         heading.lineBreakMode = .byTruncatingTail
-        chevron.layer?.cornerRadius = 6; chevron.isHidden = true
+        chevron.isHidden = true
         chevron.actionBlock = { [weak self] in guard let self else { return }; self.setCollapsed(!self.isCollapsed) }
         body.font = AIChatStyle.font(Self.fontSize)
         [card, heading, chevron, body].forEach(addSubview)
@@ -350,7 +350,7 @@ enum AIChatDraft: Equatable, Sendable {
         text = title
         super.init(symbol: "plus", size: 11, title: title, action: {})
         imagePosition = .noImage; image = nil
-        layer?.cornerRadius = 13; layer?.cornerCurve = .continuous
+        round(13); layer?.cornerCurve = .continuous
         setTitle(title)
     }
     required init?(coder: NSCoder) { fatalError() }

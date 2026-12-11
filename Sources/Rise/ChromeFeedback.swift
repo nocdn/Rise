@@ -71,7 +71,6 @@ final class LinkStatusPill: Surface {
     init() {
         super.init(radius: 13)
         layer?.cornerCurve = .circular
-        shadow = chromeShadow(opacity: 0.075, blur: 3, offset: -0.5)
         text.font = .systemFont(ofSize: 12, weight: .medium)
         for hint in [peekPrefix, peekSuffix] {
             hint.cell?.usesSingleLineMode = true; hint.lineBreakMode = .byClipping
@@ -97,7 +96,9 @@ final class LinkStatusPill: Surface {
         peekPrefix.textColor = theme.text.withAlphaComponent(0.6); peekSuffix.textColor = peekPrefix.textColor
         text.shimmerColor = theme.linkShimmer
         fill = theme.status
-        layer?.borderWidth = 0.75; layer?.borderColor = theme.text.withAlphaComponent(0.18).cgColor
+        layer?.borderWidth = Hairline.width(0.75)
+        layer?.borderColor = Hairline.strong(dark: theme.isDark, theme.text.withAlphaComponent(0.18)).cgColor
+        cast(Lift.raised(dark: theme.isDark, CastShadow(0.075, blur: 6, y: -0.5)))
         setAccessibilityLabel(peek ? "\(peekPrefix.stringValue)\(url.absoluteString) in Peek" : url.absoluteString); toolTip = url.absoluteString
     }
     func setRepositoryState(_ state: GitHubLinkStatus.State?) {

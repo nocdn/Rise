@@ -150,7 +150,7 @@ final class DeveloperChromeTests: XCTestCase {
         browser.window?.setFrameOrigin(NSPoint(x: -10000, y: -10000))
         browser.window?.orderFront(nil)
         browser.siteInfoPopover.animates = false
-        browser.devButtons[4].performClick(nil)
+        browser.siteInformation()
         XCTAssertTrue(browser.siteInfoPopover.isShown)
         XCTAssertEqual(browser.siteInfoPopover.behavior, .transient)
         let content = try XCTUnwrap(browser.siteInfoPopover.contentViewController as? SiteInformationController)
@@ -160,7 +160,7 @@ final class DeveloperChromeTests: XCTestCase {
         XCTAssertEqual(content.engine.stringValue, "Rendering engine: Chromium")
         XCTAssertGreaterThan(browser.siteInfoPopover.contentSize.height, 100)
         XCTAssertEqual(browser.siteInfoPopover.contentSize.width, 340, accuracy: 1)
-        browser.devButtons[4].performClick(nil)
+        browser.siteInformation()
         XCTAssertFalse(browser.siteInfoPopover.isShown)
     }
 }

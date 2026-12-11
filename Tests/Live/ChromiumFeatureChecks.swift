@@ -263,6 +263,17 @@ typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged
         #endif
         check(airDrop?.title == "AirDrop" && airDrop?.image?.isTemplate == true && airDrop?.image?.size == NSSize(width: 15, height: 15) && iconShows,
               "AirDrop follows Share: \(titles(link))")
+        // Then Encode, for the whole link, as selected text has it.
+        let encode = airDrop.flatMap { $0.menu }.flatMap { menu in menu.items.firstIndex { $0 === airDrop }.map { menu.items[$0+1] } }
+        check(encode?.title == "Encode" && titles(encode?.submenu) == ["Base64", "QR Code"] && titles(link).filter { $0 == "Encode" }.count == 1,
+              "Encode follows AirDrop: \(titles(link))")
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) { check(encode?.preferredImageVisibility == .visible, "With its icon, in line with theirs") }
+        #endif
+        browser.linkPasteboard = NSPasteboard.withUniqueName()
+        (encode?.submenu?.items.first?.target as? MenuAction)?.invoke()
+        check(browser.linkPasteboard.string(forType: .string) == Data("https://example.com/linked".utf8).base64EncodedString(), "It encodes the link's address")
+        browser.linkPasteboard = .general
 
         // An image in a link: the link's items and the image's.
         let image = await rightClick(center("#img"), in: menus.page, "an image")

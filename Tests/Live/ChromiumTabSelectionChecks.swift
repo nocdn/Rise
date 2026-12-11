@@ -79,7 +79,7 @@ import RiseCore
         browser.chooseTheme(.neutral)
         await pause(0.8)
         let sidebar: SidebarView = browser.sidebar
-        let recording = shots.map { record(browser, to: $0.appendingPathComponent("selection.mov"), seconds: 7) }
+        let recording = shots.flatMap { record(browser, to: $0.appendingPathComponent("selection.mov"), seconds: 7) }
         await pause(0.8)
 
         // Shift-clicking a tab apart from the current one: neither switches, each gets a card.
@@ -156,8 +156,10 @@ import RiseCore
         }
     }
 
-    /// Records the sidebar's part of the screen, which the window is in front of.
-    func record(_ browser: BrowserController, to path: URL, seconds: Int) -> Process {
+    /// Records the sidebar's part of the screen, which the window is in front of with RISE_ONSCREEN=1;
+    /// hidden, the screen there shows whatever's in front, which isn't the check's to record.
+    func record(_ browser: BrowserController, to path: URL, seconds: Int) -> Process? {
+        guard ProcessInfo.processInfo.environment["RISE_ONSCREEN"] == "1" else { return nil }
         try? FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
         let sidebar = browser.sidebar!, window = browser.window!
         let rect = window.convertToScreen(sidebar.convert(NSRect(x: 0, y: 0, width: sidebar.bounds.width, height: 560), to: nil))

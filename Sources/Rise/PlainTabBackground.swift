@@ -14,6 +14,13 @@ final class PlainTabBackground: FlippedView {
     /// Kero's shadows, as CSS writes them: down, blur, spread, black's opacity.
     private static let lightShadows: [(y: CGFloat, blur: CGFloat, spread: CGFloat, opacity: Float)] = [(0.5, 2, 0, 0.05)]
     private static let darkShadows: [(y: CGFloat, blur: CGFloat, spread: CGFloat, opacity: Float)] = [(1, 1, 0, 0.2), (2, 2, -1, 0.2), (4, 6, -3, 0.24)]
+    private var specs: [(y: CGFloat, blur: CGFloat, spread: CGFloat, opacity: Float)] {
+        guard StyleSet.isOn else { return dark ? Self.darkShadows : Self.lightShadows }
+        let shadow = lift.shadow(dark: dark)
+        return [(shadow.y, shadow.blur, 0, Float(shadow.opacity))]
+    }
+    /// In the style set, how far off what's behind it it stands.
+    var lift = Lift.resting { didSet { if lift != oldValue { applyStyle(); needsLayout = true } } }
 
     private let hoverLayer = CALayer()
     /// The chosen look, fading as one: its shadows, fill and edge.
@@ -39,11 +46,11 @@ final class PlainTabBackground: FlippedView {
         litEdge.startPoint = CGPoint(x: 0.5, y: 0); litEdge.endPoint = CGPoint(x: 0.5, y: 1)
         litEdge.colors = KeroLitEdge.colors
         // Light's ring: 0.5 pt of 6% black just outside.
-        ring.borderWidth = KeroLitEdge.ringWidth; ring.borderColor = KeroLitEdge.ringColor
+        ring.borderWidth = KeroLitEdge.ringWidth
         hoverLayer.opacity = 0; chosenLayer.opacity = 0
         [shadowHost, fill, ring, litEdge].forEach(chosenLayer.addSublayer)
         layer?.addSublayer(hoverLayer); layer?.addSublayer(chosenLayer)
-        applyStyle()
+        StyleSet.follow(self) { $0.applyStyle(); $0.needsLayout = true }
     }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -52,9 +59,10 @@ final class PlainTabBackground: FlippedView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         hoverLayer.backgroundColor = Self.hover(dark: dark).cgColor
         fill.backgroundColor = Self.chosen(dark: dark).cgColor
-        ring.isHidden = dark; litEdge.isHidden = !dark
+        ring.borderColor = KeroLitEdge.ringColor(dark: dark)
+        ring.isHidden = dark && !StyleSet.isOn; litEdge.isHidden = !ring.isHidden
         shadows.forEach { $0.removeFromSuperlayer() }
-        shadows = (dark ? Self.darkShadows : Self.lightShadows).map { spec in
+        shadows = specs.map { spec in
             let shadow = CALayer()
             shadow.shadowColor = NSColor.black.cgColor; shadow.shadowOpacity = spec.opacity
             shadow.shadowRadius = spec.blur/2; shadow.shadowOffset = CGSize(width: 0, height: spec.y)
@@ -71,7 +79,7 @@ final class PlainTabBackground: FlippedView {
         chosenLayer.frame = bounds; shadowHost.frame = bounds; shadowCut.frame = bounds
         ring.frame = bounds.insetBy(dx: -ring.borderWidth, dy: -ring.borderWidth); ring.cornerRadius = radius+ring.borderWidth
         let outline = PageOutline.path(in: bounds, radius: radius, continuous: true)
-        for (shadow, spec) in zip(shadows, dark ? Self.darkShadows : Self.lightShadows) {
+        for (shadow, spec) in zip(shadows, specs) {
             shadow.frame = bounds
             // A spread grows or shrinks the shape that casts it.
             shadow.shadowPath = PageOutline.path(in: bounds.insetBy(dx: -spec.spread, dy: -spec.spread), radius: max(0, radius+spec.spread), continuous: true)

@@ -215,6 +215,7 @@ import RiseCore
 /// colour, centred on the pointer, as Dia shows a dragged tab's page.
 final class SplitDragPreview: FlippedView {
     static let width: CGFloat = 200
+    private static var radius: CGFloat { Corner.control(7) }
     let size: NSSize
     private let picture = CALayer()
     init(tab: BrowserTab, page: NSSize, theme: RiseTheme) {
@@ -223,10 +224,9 @@ final class SplitDragPreview: FlippedView {
         super.init(frame: NSRect(origin: .zero, size: size))
         wantsLayer = true
         layer?.masksToBounds = false
-        layer?.shadowColor = NSColor.black.cgColor; layer?.shadowOpacity = 0.28
-        layer?.shadowRadius = 10; layer?.shadowOffset = NSSize(width: 0, height: -4)
-        picture.masksToBounds = true; picture.cornerRadius = 7; picture.cornerCurve = .continuous
-        picture.borderWidth = 0.5; picture.borderColor = NSColor.black.withAlphaComponent(0.12).cgColor
+        layer?.cast(Lift.floating(dark: theme.isDark, CastShadow(0.28, blur: 20, y: -4)))
+        picture.masksToBounds = true; picture.cornerRadius = Self.radius; picture.cornerCurve = .continuous
+        picture.borderWidth = 0.5; picture.borderColor = Hairline.strong(dark: theme.isDark, .black.withAlphaComponent(0.12)).cgColor
         picture.backgroundColor = theme.page.cgColor
         picture.contentsGravity = .resizeAspectFill
         if let image = tab.thumbnail.flatMap({ Self.topCrop($0, to: size) }) {
@@ -247,7 +247,7 @@ final class SplitDragPreview: FlippedView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         frame = NSRect(x: point.x-shown.width/2, y: point.y-shown.height/2, width: shown.width, height: shown.height)
         picture.frame = bounds
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: 7, cornerHeight: 7, transform: nil)
+        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
         CATransaction.commit()
     }
     /// The page's top, as wide as it is, filling the picture.
@@ -340,8 +340,7 @@ final class SplitDragPreview: FlippedView {
         // hasn't drawn yet.
         let card = PageSurface(color: theme.page, radius: PageAppearance.radius)
         card.layer?.masksToBounds = false; card.layer?.cornerCurve = .continuous
-        card.layer?.shadowColor = NSColor.black.cgColor; card.layer?.shadowOpacity = 0.2
-        card.layer?.shadowRadius = 14; card.layer?.shadowOffset = NSSize(width: 0, height: -3)
+        card.layer?.cast(Lift.raised(dark: theme.isDark, CastShadow(0.2, blur: 28, y: -3)))
         let clip = PageSurface(color: theme.page, radius: PageAppearance.radius)
         clip.layer?.masksToBounds = true; clip.clipsToBounds = true; clip.layer?.cornerCurve = .continuous
         card.addSubview(clip); clip.addSubview(tab.page.view)

@@ -31,7 +31,8 @@ final class AIChatMentionCell: NSTextAttachmentCell {
             Style(fontSize: 13.5, lineFontSize: AIChatStyle.bubbleFontSize, height: 20, iconSize: 13, text: colors.text, muted: colors.muted, dark: colors.dark)
         }
     }
-    static let padding: CGFloat = 5, gap: CGFloat = 4, radius: CGFloat = 6, maximumTextWidth: CGFloat = 170
+    static let padding: CGFloat = 5, gap: CGFloat = 4, maximumTextWidth: CGFloat = 170
+    static var radius: CGFloat { Corner.control(6) }
     let page: AIChatAttachment
     var style: Style
     /// The favicon's colour, worked out once.
@@ -171,7 +172,8 @@ extension AIChatQuestionPart {
 /// click; Escape leaves what was typed.
 @MainActor final class AIChatMentionMenu: FlippedView {
     static let rowHeight: CGFloat = 32, headerHeight: CGFloat = 28, padding: CGFloat = 6
-    static let iconSize: CGFloat = 16, radius: CGFloat = 14, rowRadius: CGFloat = 8
+    static let iconSize: CGFloat = 16, rowRadius: CGFloat = 8
+    static var radius: CGFloat { Corner.card(14) }
     static let maximumRows = 8, minimumWidth: CGFloat = 240, maximumWidth: CGFloat = 340
     static let header = "Open Pages"
     /// Between the menu and the @'s line, and the panel's edges.
@@ -191,8 +193,8 @@ extension AIChatQuestionPart {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.shadowColor = NSColor.black.cgColor; layer?.shadowRadius = 14; layer?.shadowOffset = NSSize(width: 0, height: 6)
-        card.wantsLayer = true; card.layer?.cornerRadius = Self.radius; card.layer?.cornerCurve = .continuous
+        card.wantsLayer = true; card.layer?.cornerCurve = .continuous
+        StyleSet.follow(card) { $0.layer?.cornerRadius = Self.radius }
         card.layer?.masksToBounds = true; card.layer?.borderWidth = 0.5
         headerLabel.font = AIChatStyle.font(12, weight: .medium)
         card.addSubview(headerLabel); addSubview(card)
@@ -204,9 +206,9 @@ extension AIChatQuestionPart {
 
     func applyColors(_ colors: AIChatColors) {
         self.colors = colors
-        layer?.shadowOpacity = colors.dark ? 0.45 : 0.12
+        cast(Lift.raised(dark: colors.dark, CastShadow(colors.dark ? 0.45 : 0.12, blur: 28, y: 6)))
         card.layer?.backgroundColor = colors.composer.cgColor
-        card.layer?.borderColor = colors.composerBorder.cgColor
+        card.layer?.borderColor = Hairline.strong(dark: colors.dark, colors.composerBorder).cgColor
         headerLabel.textColor = colors.muted
         rows.forEach { $0.applyColors(colors) }
     }

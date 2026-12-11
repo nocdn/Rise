@@ -84,14 +84,19 @@ import RiseCore
 @MainActor final class SplitSwapGhost: NSView {
     private let clip = CALayer(), barLayer = CALayer(), pageLayer = CALayer(), shade = CALayer()
     private let barHeight: CGFloat
+    private static var resting: CastShadow {
+        Lift.resting(dark: false, CastShadow(PageAppearance.shadowOpacity, blur: 2*PageAppearance.shadowBlur, y: PageAppearance.shadowOffset))
+    }
+    private static var lifted: CastShadow {
+        Lift.raised(dark: false, CastShadow(0.22, blur: 2*(PageAppearance.shadowBlur+8), y: PageAppearance.shadowOffset))
+    }
     init(page: NSImage?, bar: NSImage?, barHeight: CGFloat, color: NSColor) {
         self.barHeight = barHeight
         super.init(frame: .zero)
         wantsLayer = true
         guard let layer else { return }
         layer.masksToBounds = false
-        layer.shadowColor = NSColor.black.cgColor; layer.shadowOpacity = Float(PageAppearance.shadowOpacity)
-        layer.shadowRadius = PageAppearance.shadowBlur; layer.shadowOffset = CGSize(width: 0, height: -PageAppearance.shadowOffset)
+        layer.cast(Self.resting, flipped: false)
         clip.masksToBounds = true; clip.cornerRadius = PageAppearance.radius; clip.cornerCurve = .continuous
         clip.backgroundColor = color.cgColor
         barLayer.contents = bar; barLayer.contentsGravity = .resize
@@ -112,8 +117,8 @@ import RiseCore
         barLayer.frame = CGRect(x: 0, y: bounds.height-barHeight, width: bounds.width, height: barHeight)
         pageLayer.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height-barHeight))
         layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: PageAppearance.radius, cornerHeight: PageAppearance.radius, transform: nil)
-        layer?.shadowOpacity = Float(PageAppearance.shadowOpacity+(0.22-PageAppearance.shadowOpacity)*lift)
-        layer?.shadowRadius = PageAppearance.shadowBlur+8*lift
+        let from = Self.resting, to = Self.lifted
+        layer?.cast(CastShadow(from.opacity+(to.opacity-from.opacity)*lift, blur: from.blur+(to.blur-from.blur)*lift, y: from.y+(to.y-from.y)*lift), flipped: false)
         shade.opacity = Float(0.06*dim)
         CATransaction.commit()
     }

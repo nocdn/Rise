@@ -44,7 +44,7 @@ final class GroupTabRow: NSButton, CardListRow {
         title = ""; isBordered = false; target = self; action = #selector(openTab)
         wantsLayer = true; clipsToBounds = false
         // Concentric with the card's corners.
-        background.radius = FindBar.radius-Self.inset
+        background.radius = Corner.inside(FindBar.radius, by: Self.inset)
         name.stringValue = item.title; name.font = .systemFont(ofSize: 13)
         name.lineBreakMode = .byTruncatingTail; name.maximumNumberOfLines = 1
         close.actionBlock = { [weak self] in self?.onClose?() }

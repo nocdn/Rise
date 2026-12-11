@@ -29,10 +29,10 @@ import RiseCore
 
 /// A group in the sidebar, as Dia draws a folder: a header a tab's height, with its title and a
 /// chevron, over its tabs on a faint card of its colour rounded as a tab is, open or folded. Folded,
-/// the card shows only under the pointer, or round the current tab when it's in the group.
+/// the card is round its header, and the current tab when it's in the group.
 @MainActor enum TabGroupLayout {
     static let headerHeight = TabAppearance.height
-    static let radius = TabAppearance.radius
+    static var radius: CGFloat { TabAppearance.radius }
     /// A row or card set in from the list's edge by `inset` is rounded to follow the card round it,
     /// its corners' curves running alongside: a group's tabs, a selection's, and a selection's card
     /// in a group.
@@ -43,12 +43,6 @@ import RiseCore
     static let indent: CGFloat = 2, trailing: CGFloat = 2
     /// Room over and under the card, apart from the tabs round it.
     static let margin: CGFloat = 3
-    /// As Scribe's folders: folding, its tabs fade and shrink a little where they are, together, as
-    /// the rows below slide up over them; opening, each fades and grows back in its place a moment
-    /// after the one above, the first eight apart.
-    static let foldOutDuration = 0.13, foldInDuration = 0.18
-    static let revealStagger = 0.035, staggeredRows = 8
-    static let foldedScale: CGFloat = 0.96
     /// The chevron's turn, Dia's spring: quick, and all but settled at once.
     static func turn() -> CASpringAnimation {
         let spring = CASpringAnimation(keyPath: "transform.rotation.z")
@@ -58,8 +52,7 @@ import RiseCore
 }
 
 /// A group's header: its title, and at its end, where a tab's close button is, a chevron, which
-/// fold the group away or open it. It has no fill of its own: open, it sits on its card's top;
-/// folded, its card shows under the pointer.
+/// fold the group away or open it. It has no fill of its own: it sits on its card, open or folded.
 @MainActor final class TabGroupHeader: FlippedView, NSTextFieldDelegate {
     let groupID: UUID
     let title = NSTextField(labelWithString: "")
@@ -75,6 +68,10 @@ import RiseCore
     var onMenu: ((NSEvent) -> Void)?
     var onRename: ((String) -> Void)?
     var onHover: ((Bool) -> Void)?
+    /// Dragged, it takes its whole group along.
+    var onDragStart: ((NSEvent) -> Void)?
+    var onDragMove: ((NSEvent) -> Void)?
+    var onDragEnd: ((NSEvent) -> Void)?
     static let turnKey = "Rise.GroupChevronTurn"
     /// Where the title starts, its text in line with its tabs' favicons; and the chevron's centre
     /// from the end, in line with their close buttons.
@@ -157,7 +154,7 @@ import RiseCore
         let location = window.mouseLocationOutsideOfEventStream
         setHovered(visibleRect.intersection(bounds).contains(convert(location, from: nil)) && isFrontmost(at: location))
     }
-    /// Under the pointer, the sidebar shows its card while it's folded.
+    /// Under the pointer, folded, its tabs show in a card beside it (`TabGroupCard.swift`).
     func setHovered(_ hovered: Bool) {
         let hovered = hovered && !isRenaming
         guard hovered != isHovered else { return }
@@ -176,17 +173,35 @@ import RiseCore
     /// title waits a double-click's time: a second there renames it instead.
     private var pendingToggle: DispatchWorkItem?
     private var pressedTitle = false, pressRenamed = false
+    private var pressEvent: NSEvent?, dragging = false
     private func isOnTitle(_ event: NSEvent) -> Bool {
         !group.title.isEmpty && title.frame.contains(convert(event.locationInWindow, from: nil))
     }
     override func mouseDown(with event: NSEvent) {
-        pressRenamed = false
+        pressRenamed = false; cancelPress()
         if event.modifierFlags.contains(.control) { onMenu?(event); return }
         pressedTitle = isOnTitle(event)
-        if pressedTitle, event.clickCount >= 2, pendingToggle != nil { pressRenamed = true; beginRename() }
+        if pressedTitle, event.clickCount >= 2, pendingToggle != nil { pressRenamed = true; beginRename(); return }
+        if !isRenaming { pressEvent = event }
     }
+    override var mouseDownCanMoveWindow: Bool { false }
+    /// As far as a tab is pulled before it's dragged rather than clicked.
+    override func mouseDragged(with event: NSEvent) {
+        guard let pressEvent else { return }
+        let from = pressEvent.locationInWindow, to = event.locationInWindow
+        if !dragging, abs(to.y-from.y) >= 3 || to.x-from.x >= 3 {
+            // A click just before, still waiting to see if it was a double-click's first, was this drag's.
+            pendingToggle?.cancel(); pendingToggle = nil
+            dragging = true; onDragStart?(pressEvent)
+        }
+        if dragging { onDragMove?(event) }
+    }
+    func cancelPress() { pressEvent = nil; dragging = false }
     override func mouseUp(with event: NSEvent) {
-        guard !event.modifierFlags.contains(.control), !pressRenamed, !isRenaming,
+        let pressed = pressEvent != nil, wasDragging = dragging
+        cancelPress()
+        if wasDragging { onDragEnd?(event); return }
+        guard pressed, !event.modifierFlags.contains(.control), !pressRenamed, !isRenaming,
               bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         guard pressedTitle, event.clickCount == 1 else { onToggle?(); return }
         if let earlier = pendingToggle { earlier.cancel(); pendingToggle = nil; onToggle?() }
@@ -256,8 +271,7 @@ import RiseCore
         guard animated else { layer.removeAnimation(forKey: Self.roundKey); return }
         let turn = CABasicAnimation(keyPath: "cornerRadius")
         turn.fromValue = shown; turn.toValue = radius
-        turn.duration = TabListMotion.duration
-        turn.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+        turn.duration = TabListMotion.pace.duration; turn.timingFunction = TabListMotion.pace.curve
         layer.add(turn, forKey: Self.roundKey)
     }
 }

@@ -12,13 +12,13 @@ import RiseCore
     /// In Dark the code sits on white, this far in from the card's edge, for a camera to read it.
     static let platePadding: CGFloat = 6
     /// Everything in the card is concentric with it: the white by its padding, the code's corners by theirs.
-    static let radius: CGFloat = 24
-    static let plateRadius = radius-platePadding
-    static let codeRadius = radius-padding
+    static var radius: CGFloat { Corner.panel(24) }
+    static var plateRadius: CGFloat { Corner.card(radius-platePadding) }
+    static var codeRadius: CGFloat { Corner.small(radius-padding) }
     /// The least between the card and its page's edges, for a selection near one.
     static let margin: CGFloat = 10
     /// The corners as it leaves and reaches the selection, rounded no more than a link's.
-    static let selectionRadius: CGFloat = 6
+    static var selectionRadius: CGFloat { Corner.small(6) }
     /// A third of a Peek's recession: the page steps back a little for a card this small.
     static let pageScale: CGFloat = 0.994
     static let dimming: CGFloat = 0.4
@@ -36,7 +36,7 @@ import RiseCore
     var opened = false
 
     init(content: NSImage, frame: NSRect, page: WebPage?, theme: RiseTheme, recedes: Bool) {
-        ghost = PeekGhost(color: theme.page)
+        ghost = PeekGhost(theme: theme)
         self.frame = frame; self.page = page; self.recedes = recedes
         dim = recedes ? Surface(color: theme.background.withAlphaComponent(Self.dimming)) : nil
         ghost.pageImage = content; ghost.pageAspect = frame.height/max(1, frame.width); ghost.opensInPlace = true
@@ -105,9 +105,10 @@ final class QRCodeOverlay: FlippedView {
         return image
     }()
 
-    /// Shows `payload`'s code in a card opened over the selection in `page`, or over `point` in it,
-    /// where its menu opened, when the page can't say where the selection is, as for one in a frame.
-    func showQRCode(_ payload: String, from page: WebPage?, at point: NSPoint? = nil) {
+    /// Shows `payload`'s code in a card opened over the selection in `page`, or the link at `point`
+    /// in it, where its menu opened; over `point` itself when the page can't say where that is, as
+    /// for one in a frame.
+    func showQRCode(_ payload: String, from page: WebPage?, at point: NSPoint? = nil, ofLink: Bool = false) {
         guard let window, let code = SelectionQRCode.image(for: payload) else { return }
         closeQRCode(animated: false)
         guard let content = QRCodeCard.content(code: code, payload: payload, theme: theme, scale: window.backingScaleFactor) else { return }
@@ -129,7 +130,7 @@ final class QRCodeOverlay: FlippedView {
             guard !played, qrCodeCard === card else { return }
             played = true; playQRCodeOpen(card, from: origin, animated: peekMotionAllowed)
         }
-        peekLink(in: page, locate: true, selection: true, only: true) { play($0) }
+        peekLink(in: page, locate: true, selection: !ofLink, only: !ofLink, at: point) { play($0) }
         DispatchQueue.main.asyncAfter(deadline: .now()+0.15) { play(nil) }
     }
 
@@ -170,7 +171,7 @@ final class QRCodeOverlay: FlippedView {
         // The selection hands over to the code early, while the card is still growing.
         fadePeekView(ghost.page, to: 1, duration: 0.1)
         fadePeekView(ghost.link, to: 0, delay: 0.01, duration: 0.09)
-        ghost.layer?.shadowOpacity = 0; ghost.fadeShadow(to: 0.25, duration: spring.perceptualDuration*0.6)
+        ghost.layer?.shadowOpacity = 0; ghost.fadeShadow(to: ghost.shadowOpacity, duration: spring.perceptualDuration*0.6)
         ghost.place(card.frame, spring: spring)
         Self.setQRCodeRadius(ghost, QRCodeCard.radius, along: spring)
         if card.recedes { recedePage(true, scale: QRCodeCard.pageScale, along: spring) }

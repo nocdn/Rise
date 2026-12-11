@@ -65,7 +65,7 @@ final class CalendarEventChip: NSButton {
         let colors = Self.colors(theme, panel: panel, color: event.color, hovered: isHovered)
         // Continuous corners, like the card around it.
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        let path = PageOutline.path(in: bounds.insetBy(dx: 0.5, dy: 0.5), radius: 4.5, continuous: true)
+        let path = PageOutline.path(in: bounds.insetBy(dx: 0.5, dy: 0.5), radius: Corner.small(5)-0.5, continuous: true)
         let fill = outlined ? (panel.blended(withFraction: isHovered ? 0.08 : 0, of: colors.border) ?? panel) : colors.fill
         context.addPath(path); context.setFillColor(fill.cgColor); context.fillPath()
         if event.answer == .maybe {
@@ -138,7 +138,7 @@ final class CalendarTimeline: FlippedView {
     static let navigationHeight: CGFloat = 34
     let scroll = CardScrollView()
     let timeline = CalendarTimeline(frame: .zero)
-    private let panel = Surface(radius: FindBar.radius)
+    private let panel = CardPanel(darkShadow: 0.12)
     private let clip = FlippedView(), allDay = FlippedView(), divider = Surface()
     private let dayClip = FlippedView(), dayBody = Surface()
     private let navigation = Surface()
@@ -183,10 +183,6 @@ final class CalendarTimeline: FlippedView {
     init() {
         super.init(frame: .zero)
         isHidden = true; wantsLayer = true; clipsToBounds = false; layer?.masksToBounds = false
-        panel.layer?.cornerCurve = .continuous; panel.layer?.borderWidth = 0.5
-        panel.layer?.shadowColor = NSColor.black.cgColor; panel.layer?.shadowOpacity = 0.12
-        panel.layer?.shadowRadius = 10; panel.layer?.shadowOffset = NSSize(width: 0, height: -3)
-        panel.clipsToBounds = false
         clip.wantsLayer = true; clip.layer?.cornerRadius = FindBar.radius
         clip.layer?.cornerCurve = .continuous; clip.layer?.masksToBounds = true
         dayClip.wantsLayer = true; dayClip.layer?.masksToBounds = true
@@ -325,7 +321,7 @@ final class CalendarTimeline: FlippedView {
         todayButton.baseColor = theme.text.withAlphaComponent(theme.isDark ? 0.1 : 0.06)
         todayButton.hoverColor = theme.text.withAlphaComponent(theme.isDark ? 0.17 : 0.1)
         todayButton.refreshHoverState()
-        KeroLitEdge.apply(to: panel, theme: theme)
+        panel.applyTheme(theme)
         timeline.theme = theme
         divider.fill = theme.text.withAlphaComponent(theme.isDark ? 0.14 : 0.1)
         if switching { events = []; (chips+allDayChips).forEach { $0.removeFromSuperview() }; chips = []; allDayChips = [] }

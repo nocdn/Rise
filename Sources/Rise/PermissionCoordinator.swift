@@ -53,7 +53,7 @@ import UserNotifications
             return
         }
         guard reply == nil else { completion(false); return }
-        browser.siteControlsPopover.close(); browser.siteInfoPopover.close()
+        browser.siteInfoPopover.close()
         requestingWebView = web
         let documentURL = browser.page(showing: web)?.url
         let waiting = Waiting(origin: origin, capabilities: capabilities, completion: completion)

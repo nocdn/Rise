@@ -7,7 +7,7 @@ import AppKit
     static let subtitleRowHeight: CGFloat = 44
     static let spacing: CGFloat = 3
     static let inset: CGFloat = 6
-    static let radius: CGFloat = 11
+    static var radius: CGFloat { Corner.card(11) }
     static func repositoryColor(_ repository: String, theme: RiseTheme) -> NSColor {
         // FNV-1a gives the repo the same hue after every restart.
         let seed = repository.utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 }

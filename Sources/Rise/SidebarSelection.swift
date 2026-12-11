@@ -16,6 +16,7 @@ struct RowReshape {
     let view: NSView
     let from: NSRect, to: NSRect
     let start: CFTimeInterval
+    let pace: TabListMotion.Pace
 }
 
 /// Shift-clicking tabs selects them, without switching to them, to group them at once: each run of
@@ -76,7 +77,7 @@ struct RowReshape {
     /// with its run as it grows or shrinks; a new one grows out from round its rows, from `shown`,
     /// where they were, as they draw in from its edges; one let go draws back into its rows as they
     /// widen again, fading.
-    func placeSelections(_ plan: SidebarListPlan, from shown: [UUID: NSRect], animated: Bool) {
+    func placeSelections(_ plan: SidebarListPlan, from shown: [UUID: NSRect], animated: Bool, shift: CGFloat = 0) {
         let animated = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let theme = appliedTheme ?? .neutral
         var free = selectionCards, kept: [TabGroupBackground] = []
@@ -96,8 +97,10 @@ struct RowReshape {
             card.apply(color: selectionColor, theme: theme)
             card.round(to: TabGroupLayout.radius(inset: run.frame.minX-TabAppearance.inset), animated: animated && card.frame.width > 0)
             kept.append(card)
-            if !animated { card.frame = run.frame; card.alphaValue = 1 }
-            else if card.frame != run.frame || card.alphaValue != 1 { Self.glide(card, to: run.frame, alpha: 1) }
+            if !animated { Self.place(card, at: run.frame, alpha: 1) }
+            else if card.frame != run.frame || card.alphaValue != 1 || shift != 0 {
+                Self.glide(card, from: TabListMotion.shownFrame(of: card).offsetBy(dx: 0, dy: shift), to: run.frame, alpha: 1)
+            }
         }
         selectionCards = kept
         for card in free {
@@ -111,25 +114,35 @@ struct RowReshape {
             }
         }
     }
-    /// A card or header glides to its place on the rows' curve, as they do, fading to `alpha`, from
-    /// where it shows, so one sent back the other way mid-glide turns round there.
-    static func glide(_ view: NSView, to frame: NSRect? = nil, alpha: CGFloat, completion: (@MainActor () -> Void)? = nil) {
-        if view.layer?.animationKeys()?.isEmpty == false {
-            let shownFrame = TabListMotion.shownFrame(of: view), shownAlpha = view.layer?.presentation()?.opacity
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            if frame != nil { view.frame = shownFrame }
-            if let shownAlpha { view.alphaValue = CGFloat(shownAlpha) }
-            CATransaction.commit()
+    static let cardSizeKey = "Rise.CardSize"
+    /// A card or header glides to its place at the rows' pace, as they do, fading to `alpha`, from
+    /// where it shows, so one sent back the other way mid-glide turns round there; or from `start`.
+    /// Core Animation moves it, as it does the rows, so its edge keeps its place among them.
+    static func glide(_ view: NSView, from start: NSRect? = nil, to frame: NSRect? = nil, alpha: CGFloat, completion: (@MainActor () -> Void)? = nil) {
+        guard let layer = view.layer else { if let frame { view.frame = frame }; view.alphaValue = alpha; completion?(); return }
+        let inFlight = layer.animationKeys()?.isEmpty == false
+        let shownAlpha = inFlight ? layer.presentation()?.opacity ?? layer.opacity : layer.opacity
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if let completion { CATransaction.setCompletionBlock { MainActor.assumeIsolated { completion() } } }
+        if let frame {
+            let shown = start ?? TabListMotion.shownFrame(of: view)
+            view.frame = shown
+            let size = layer.bounds
+            TabListMotion.glide(view, from: shown, to: frame)
+            layer.removeAnimation(forKey: cardSizeKey)
+            if size != layer.bounds { layer.add(TabListMotion.animation("bounds", from: size, to: layer.bounds), forKey: cardSizeKey) }
         }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = TabListMotion.duration
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
-            context.allowsImplicitAnimation = true
-            if let frame { view.animator().frame = frame }
-            view.animator().alphaValue = alpha
-        } completionHandler: {
-            MainActor.assumeIsolated { completion?() }
-        }
+        view.alphaValue = alpha
+        layer.add(TabListMotion.animation("opacity", from: shownAlpha, to: Float(alpha)), forKey: "opacity")
+        CATransaction.commit()
+    }
+    /// Puts a card in its place at once, wherever it was gliding to.
+    static func place(_ view: NSView, at frame: NSRect, alpha: CGFloat) {
+        guard view.frame != frame || view.alphaValue != alpha else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for key in [TabListMotion.movementKey, cardSizeKey, "opacity"] { view.layer?.removeAnimation(forKey: key) }
+        view.frame = frame; view.alphaValue = alpha
+        CATransaction.commit()
     }
     /// A row fades to `alpha` from what shows, mid-fade included.
     static func fade(_ view: NSView, to alpha: CGFloat, duration: TimeInterval, curve: CAMediaTimingFunction? = nil,
@@ -170,7 +183,7 @@ struct RowReshape {
         }
         row.layer?.removeAnimation(forKey: TabListMotion.movementKey)
         from.origin.y += shift
-        rowReshapes[key] = RowReshape(view: row, from: from, to: target, start: CACurrentMediaTime())
+        rowReshapes[key] = RowReshape(view: row, from: from, to: target, start: CACurrentMediaTime(), pace: TabListMotion.pace)
         if row.frame != from { CATransaction.begin(); CATransaction.setDisableActions(true); row.frame = from; CATransaction.commit() }
         guard reshapeLink == nil else { return }
         let link = displayLink(target: self, selector: #selector(stepRowReshapes(_:)))
@@ -180,8 +193,8 @@ struct RowReshape {
     func stepRowReshapes(at now: CFTimeInterval) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for (key, reshape) in rowReshapes {
-            let progress = (now-reshape.start)/TabListMotion.duration
-            let p = CGFloat(TabListMotion.ease(progress)), a = reshape.from, b = reshape.to
+            let progress = (now-reshape.start)/reshape.pace.duration
+            let p = CGFloat(reshape.pace.ease(progress)), a = reshape.from, b = reshape.to
             reshape.view.frame = progress >= 1 ? b : NSRect(x: a.minX+(b.minX-a.minX)*p, y: a.minY+(b.minY-a.minY)*p,
                                                             width: a.width+(b.width-a.width)*p, height: a.height+(b.height-a.height)*p)
             roundRow(reshape.view, at: reshape.view.frame.minX)

@@ -2,7 +2,27 @@ import AppKit
 import QuartzCore
 
 @MainActor enum TabListMotion {
-    static let duration = 0.18
+    /// How long a move takes, and its curve.
+    struct Pace {
+        let duration: Double
+        let x1: Double, y1: Double, x2: Double, y2: Double
+        var curve: CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2)) }
+        /// How far along it is, `t` of the way through, for motion stepped frame by frame alongside
+        /// rows gliding on it.
+        func ease(_ t: Double) -> Double {
+            let t = min(max(t, 0), 1)
+            func bezier(_ s: Double, _ a: Double, _ b: Double) -> Double { 3*(1-s)*(1-s)*s*a + 3*(1-s)*s*s*b + s*s*s }
+            var low = 0.0, high = 1.0, s = t
+            for _ in 0..<30 { s = (low+high)/2; if bezier(s, x1, x2) < t { low = s } else { high = s } }
+            return bezier(s, y1, y2)
+        }
+        static let list = Pace(duration: 0.18, x1: 0.2, y1: 0.8, x2: 0.2, y2: 1)
+        /// A group folding or opening, and the rows below it: gentler off the mark, so its edge is
+        /// seen passing over its tabs.
+        static let fold = Pace(duration: 0.24, x1: 0.3, y1: 0.5, x2: 0.2, y2: 1)
+    }
+    /// What the list moves at now: its own pace, or, as a group folds or opens, that motion's.
+    static var pace = Pace.list
     /// A closed tab's row fades in about half the slide, gone before the rows below settle.
     static let fadeOutDuration = 0.1
     static let movementKey = "Rise.TabMovement"
@@ -28,20 +48,25 @@ import QuartzCore
         guard canAnimate, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer, let old, old != layer.position else {
             layer?.removeAnimation(forKey: movementKey); return
         }
-        let movement = CABasicAnimation(keyPath: "position")
-        movement.fromValue = old; movement.toValue = layer.position
-        movement.duration = duration
-        movement.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
-        layer.add(movement, forKey: movementKey)
+        layer.add(animation("position", from: old, to: layer.position), forKey: movementKey)
     }
-    /// The list's curve, cubic-bezier(0.2, 0.8, 0.2, 1), `t` of the way through, for motion stepped
-    /// frame by frame alongside rows gliding on it.
-    nonisolated static func ease(_ t: Double) -> Double {
-        let t = min(max(t, 0), 1)
-        func bezier(_ s: Double, _ a: Double, _ b: Double) -> Double { 3*(1-s)*(1-s)*s*a + 3*(1-s)*s*s*b + s*s*s }
-        var low = 0.0, high = 1.0, s = t
-        for _ in 0..<30 { s = (low+high)/2; if bezier(s, 0.2, 0.2) < t { low = s } else { high = s } }
-        return bezier(s, 0.8, 1)
+    /// Slides `view` to `frame` from `start`, wherever it shows now.
+    static func glide(_ view: NSView, from start: NSRect, to frame: NSRect) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        view.frame = start
+        let old = view.layer?.position
+        view.frame = frame
+        CATransaction.commit()
+        guard let layer = view.layer else { return }
+        guard let old, old != layer.position else { layer.removeAnimation(forKey: movementKey); return }
+        layer.add(animation("position", from: old, to: layer.position), forKey: movementKey)
+    }
+    /// A change at the list's pace. Those added together start together and stay in step.
+    static func animation(_ path: String, from: Any, to: Any) -> CABasicAnimation {
+        let animation = CABasicAnimation(keyPath: path)
+        animation.fromValue = from; animation.toValue = to
+        animation.duration = pace.duration; animation.timingFunction = pace.curve
+        return animation
     }
     /// Where a view shows on screen, mid-animation included, in its superview's terms.
     static func shownFrame(of view: NSView) -> NSRect {
@@ -82,7 +107,7 @@ import QuartzCore
 @MainActor final class SidebarDrag {
     let view: NSView
     let id: UUID
-    let originalOrder: [UUID]
+    var originalOrder: [UUID]
     let grabOffset: NSPoint
     let startPoint: NSPoint
     var isDetached = false

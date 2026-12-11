@@ -55,8 +55,8 @@ import RiseCore
         // The card: the page's own shape, its bar, the copy's page, and the still over it.
         let card = PageSurface(color: theme.page, radius: PageAppearance.radius)
         card.layer?.masksToBounds = false; card.layer?.cornerCurve = .continuous
-        card.layer?.shadowColor = NSColor.black.cgColor; card.layer?.shadowOpacity = 0
-        card.layer?.shadowRadius = 8; card.layer?.shadowOffset = NSSize(width: 0, height: -2)
+        let lifted = PeekGhost.shadow(theme)
+        card.layer?.cast(lifted); card.layer?.shadowOpacity = 0
         let clip = PageSurface(color: theme.page, radius: PageAppearance.radius)
         clip.layer?.masksToBounds = true; clip.clipsToBounds = true; clip.layer?.cornerCurve = .continuous
         card.addSubview(clip); clip.addSubview(copy.page.view)
@@ -88,9 +88,9 @@ import RiseCore
         let liftSpring = Self.duplicateLiftSpring, spring = Self.peekSplitSpring, edges = windowSides
         let pageFrom = current.page.view.frame, delay = Self.duplicateSlideDelay
         let shadow = CABasicAnimation(keyPath: "shadowOpacity")
-        shadow.fromValue = 0; shadow.toValue = 0.25; shadow.duration = liftSpring.perceptualDuration
+        shadow.fromValue = 0; shadow.toValue = lifted.opacity; shadow.duration = liftSpring.perceptualDuration
         shadow.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        card.layer?.shadowOpacity = 0.25; card.layer?.add(shadow, forKey: "duplicate.lift")
+        card.layer?.shadowOpacity = Float(lifted.opacity); card.layer?.add(shadow, forKey: "duplicate.lift")
         DispatchQueue.main.asyncAfter(deadline: .now()+liftSpring.perceptualDuration) { [weak self, weak card] in
             guard let self, let card, card.superview != nil else { return }
             self.matchPageShadow(card, duration: spring.perceptualDuration)

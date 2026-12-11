@@ -16,6 +16,17 @@ enum SidebarFloatAppearance {
     static let radius: CGFloat = 12
     static let shadowOpacity: Float = 0.15
     static let shadowRadius: CGFloat = 10
+    static func border(dark: Bool) -> NSColor { Hairline.strong(dark: dark, (dark ? NSColor.white : .black).withAlphaComponent(dark ? 0.1 : 0.08)) }
+    /// Cast mostly toward the page, setting the sidebar apart from it; in the style set, down, as
+    /// everything over the page casts its own. `lift` is how far off the page it is, up to 1.
+    static func castShadow(from view: NSView, dark: Bool, lift: CGFloat = 1) {
+        guard let layer = view.layer else { return }
+        if StyleSet.isOn { layer.cast(Lift.raised.shadow(dark: dark), flipped: view.isFlipped) } else {
+            layer.shadowColor = NSColor.black.cgColor; layer.shadowOffset = NSSize(width: 2, height: -1)
+            layer.shadowRadius = shadowRadius; layer.shadowOpacity = shadowOpacity*(dark ? 2 : 1)
+        }
+        layer.shadowOpacity *= Float(lift)
+    }
 }
 
 /// Watches the window's left edge while the sidebar is collapsed. Clicks pass through.
@@ -116,7 +127,8 @@ final class SidebarShadowView: NSView {
         sidebar.layer?.cornerCurve = .continuous; sidebar.cornerRadius = radius
         let dark = theme.isDark
         sidebar.layer?.borderWidth = lift > 0 ? 0.5 : 0
-        sidebar.layer?.borderColor = (dark ? NSColor.white : NSColor.black).withAlphaComponent((dark ? 0.1 : 0.08)*lift).cgColor
+        let edge = SidebarFloatAppearance.border(dark: dark)
+        sidebar.layer?.borderColor = edge.withAlphaComponent(edge.alphaComponent*lift).cgColor
         // Floating, it covers the page and takes the clicks there.
         let overPage = lift > 0 && (sidebarVisible || float.isVisible)
         let subviews = root.subviews
@@ -131,10 +143,7 @@ final class SidebarShadowView: NSView {
         if overPage, let layer = shadow.layer {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             shadow.frame = sidebar.frame
-            // Cast mostly toward the page, setting the sidebar apart from it.
-            layer.shadowOffset = NSSize(width: 2, height: -1)
-            layer.shadowRadius = SidebarFloatAppearance.shadowRadius
-            layer.shadowOpacity = SidebarFloatAppearance.shadowOpacity*(dark ? 2 : 1)*Float(lift)
+            SidebarFloatAppearance.castShadow(from: shadow, dark: dark, lift: lift)
             layer.shadowPath = PageOutline.path(in: shadow.bounds, radius: radius, continuous: true)
             CATransaction.commit()
         }
@@ -302,7 +311,7 @@ final class SidebarShadowView: NSView {
         if palette.isPresented || sidebar.drag != nil || tabHoverCards.shownID != nil { return true }
         // Bookmarks it came out to show keep it out until they go.
         if sidebarBookmarks.isShown { return true }
-        if [siteControlsPopover, downloadsPopover, siteInfoPopover].contains(where: \.isShown) { return true }
+        if [downloadsPopover, siteInfoPopover].contains(where: \.isShown) { return true }
         var responder = window.firstResponder as? NSView
         if let editor = responder as? NSTextView, editor.isFieldEditor { responder = editor.delegate as? NSView }
         if responder?.isDescendant(of: sidebar) == true { return true }
