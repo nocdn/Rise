@@ -16,5 +16,8 @@ if pgrep -xq Rise; then
     # is still closing hands the open to that one, and no new Rise starts. Closing can take seconds.
     for _ in {1..300}; do pgrep -xq Rise || break; sleep 0.1; done
 fi
+# `open` hands Rise this shell's environment. Run by an agent in T3 Code, that has the mark T3 Code
+# finds an agent's leftover processes by, and it force-quits them once the agent goes idle.
+unset -m 'T3*' 'CLAUDE*'
 open "$APP"
 echo "Restarted $APP"
