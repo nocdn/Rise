@@ -28,6 +28,8 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
     var githubRepositoryMenu: GitHubRepositoryMenu?
     /// A held link's Summarise, waiting for its menu to go, and then running.
     var pendingLinkSummary: URL?
+    /// Encode → QR Code's text, waiting for a held link's menu to go.
+    var pendingEncoded: String?
     var linkSummaryRun: LinkSummaryRun?
     /// What a held link's Summarise asks: the model, streaming; checks give it a scripted stream.
     var summariseLinkModel: @MainActor (PageAssistant.Page, ModelChoice, @escaping @MainActor (String) -> Void) async throws -> PageSummary = {
@@ -105,7 +107,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
     /// Links from other apps, waiting for the browser to be free to open them.
     private var pendingLinks: [URL] = []
     private var pendingPrivacyPolicy = false
-    private let allowsPeek: Bool
+    let allowsPeek: Bool
     private var opensSearchOnFirstAppearance: Bool
     let backgroundSearch = BackgroundSearch()
     private var pendingResumeSearch = false
@@ -582,6 +584,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
     func endLinkContextMenu(in webView: WKWebView) {
         isLinkContextMenuOpen = false
         if pendingLinkSummary != nil { DispatchQueue.main.async { [weak self] in self?.startPendingLinkSummary() } }
+        if pendingEncoded != nil { DispatchQueue.main.async { [weak self] in self?.showPendingEncoded() } }
         InteractiveLinkMenu.setEnabled(false, in: webView)
         if webView === linkPreviewSource { linkPreview?.stop(); linkPreview = nil; linkPreviewSource = nil }
         ImageContextMenus.setPresented(false, in: webView)
@@ -1083,6 +1086,10 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
                 return bottomBar.linkSummary.canPullToClose(at: panelPan.location(in: bottomBar.linkSummary),
                                                           velocity: panelPan.velocity(in: view))
             }
+            if bottomBar.panel == .encoded {
+                return bottomBar.encoded.canPullToClose(at: panelPan.location(in: bottomBar.encoded),
+                                                      velocity: panelPan.velocity(in: view))
+            }
             return true
         }
         if gestureRecognizer === tabSwipe {
@@ -1182,7 +1189,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
     var canReturnFromPanel: Bool {
         guard isPanelOpen else { return false }
         switch bottomBar.panel {
-        case .history, .downloads, .siteSettings, .appSettings, .aiOptions, .aiPrompt, .autofillInfo, .privacyPolicy, .fontInfo, .linkSummary: return true
+        case .history, .downloads, .siteSettings, .appSettings, .aiOptions, .aiPrompt, .autofillInfo, .privacyPolicy, .fontInfo, .linkSummary, .encoded: return true
         default: return false
         }
     }
@@ -1432,7 +1439,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
                        bottomBar.siteSettings.closeButton, bottomBar.appSettings.closeButton,
                        bottomBar.aiOptions.closeButton, bottomBar.aiPrompt.closeButton, bottomBar.autofillInfo.closeButton,
                        bottomBar.privacyPolicy.closeButton, bottomBar.fontInfo.closeButton,
-                       bottomBar.linkSummary.closeButton] {
+                       bottomBar.linkSummary.closeButton, bottomBar.encoded.closeButton] {
             button.addAction(UIAction { [weak self] _ in self?.returnFromPanel() }, for: .primaryActionTriggered)
         }
         for (row, prompt) in zip(bottomBar.aiOptions.promptRows, AIPrompt.allCases) {
@@ -1586,6 +1593,8 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
                                                  safeTop: view.safeAreaInsets.top, safeBottom: safeBottom)
         case .linkSummary: BottomBar.linkSummaryHeight(bottomBar.linkSummary, width: view.bounds.width, screenHeight: view.bounds.height,
                                                        safeTop: view.safeAreaInsets.top, safeBottom: safeBottom)
+        case .encoded: BottomBar.encodedHeight(bottomBar.encoded, width: view.bounds.width, screenHeight: view.bounds.height,
+                                               safeTop: view.safeAreaInsets.top, safeBottom: safeBottom)
         }
         return max(1, height-open)
     }

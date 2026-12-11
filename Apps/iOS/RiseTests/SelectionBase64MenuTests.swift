@@ -15,11 +15,13 @@ import WebKit
         press(try XCTUnwrap(decode.children.first as? UIAction))
         XCTAssertEqual(UIPasteboard.general.string, "😀")
         let encode = try XCTUnwrap(SelectionBase64Menu.encodeMenu(for: "  café\n", in: nil))
-        XCTAssertEqual(encode.title, "Encode"); XCTAssertEqual(encode.children.map(\.title), ["Base64"])
+        XCTAssertEqual(encode.title, "Encode"); XCTAssertEqual(encode.children.map(\.title), ["Base64", "QR Code"])
         press(try XCTUnwrap(encode.children.first as? UIAction))
         XCTAssertEqual(UIPasteboard.general.string, Data("  café\n".utf8).base64EncodedString())
         XCTAssertNil(SelectionBase64Menu.decodeMenu(for: "not base64!", in: nil))
         XCTAssertNil(SelectionBase64Menu.encodeMenu(for: "", in: nil))
+        // Spaces alone are still Base64, but no QR code.
+        XCTAssertEqual(SelectionBase64Menu.encodeMenu(for: "  ", in: nil)?.children.map(\.title), ["Base64"])
         XCTAssertNotNil(SelectionBase64Menu.icon)
         XCTAssertNotNil(SelectionBase64Menu.menuIcon)
     }

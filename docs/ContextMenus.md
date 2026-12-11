@@ -36,6 +36,28 @@ including whitespace. Clipboard actions use the existing notice/toast with the Q
 icon; conversion stays on-device. Inputs above 64 KiB and binary decoded payloads
 are omitted from these text utilities.
 
+**Encode → QR Code** puts the selection, without the spaces and line breaks around
+it, in a QR code made on-device by the shared `SelectionQRCode` (CoreImage, medium
+correction where the text leaves room, up to a code's 2,953 bytes; longer selections
+offer Base64 alone). On the Mac the selection opens, where it is, into a small square card
+holding nothing but the code, on Peek's springs: the card is centred over the selection,
+moved only as far as it must to stay 10 points inside its page, and the text stays put as
+the code grows out of its middle. Where the page can't say where the selection is, as for
+one in a frame, the card opens where the menu did. The page behind steps back a third as
+far as it does behind a Peek (0.994) under a lighter dimming; Escape or a click anywhere
+outside the card shrinks it back into the selection, found again in case the page has
+scrolled. On iOS the bar grows into **Encoded**, the code its whole body, with its X on the
+right; the bar's own corners are the same as for every other panel. A held link's menu has
+**Encode** right under Copy Link (or Copy Phone Number and the like), for the whole link,
+except `javascript:` ones.
+
+On both, the code sits straight on its card or panel in Light, and on white in Dark, for a
+camera to read it there. Corners are concentric: the Mac's card is rounded by 24, the white
+6 points in by 18, and the code's three finder squares, 18 points in, by 6; on iOS the white
+by 20 and the code, 14 points in, by 6. Each module is a whole number of pixels, and the
+card or the white is as wide as that makes it, so the code is the same distance from its
+edge all round.
+
 Decode and Encode share one section on both platforms. On iOS, the decode copy
 action is labeled **Copy Value**, and selection menus use Rise's translation glyph
 while preserving the native Translate command and its responder routing. Desktop's

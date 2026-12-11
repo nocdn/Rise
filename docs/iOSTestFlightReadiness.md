@@ -1,3 +1,24 @@
+# TestFlight update — 10 December 2026
+
+Version **0.1.0 (8)** was archived from `fafae35` plus the local changes below with
+release Xcode 27.2 (`27B52`) and uploaded to App Store Connect at 19:23 UTC. Keeping
+the marketing version and raising only the build number, **Apple approved it for
+External Beta immediately after submission**. The public link is unchanged:
+[Join Rise on TestFlight](https://testflight.apple.com/join/3ZMTjMCB).
+Internal Testing has access to all builds and picked it up by itself.
+
+- Adds **Encode → QR Code** for selected text and for a held link (Encode now sits
+  under Copy Link), shown in the bar's **Encoded** panel, and **App settings → Auto-open
+  New Page**, on by default, to stop New Page opening by itself at launch and after five
+  minutes away.
+- OS-only encryption compliance was saved for this build (`usesNonExemptEncryption=false`).
+- The Release binary has no weak imports of `Date`'s `<=` or `>=` (see build 5).
+- Focused simulator tests passed: Encoded, the link and selection Encode menus,
+  Open Here's link menu, Auto-open New Page, link summaries. `BackgroundSearchTests` has
+  four failures that happen the same on `fafae35` without these changes.
+
+---
+
 # TestFlight update — 21 November 2026
 
 Version **0.1.0 (5)** was archived from `205b472` with release Xcode 27.2

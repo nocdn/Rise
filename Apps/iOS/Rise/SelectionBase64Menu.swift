@@ -25,26 +25,40 @@ import WebKit
         return UIMenu(title: "Decode Base64", image: menuIcon, identifier: decodeIdentifier, children: [copy, preview])
     }
 
+    /// Encode: the text as Base64, copied, or as a QR code in the bar's Encoded panel. A held
+    /// link's menu has it too, for the link (`LinkCopyMenu`).
     static func encodeMenu(for text: String, in page: WKWebView?) -> UIMenu? {
-        guard let encoded = SelectionBase64.encode(text) else { return nil }
-        let action = UIAction(title: "Base64", image: menuIcon) { [weak page] _ in
-            copied(encoded, message: SelectionBase64.encodedMessage, in: page)
+        var children: [UIMenuElement] = []
+        if let encoded = SelectionBase64.encode(text) {
+            children.append(UIAction(title: "Base64", image: menuIcon) { [weak page] _ in
+                copied(encoded, message: SelectionBase64.encodedMessage, in: page)
+            })
         }
-        return UIMenu(title: "Encode", image: menuIcon, identifier: encodeIdentifier, children: [action])
+        if let payload = SelectionQRCode.payload(text) {
+            children.append(UIAction(title: SelectionQRCode.title, image: UIImage(systemName: "qrcode"), identifier: qrCodeIdentifier) { [weak page] _ in
+                browser(of: page)?.showEncoded(payload)
+            })
+        }
+        guard !children.isEmpty else { return nil }
+        return UIMenu(title: "Encode", image: menuIcon, identifier: encodeIdentifier, children: children)
     }
+    static let qrCodeIdentifier = UIAction.Identifier("dev.bartosz.Rise.encodeQRCode")
 
     private static func copied(_ text: String, message: String, in page: WKWebView?) {
         UIPasteboard.general.string = text
         UISelectionFeedbackGenerator().selectionChanged()
+        guard let browser = browser(of: page) else { return }
+        let toast = Toast(message: message, glyph: icon, name: "base64")
+        browser.showToast(toast); toast.leave(after: 2)
+        UIAccessibility.post(notification: .announcement, argument: message)
+    }
+
+    private static func browser(of page: WKWebView?) -> BrowserViewController? {
         var responder: UIResponder? = page
         while let current = responder {
-            if let browser = current as? BrowserViewController {
-                let toast = Toast(message: message, glyph: icon, name: "base64")
-                browser.showToast(toast); toast.leave(after: 2)
-                UIAccessibility.post(notification: .announcement, argument: message)
-                break
-            }
+            if let browser = current as? BrowserViewController { return browser }
             responder = current.next
         }
+        return nil
     }
 }

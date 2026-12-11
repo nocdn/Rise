@@ -26,6 +26,10 @@ final class PeekGhost: Surface {
     let link = FlippedView()
     /// Height/width of each snapshot, fixed up front so late snapshots never stretch.
     var pageAspect: CGFloat?
+    /// A card that opens round the link where it is, as a QR code's, rather than travelling away
+    /// from it: the link stays its own size in the middle, and the page, whole, grows from there.
+    var opensInPlace = false
+    var linkSize: NSSize?
     /// The bar's height to the card's width, which it keeps as the card grows and shrinks; none without one.
     var barAspect: CGFloat = 0
     var barStill: PeekBarStill? {
@@ -84,14 +88,23 @@ final class PeekGhost: Surface {
         let linkAspect = linkImage.map { $0.size.height / max(1, $0.size.width) }
             ?? linkLive.map { $0.bounds.height / max(1, $0.bounds.width) }
         let size = frame.size, barHeight = size.width*barAspect
+        var pageFrame = NSRect(x: 0, y: barHeight, width: size.width,
+                               height: size.width*(pageAspect ?? max(0, size.height-barHeight)/max(1, size.width)))
+        var linkFrame = NSRect(x: 0, y: 0, width: size.width, height: size.width*(linkAspect ?? size.height/max(1, size.width)))
+        if opensInPlace {
+            func centred(_ fitted: NSSize) -> NSRect {
+                NSRect(x: (size.width-fitted.width)/2, y: (size.height-fitted.height)/2, width: fitted.width, height: fitted.height)
+            }
+            let aspect = max(0.01, pageAspect ?? 1), width = min(size.width, size.height/aspect)
+            pageFrame = centred(NSSize(width: width, height: width*aspect))
+            linkFrame = centred(linkSize ?? linkFrame.size)
+        }
         for (view, target) in [(self, frame), (clip, NSRect(origin: .zero, size: size)),
                                (bar, NSRect(x: 0, y: 0, width: size.width, height: barHeight)),
-                               (page, NSRect(x: 0, y: barHeight, width: size.width,
-                                             height: size.width*(pageAspect ?? max(0, size.height-barHeight)/max(1, size.width)))),
-                               (link, NSRect(x: 0, y: 0, width: size.width, height: size.width*(linkAspect ?? size.height/max(1, size.width))))] {
+                               (page, pageFrame), (link, linkFrame)] {
             if let spring { view.spring(to: target, along: spring) } else { view.frame = target }
         }
-        fit(pageLive, to: size.width, along: spring); fit(linkLive, to: size.width, along: spring)
+        fit(pageLive, to: pageFrame.width, along: spring); fit(linkLive, to: linkFrame.width, along: spring)
     }
     func fadeShadow(to opacity: Float, duration: TimeInterval) {
         let animation = CABasicAnimation(keyPath: "shadowOpacity")
@@ -136,11 +149,14 @@ extension NSView {
     const selector = 'a[href], area[href]';
     let link = window.__risePeekLink, index = window.__risePeekIndex ?? 0;
     // A Peek of the selection, as an address's map, grows out of the selected text: a live range,
-    // found again on closing as a link is, whose whole box (index -1) it shrinks back into.
+    // found again on closing as a link is, whose whole box (index -1) it shrinks back into. With
+    // `only`, where the page has none, as with one in a frame, no link stands in for it.
     const picked = locate && selection ? getSelection() : null;
     if (picked?.rangeCount && !picked.isCollapsed) {
       link = picked.getRangeAt(0).cloneRange(); index = -1;
       window.__risePeekLink = link; window.__risePeekIndex = index;
+    } else if (locate && only) {
+      link = window.__risePeekLink = null;
     } else if (locate) {
       const hit = x >= 0 ? document.elementFromPoint(x, y)?.closest?.(selector) : null;
       link = hit ?? document.activeElement?.closest?.(selector) ?? null;
@@ -158,17 +174,17 @@ extension NSView {
     var peekMotionAllowed: Bool { window?.isVisible == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     /// Sends the lookup to the page immediately, so it is not queued behind other work.
-    func peekLink(in page: WebPage, locate: Bool, selection: Bool = false, completion: @escaping (PeekOrigin?) -> Void) {
-        Task { completion(await peekLink(in: page, locate: locate, selection: selection)) }
+    func peekLink(in page: WebPage, locate: Bool, selection: Bool = false, only: Bool = false, completion: @escaping (PeekOrigin?) -> Void) {
+        Task { completion(await peekLink(in: page, locate: locate, selection: selection, only: only)) }
     }
-    func peekLink(in page: WebPage, locate: Bool, selection: Bool = false) async -> PeekOrigin? {
+    func peekLink(in page: WebPage, locate: Bool, selection: Bool = false, only: Bool = false) async -> PeekOrigin? {
         let web = page.view
         guard let window = web.window, !page.isMagnified, !web.isHiddenOrHasHiddenAncestor, web.bounds.width > 0 else { return nil }
         let zoom = max(0.01, page.zoom)
         var point = web.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         if !web.isFlipped { point.y = web.bounds.height - point.y }
         let inside = point.x >= 0 && point.y >= 0 && point.x <= web.bounds.width && point.y <= web.bounds.height
-        let arguments: [String: Any] = ["x": inside ? point.x/zoom : -1, "y": inside ? point.y/zoom : -1, "locate": locate, "selection": selection]
+        let arguments: [String: Any] = ["x": inside ? point.x/zoom : -1, "y": inside ? point.y/zoom : -1, "locate": locate, "selection": selection, "only": only]
         guard let box = await page.evaluate(Self.peekLinkScript, arguments: arguments, world: nil) as? [NSNumber], box.count == 4 else { return nil }
         var rect = NSRect(x: box[0].doubleValue*zoom, y: box[1].doubleValue*zoom, width: box[2].doubleValue*zoom, height: box[3].doubleValue*zoom)
         if !web.isFlipped { rect.origin.y = web.bounds.height - rect.maxY }
@@ -183,9 +199,10 @@ extension NSView {
         return web.convert(origin.rect, to: root)
     }
     /// Shrinks the page (and the backdrop dimming it) slightly about its center
-    /// behind a Peek, or restores it. Without a spring the change is immediate.
-    func recedePage(_ receded: Bool, along spring: CASpringAnimation?) {
-        let scale = receded ? peekRecededPageScale : 1
+    /// behind a Peek, or restores it; `scale` for less, as behind a QR code's card. Without a
+    /// spring the change is immediate.
+    func recedePage(_ receded: Bool, scale receding: CGFloat? = nil, along spring: CASpringAnimation?) {
+        let scale = receded ? receding ?? peekRecededPageScale : 1
         for layer in [pageShadow.layer].compactMap({ $0 }) {
             let size = layer.bounds.size, anchor = layer.anchorPoint
             let target = CATransform3DConcat(CATransform3DMakeScale(scale, scale, 1),

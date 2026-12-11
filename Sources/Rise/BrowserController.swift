@@ -120,7 +120,7 @@ import RiseCore
     }()
     lazy var historyIndicator = HistorySwipeIndicator(frame: .zero)
     var tabs: [BrowserTab] = [] { didSet { extensionTabsChanged() } }
-    var selectedID: UUID? { didSet { extensionTabsChanged() } }
+    var selectedID: UUID? { didSet { extensionTabsChanged(); if selectedID != oldValue { closeQRCode(animated: false) } } }
     /// The window as Chrome extensions see it (`ExtensionWindow`).
     var extensionWindow: AnyObject?
     /// The extension popup that's open, if any.
@@ -306,6 +306,8 @@ import RiseCore
     /// stays from the page.
     var takesLinkClick = false
     var peekOrigin: PeekOrigin?
+    /// Encode → QR Code's card, while it's open (SelectionQRCard).
+    var qrCodeCard: QRCodeCard?
     var peekMotionToken: UUID?
     var peekLeftovers: [NSView] = []
     /// A pill hide held back while a Shift-click inside the Peek may still be refused.
@@ -523,6 +525,7 @@ import RiseCore
             // Escape in a card being edited cancels the edit, not Find.
             let editingCard = self.tabHoverCards.pullRequestCard.isEditing || self.linkPullRequests.card.isEditing
             guard self.palette.isHidden, !self.isSwitchingTabs, self.sidebar.drag == nil, !editingCard else { return false }
+            if self.qrCodeCard != nil { swallowingEscape = true; self.closeQRCode(); return true }
             if self.annotations.activeID != nil && self.annotations.bar.superview != nil { self.annotations.collapse(); return true }
             if self.findBar.isPresented { swallowingEscape = true; self.findBar.handleEscape(); return true }
             if self.sidebar.hasShiftSelection { swallowingEscape = true; self.sidebar.clearShiftSelection(); return true }
@@ -548,6 +551,7 @@ import RiseCore
             }
             if self.annotations.activeID != nil && self.annotations.bar.superview != nil { self.annotations.collapse(); return true }
             if self.findBar.isPresented { self.findBar.handleEscape(); return true }
+            if self.qrCodeCard != nil { self.closeQRCode(); return true }
             if self.peekTab != nil { self.closePeek(animated: true); return true }
             return false
         }
@@ -814,6 +818,7 @@ import RiseCore
         selectedFindBar.frame = pageShadow.frame; selectedFindBar.topInset = barHeight; selectedFindBar.tuckedInset = barHeight
         permissionCoordinator.layoutPanel(); currencyReplacement.layoutPanel(); timeReplacement.layoutPanel(); measurementReplacement.layoutPanel(); adBlockPrompt.layoutPanel()
         dismissArea.frame = b
+        layoutQRCode()
         // Both centred panels share the same window-wide dim.
         veil.frame = b
         veil.applyTheme(theme)

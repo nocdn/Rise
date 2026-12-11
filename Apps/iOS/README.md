@@ -17,6 +17,9 @@ no tab is created until a destination is chosen. An already-open search keeps it
 selection and private/site-search mode. Incoming links and Home Screen actions take priority,
 and presented dialogs and summaries remain intact. Brief inactive transitions such as Control
 Centre do not count as time away. The timeout uses a monotonic clock and needs no background timer.
+**More → Site settings → App settings → Auto-open New Page** (on by default, an indigo
+dashed square with a plus) turns both off: launches and long returns then come back to the
+page as it was.
 Tabs also form one shared list with the Mac app through the user's existing iCloud
 account. Sync is enabled by default under **More → Site settings → App settings**;
 there is no app login. See [Shared tabs with iCloud](../../docs/TabSync.md) for the

@@ -15,6 +15,8 @@ import UIKit
     static let history = UIImage(named: "MenuHistory")
     static let syncTabs = UIImage(named: "MenuSyncTabs")
     static let lockedIncognito = UIImage(named: "MenuLockedIncognito")
+    /// Tabler's square-dashed plus, for App settings' Auto-open New Page.
+    static let openNewPage = UIImage(named: "MenuOpenNewPage")
     static let video = UIImage(named: "MenuVideo")
     static let aiFeatures = UIImage(named: "MenuAIFeatures")
     static let aiSharing = UIImage(named: "MenuAISharing")

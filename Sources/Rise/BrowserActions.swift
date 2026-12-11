@@ -131,6 +131,7 @@ import RiseCore
     func showPeek(url: URL, from source: NSView? = nil, opensNewTab: Bool = false, existing: BrowserTab? = nil, standIn: PeekOrigin? = nil, fromSelection: Bool = false, animated: Bool = true) {
         // One Peek at a time: a Peek link inside the Peek shakes the pill's "Cannot open … in Peek".
         if source != nil, source === peekTab?.page.view { refusePeek(url); return }
+        closeQRCode(animated: false)
         if existing == nil { discardPeekUndo() }
         let sourcePage = page(showing: source)
         let sourceID = tabs.first { $0.page.view === source }?.id ?? peekSourceTabID ?? selectedID
@@ -146,12 +147,8 @@ import RiseCore
         backdrop.dismiss = { [weak self] in self?.closePeek(animated: true) }; backdrop.frame = pageClip.bounds
         // Dimming lives inside the page so it recedes with it and never covers the page's shadow.
         pageClip.addSubview(backdrop); peekBackdrop = backdrop
-        // Smoothed corners, as the page's, so it's one shape as it becomes a tab or a split's half.
-        let card = PageSurface(color: theme.page, radius: 8); card.layer?.masksToBounds = false; card.layer?.cornerCurve = .continuous
-        card.layer?.shadowColor = NSColor.black.cgColor; card.layer?.shadowOpacity = 0.25
-        card.layer?.shadowRadius = 8; card.layer?.shadowOffset = NSSize(width: 0, height: -2)
-        let clip = PageSurface(color: theme.page, radius: 8); clip.layer?.masksToBounds = true; clip.clipsToBounds = true; clip.layer?.cornerCurve = .continuous; clip.autoresizingMask = [.width, .height]
-        card.addSubview(clip); clip.addSubview(tab.page.view)
+        let (card, clip) = Self.makePeekCard(theme: theme)
+        clip.addSubview(tab.page.view)
         attachPeekBar(to: clip, above: tab.page.view)
         root.addSubview(card, positioned: .below, relativeTo: dismissArea); peekCard = card
         layoutPeek(); if standby == nil, existing == nil { tab.load(url) }; window?.makeFirstResponder(tab.page.view)
@@ -160,6 +157,16 @@ import RiseCore
         if !animated { recedePage(true, along: nil) }
         update()
         findBars[tab.id]?.reattached()
+    }
+    /// The card a Peek's page sits on, with its shadow, and the surface inside it that rounds the page.
+    static func makePeekCard(theme: RiseTheme) -> (card: PageSurface, clip: PageSurface) {
+        // Smoothed corners, as the page's, so it's one shape as it becomes a tab or a split's half.
+        let card = PageSurface(color: theme.page, radius: 8); card.layer?.masksToBounds = false; card.layer?.cornerCurve = .continuous
+        card.layer?.shadowColor = NSColor.black.cgColor; card.layer?.shadowOpacity = 0.25
+        card.layer?.shadowRadius = 8; card.layer?.shadowOffset = NSSize(width: 0, height: -2)
+        let clip = PageSurface(color: theme.page, radius: 8); clip.layer?.masksToBounds = true; clip.clipsToBounds = true; clip.layer?.cornerCurve = .continuous; clip.autoresizingMask = [.width, .height]
+        card.addSubview(clip)
+        return (card, clip)
     }
     static let peekVerticalInset: CGFloat = 12
 

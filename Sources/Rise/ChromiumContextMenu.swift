@@ -201,7 +201,8 @@ import RiseChromium
             add("Print…", enabled: page.browserView.canPrint) { info.printPage() }
         }
         // Selection utilities share a section near the end, after lookup and editing.
-        let utilities = [base64DecodeItem(for: info.selectionText), base64EncodeItem(for: info.selectionText)].compactMap { $0 }
+        let opened = NSPoint(x: info.point.x, y: page.view.isFlipped ? info.point.y : page.view.bounds.height-info.point.y)
+        let utilities = [base64DecodeItem(for: info.selectionText), base64EncodeItem(for: info.selectionText, in: page, at: opened)].compactMap { $0 }
         if !utilities.isEmpty { group(); utilities.forEach(menu.addItem) }
         // Extensions' entries, where Chrome puts them.
         let entries = info.extensionItems

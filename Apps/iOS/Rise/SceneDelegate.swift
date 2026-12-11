@@ -278,7 +278,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let action = connectionOptions.shortcutItem.flatMap(HomeScreenAction.init(shortcut:))
             ?? (urls.contains(where: Self.isDownloadsLink) ? .downloads : nil)
         let browser = LaunchSignposts.interval("Browser init") {
-            BrowserViewController(opensSearchOnFirstAppearance: action == nil, sessionStore: .shared, tabSync: sync,
+            BrowserViewController(opensSearchOnFirstAppearance: action == nil && BackgroundSearch.opensNewPage, sessionStore: .shared, tabSync: sync,
                 previewCacheURL: URL.cachesDirectory.appendingPathComponent("TabPreviews"))
         }
         window.rootViewController = browser

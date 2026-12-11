@@ -17,16 +17,19 @@ final class AppSettingsPanel: UIView {
     let unitsRow = SettingsMenuRow("Measurement units", icon: MenuIcons.units, colour: .systemTeal)
     let autofill = AutofillSettingsGroup()
     let archiveRow = SettingsMenuRow("Archive unused tabs", icon: MenuIcons.archiveTabs, colour: .systemOrange)
+    let newPageRow = SettingsToggleRow("Auto-open New Page", icon: MenuIcons.openNewPage, colour: .systemIndigo,
+                                       iconSide: 26, on: BackgroundSearch.opensNewPage)
     let aiOptionsRow = SettingsNavigationRow("AI Options")
     let privacyRow = SettingsNavigationRow("Privacy Policy")
     private let scroll = UIScrollView()
-    var buttons: [UIButton] { [closeButton, syncRow, autoplayRow, incognitoLockRow]+autofill.buttons+[currencyRow.button, unitsRow.button, archiveRow.button, aiOptionsRow, privacyRow] }
+    var buttons: [UIButton] { [closeButton, syncRow, autoplayRow, incognitoLockRow]+autofill.buttons+[currencyRow.button, unitsRow.button, archiveRow.button, newPageRow, aiOptionsRow, privacyRow] }
     private let detail = UILabel()
     private let autoplayDetail = UILabel()
     private let incognitoLockDetail = UILabel()
     private let currencyDetail = UILabel()
     private let unitsDetail = UILabel()
     private let archiveDetail = UILabel()
+    private let newPageDetail = UILabel()
     var onSyncChanged: ((Bool) -> Void)?
     var onAutoplayChanged: ((Bool) -> Void)?
 
@@ -52,7 +55,7 @@ final class AppSettingsPanel: UIView {
         autofill.onChanged = { [weak self] in self?.setNeedsLayout() }
         scroll.addSubview(aiOptionsRow)
         scroll.addSubview(privacyRow)
-        for row in [syncRow, autoplayRow, incognitoLockRow] {
+        for row in [syncRow, autoplayRow, incognitoLockRow, newPageRow] {
             row.layer.cornerCurve = .continuous
             row.layer.cornerRadius = MenuPanel.cornerRadius
             row.clipsToBounds = true
@@ -62,7 +65,8 @@ final class AppSettingsPanel: UIView {
         syncRow.onChanged = { [weak self] enabled in self?.onSyncChanged?(enabled) }
         autoplayRow.onChanged = { [weak self] enabled in self?.onAutoplayChanged?(enabled) }
         incognitoLockRow.onChanged = { enabled in IncognitoLock.isEnabled = enabled }
-        for label in [detail, autoplayDetail, incognitoLockDetail, currencyDetail, unitsDetail, archiveDetail] {
+        newPageRow.onChanged = { enabled in BackgroundSearch.opensNewPage = enabled }
+        for label in [detail, autoplayDetail, incognitoLockDetail, currencyDetail, unitsDetail, archiveDetail, newPageDetail] {
             label.font = PanelHeader.font("OpenRunde-Regular", size: 13, fallbackWeight: .regular)
             label.adjustsFontForContentSizeCategory = true
             label.textColor = .secondaryLabel
@@ -80,6 +84,8 @@ final class AppSettingsPanel: UIView {
         unitsRow.button.accessibilityHint = unitsDetail.text
         archiveDetail.text = "Search pages and duplicates go sooner, tabs you keep returning to stay longer. Reopen them from Archived Tabs in the tab view's More."
         archiveRow.button.accessibilityHint = archiveDetail.text
+        newPageDetail.text = "New Page opens ready to search when Rise starts, and when you come back after five minutes away. Turn off to come back to the page you were on."
+        newPageRow.toggle.accessibilityHint = newPageDetail.text
         showCurrency()
         showUnits()
     }
@@ -176,7 +182,11 @@ final class AppSettingsPanel: UIView {
                                   width: width, height: SiteSettingsPanel.rowHeight)
         let archiveSize = archiveDetail.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
         archiveDetail.frame = CGRect(x: detail.frame.minX, y: archiveRow.frame.maxY+12, width: textWidth, height: archiveSize.height)
-        aiOptionsRow.frame = CGRect(x: syncRow.frame.minX, y: archiveDetail.frame.maxY+SiteSettingsPanel.groupGap,
+        newPageRow.frame = CGRect(x: syncRow.frame.minX, y: archiveDetail.frame.maxY+SiteSettingsPanel.groupGap,
+                                  width: width, height: SiteSettingsPanel.rowHeight)
+        let newPageSize = newPageDetail.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
+        newPageDetail.frame = CGRect(x: detail.frame.minX, y: newPageRow.frame.maxY+12, width: textWidth, height: newPageSize.height)
+        aiOptionsRow.frame = CGRect(x: syncRow.frame.minX, y: newPageDetail.frame.maxY+SiteSettingsPanel.groupGap,
                                     width: width, height: SettingsNavigationRow.height)
         privacyRow.frame = aiOptionsRow.frame.offsetBy(dx: 0, dy: SettingsNavigationRow.height+12)
         scroll.contentSize = CGSize(width: bounds.width, height: privacyRow.frame.maxY+12)

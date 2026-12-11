@@ -23,12 +23,22 @@ import RiseCore
         return item
     }
 
-    func base64EncodeItem(for selection: String) -> NSMenuItem? {
-        guard let encoded = SelectionBase64.encode(selection) else { return nil }
+    /// Encode: the selection as Base64, copied, or as a QR code in a card grown out of it, or out
+    /// of `point` in the page, where its menu opened, if the page can't say where it is.
+    func base64EncodeItem(for selection: String, in page: WebPage? = nil, at point: NSPoint? = nil) -> NSMenuItem? {
+        let encoded = SelectionBase64.encode(selection), payload = SelectionQRCode.payload(selection)
+        guard encoded != nil || payload != nil else { return nil }
         let item = NSMenuItem(title: "Encode", action: nil, keyEquivalent: "")
         item.image = Self.base64Icon
         let submenu = NSMenu(); submenu.autoenablesItems = false
-        submenu.addItem(menuItem("Base64") { [weak self] in self?.copyBase64Value(encoded, message: SelectionBase64.encodedMessage) })
+        if let encoded {
+            submenu.addItem(menuItem("Base64") { [weak self] in self?.copyBase64Value(encoded, message: SelectionBase64.encodedMessage) })
+        }
+        if let payload {
+            let qr = menuItem(SelectionQRCode.title) { [weak self, weak page] in self?.showQRCode(payload, from: page, at: point) }
+            qr.image = Self.qrCodeIcon
+            submenu.addItem(qr)
+        }
         item.submenu = submenu
         return item
     }
