@@ -32,6 +32,7 @@ import RiseChromium
             await TabAudioCases().runAll()
             await GmailReaderCases().runAll()
             await ProtonMailReaderCases().runAll()
+            await GoogleChatReaderCases().runAll()
             await CalendarReaderCases().runAll()
             await PersonCalendarCases().runAll()
             await DownloadCases().runAll()
@@ -485,13 +486,17 @@ private final class HeaderRecordingServer {
         <table><tr class="zA zE"><td class="yW"><span email="accounts@example.com">Accounts</span></td>
         <td><span class="bog"><span data-legacy-thread-id="123abc">Verify your email</span></span>
         <span class="y2"><span class="Zt"> - </span>Your one-time code is <b>042</b>&nbsp;<span>681</span>.</span></td></tr></table>
+        <div role="button" id="hiddenOlder" style="display:none"><img class="amJ"></div>
         <div role="button" id="older"><img class="amJ"></div>
-        <script>older.onclick = () => older.setAttribute('aria-disabled', 'true')</script>
+        <script>
+        window.olderEvents = [];
+        for (const t of ['mousedown', 'mouseup', 'click']) older.addEventListener(t, () => { window.olderEvents.push(t); if (t === 'mouseup') older.setAttribute('aria-disabled', 'true'); });
+        </script>
         """, baseURL: URL(string: "https://mail.google.com/mail/u/0/#search/in%3Ainbox+category%3Aupdates"))
         for _ in 0..<200 where web.isLoading || web.url?.host != "mail.google.com" { try await Task.sleep(for: .milliseconds(25)) }
         // As the reader runs them: in Rise's own world, and the pop-out in the page's.
-        func reader(_ script: String) async throws -> Any? {
-            try await tab.page.evaluate("return " + script, arguments: [:], in: nil, world: .named(GmailPageReader.world))
+        func reader(_ script: String, arguments: [String: Any] = [:]) async throws -> Any? {
+            try await tab.page.evaluate("return " + script, arguments: arguments, in: nil, world: .named(GmailPageReader.world))
         }
         let snapshot = try await reader(GmailPageReader.snapshot)
         let raw = try XCTUnwrap(snapshot as? [String: Any])
@@ -500,6 +505,10 @@ private final class HeaderRecordingServer {
         XCTAssertEqual(page.emails.last?.verificationCode, "042681")
         XCTAssertTrue(page.hasMore); XCTAssertEqual(raw["ready"] as? Bool, true)
         XCTAssertEqual(raw["list"] as? String, "search/in:inbox category:updates")
+        // Marking current rows stale makes snapshot wait for the new category's view.
+        _ = try await tab.page.evaluate(GmailPageReader.markStale, arguments: ["token": "t1"], in: nil, world: .named(GmailPageReader.world))
+        let stale = try await reader(GmailPageReader.snapshot, arguments: ["stale": "t1"]) as? [String: Any]
+        XCTAssertEqual(stale?["ready"] as? Bool, false, "Stale rows from the previous view don't satisfy the new category")
         _ = try await web.evaluateJavaScript("window.shifted = []; document.querySelector('tr.zA').addEventListener('click', e => shifted.push(e.shiftKey)); 0")
         let popped = try await web.evaluateJavaScript(GmailPageReader.popOut("abcdef")) as? Bool
         XCTAssertEqual(popped, true)
@@ -509,6 +518,8 @@ private final class HeaderRecordingServer {
         XCTAssertEqual(missing, false, "No row, no click")
         let advanced = try await reader(GmailPageReader.nextPage) as? Bool
         XCTAssertEqual(advanced, true)
+        let olderEvents = try await web.evaluateJavaScript("JSON.stringify(window.olderEvents)") as? String
+        XCTAssertEqual(olderEvents, #"["mousedown","mouseup","click"]"#, "Gmail's Older button gets mousedown/mouseup/click, skipping hidden toolbars")
         let stopped = try await reader(GmailPageReader.nextPage) as? Bool
         XCTAssertEqual(stopped, false)
         _ = try await web.evaluateJavaScript("location.hash = 'all/p2'; 0")
@@ -579,6 +590,72 @@ private final class HeaderRecordingServer {
         let app = try await tab.page.evaluate(ProtonMailPageReader.open, arguments: ["route": "/u/1/inbox/x"], in: nil,
                                               world: .named(ProtonMailPageReader.world)) as? Bool
         XCTAssertEqual(app, false, "Until Proton shows its mailbox, the tab loads the email instead")
+    }
+}
+
+/// The scripts Google Chat's card reads and opens conversations with, on a page shaped like Chat's
+/// Home: separate Today and Earlier sections, and a sidebar with a custom section above Direct Messages.
+@MainActor final class GoogleChatReaderCases {
+    func runAll() async {
+        let only = ProcessInfo.processInfo.environment["RISE_CASES"]?.split(separator: ",").map(String.init)
+        if only?.contains("GoogleChatReadsSectionsAndCustomSidebar") ?? true {
+            await liveCase("GoogleChatReadsSectionsAndCustomSidebar") { try await testGoogleChatReadsSectionsAndCustomSidebar() }
+        }
+    }
+    func testGoogleChatReadsSectionsAndCustomSidebar() async throws {
+        let browser = BrowserController(sessionURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("session.json"),
+                                        restore: false, preferences: UserDefaults(suiteName: "Rise.GoogleChatChecks.\(UUID().uuidString)")!)
+        browser.window?.setFrameAutosaveName(""); browser.window?.center(); browser.showWindow(nil)
+        defer { browser.saveWork?.cancel(); browser.tabs.forEach { $0.cancelLoad() }; browser.window?.orderOut(nil) }
+        let tab = browser.addTab(), web = tab.web
+        web.loadHTMLString("""
+        <div role="group" aria-label="List of custom section conversations"><div role="list">
+          <span role="listitem" data-group-id="dm/pinned"></span>
+        </div></div>
+        <div role="group" aria-label="List of Direct Messages"><div role="list">
+          <span role="listitem" data-group-id="dm/alice"></span>
+          <span role="listitem" data-group-id="space/group-dm"></span>
+        </div></div>
+        <div role="group" aria-label="List of spaces."><div role="list">
+          <span role="listitem" data-group-id="space/team"></span>
+        </div></div>
+        <div id="scroller" style="height:200px;overflow-y:scroll">
+          <section><h2>Today</h2><div role="list">
+            <span role="listitem" data-group-id="space/team" data-group-type="4" data-is-unread="true" data-display-timestamp="1700000004000">
+              <div jsname="LNl4xb"><div jsname="VYJYmb">Team Space</div><div jsname="JzStRd">Deploy started</div></div>
+            </span>
+          </div></section>
+          <section><h2>Earlier</h2><div role="list">
+            <span role="listitem" data-group-id="dm/alice" data-group-type="6" data-is-unread="true" data-display-timestamp="1700000003000">
+              <div jsname="LNl4xb" onclick="document.body.dataset.opened='dm/alice'"><div jsname="VYJYmb">Alice</div><div jsname="JzStRd">Hey there</div></div>
+            </span>
+            <span role="listitem" data-group-id="space/group-dm" data-group-type="4" data-is-unread="false" data-display-timestamp="1700000002000">
+              <div jsname="LNl4xb"><div jsname="VYJYmb">Alice, Bob</div><div jsname="JzStRd">Lunch?</div></div>
+            </span>
+            <span role="listitem" data-group-id="dm/bot" data-group-type="2" data-is-unread="false" data-display-timestamp="1700000001000">
+              <div jsname="LNl4xb"><div jsname="VYJYmb">Bot</div><div jsname="JzStRd">Build green</div></div>
+            </span>
+          </div></section>
+        </div>
+        """, baseURL: URL(string: "https://chat.google.com/app/home"))
+        for _ in 0..<200 where web.isLoading || web.url?.host != "chat.google.com" { try await Task.sleep(for: .milliseconds(25)) }
+        let dmValue = try await tab.page.evaluate("return " + GoogleChatPageReader.snapshot, arguments: ["everything": false], in: nil,
+                                                  world: .named(GoogleChatPageReader.world))
+        let dmRaw = try XCTUnwrap(dmValue as? [String: Any])
+        let dmEmails = try XCTUnwrap(dmRaw["emails"] as? [[String: Any]])
+        XCTAssertEqual(dmRaw["rows"] as? Int, 4, "Counts rows across Today and Earlier")
+        XCTAssertEqual(dmEmails.compactMap { $0["id"] as? String }, ["dm/alice", "space/group-dm"],
+                       "Finds DMs and unnamed group DMs in Earlier even with a custom section above Direct Messages")
+        let allValue = try await tab.page.evaluate("return " + GoogleChatPageReader.snapshot, arguments: ["everything": true], in: nil,
+                                                   world: .named(GoogleChatPageReader.world))
+        let allRaw = try XCTUnwrap(allValue as? [String: Any])
+        let allEmails = try XCTUnwrap(allRaw["emails"] as? [[String: Any]])
+        XCTAssertEqual(allEmails.compactMap { $0["id"] as? String }, ["space/team", "dm/alice", "space/group-dm", "dm/bot"])
+        let opened = try await tab.page.evaluate(GoogleChatPageReader.open, arguments: ["id": "dm/alice"], in: nil,
+                                                 world: .named(GoogleChatPageReader.world)) as? String
+        XCTAssertEqual(opened, "opened", "Opens a conversation from the Earlier section")
+        let target = try await web.evaluateJavaScript("document.body.dataset.opened") as? String
+        XCTAssertEqual(target, "dm/alice")
     }
 }
 

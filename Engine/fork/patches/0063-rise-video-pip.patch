@@ -1,0 +1,1571 @@
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -31,11 +31,13 @@
+ }
+ 
+ source_set("picture_in_picture_browser_frame_view") {
+-  public = [ "picture_in_picture_browser_frame_view.h" ]
++  public = [
++    "picture_in_picture_browser_frame_view.h",
++    "rise_pip_top_bar.h",
++  ]
+   sources = [
+     "picture_in_picture_browser_frame_view.cc",
+     "rise_pip_top_bar.cc",
+-    "rise_pip_top_bar.h",
+   ]
+   if (is_mac) {
+     sources += [ "rise_pip_top_bar_mac.mm" ]
+@@ -52,6 +54,7 @@
+     "//chrome/browser/ui/views/picture_in_picture",
+     "//components/omnibox/browser",
+     "//content/public/browser",
++    "//skia",
+     "//ui/base",
+     "//ui/gfx",
+     "//ui/gfx/animation",
+@@ -75,7 +78,6 @@
+     "//components/webapps/isolated_web_apps:scheme",
+     "//content/public/common",
+     "//media",
+-    "//skia",
+     "//ui/color",
+     "//ui/compositor",
+     "//ui/display",
+diff --git a/chrome/browser/ui/views/overlay/BUILD.gn b/chrome/browser/ui/views/overlay/BUILD.gn
+--- a/chrome/browser/ui/views/overlay/BUILD.gn
++++ b/chrome/browser/ui/views/overlay/BUILD.gn
+@@ -67,6 +67,8 @@
+     "overlay_window_live_caption_dialog.cc",
+     "playback_image_button.cc",
+     "resize_handle_button.cc",
++    "rise_video_pip_ui.cc",
++    "rise_video_pip_ui.h",
+     "simple_overlay_window_image_button.cc",
+     "skip_ad_label_button.cc",
+     "toggle_camera_button.cc",
+@@ -77,14 +79,20 @@
+ 
+   deps = [
+     ":overlay",
++    "//chrome/app:generated_resources",
+     "//chrome/browser:shell_integration",
+     "//chrome/browser/media",
+     "//chrome/browser/ui:browser_init_state",
+     "//chrome/browser/ui/color:color_headers",
+     "//chrome/browser/ui/global_media_controls",
+     "//chrome/browser/ui/views:layout_provider",
++    "//chrome/browser/ui/views/frame:picture_in_picture_browser_frame_view",
+     "//chrome/browser/ui/views/picture_in_picture",
+     "//components/live_caption:constants",
++    "//skia",
++    "//ui/color",
++    "//ui/compositor",
++    "//ui/events",
+   ]
+ 
+   if (is_mac) {
+diff --git a/chrome/browser/ui/views/overlay/overlay_controls_fade_animation.cc b/chrome/browser/ui/views/overlay/overlay_controls_fade_animation.cc
+--- a/chrome/browser/ui/views/overlay/overlay_controls_fade_animation.cc
++++ b/chrome/browser/ui/views/overlay/overlay_controls_fade_animation.cc
+@@ -5,27 +5,34 @@
+ #include "chrome/browser/ui/views/overlay/overlay_controls_fade_animation.h"
+ 
+ #include "ui/compositor/layer.h"
++#include "ui/gfx/animation/tween.h"
+ #include "ui/views/view.h"
+ 
+ namespace {
+ 
+-constexpr base::TimeDelta kDuration = base::Milliseconds(250);
++// Rise: match FloatingVideoOverlay's hover fade (150 ms in, 100 ms out, 120 Hz).
++constexpr base::TimeDelta kShowDuration = base::Milliseconds(150);
++constexpr base::TimeDelta kHideDuration = base::Milliseconds(100);
+ 
+ }  // namespace
+ 
+ OverlayControlsFadeAnimation::OverlayControlsFadeAnimation(
+     const std::vector<raw_ptr<views::View>>& controls,
+     Type type)
+-    : gfx::LinearAnimation(kDuration, kDefaultFrameRate, nullptr),
++    : gfx::LinearAnimation(
++          type == Type::kToShown ? kShowDuration : kHideDuration,
++          120,
++          nullptr),
+       controls_(controls),
+       type_(type) {}
+ 
+ OverlayControlsFadeAnimation::~OverlayControlsFadeAnimation() = default;
+ 
+ void OverlayControlsFadeAnimation::AnimateToState(double state) {
+-  const double opacity = (type_ == Type::kToShown) ? state : (1.0 - state);
++  const double eased = gfx::Tween::CalculateValue(gfx::Tween::EASE_OUT, state);
++  const double opacity = (type_ == Type::kToShown) ? eased : (1.0 - eased);
+   for (auto& control : controls_) {
+-    control->SetVisible(opacity != 0);
++    control->SetVisible(opacity > 0.0);
+     control->layer()->SetOpacity(opacity);
+   }
+ }
+diff --git a/chrome/browser/ui/views/overlay/rise_video_pip_ui.h b/chrome/browser/ui/views/overlay/rise_video_pip_ui.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/overlay/rise_video_pip_ui.h
+@@ -0,0 +1,148 @@
++// Copyright 2026 Rise
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OVERLAY_RISE_VIDEO_PIP_UI_H_
++#define CHROME_BROWSER_UI_VIEWS_OVERLAY_RISE_VIDEO_PIP_UI_H_
++
++#include <memory>
++#include <string>
++
++#include "base/memory/raw_ptr.h"
++#include "chrome/browser/ui/views/frame/rise_pip_top_bar.h"
++#include "content/public/browser/overlay_window.h"
++#include "third_party/skia/include/core/SkColor.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/gfx/image/image_skia.h"
++#include "ui/views/background.h"
++#include "ui/views/controls/button/button.h"
++#include "ui/views/view.h"
++
++// Rise's styling for Chromium's Video Picture-in-Picture window
++// (VideoOverlayWindowViews): a subtle edge scrim matching FloatingVideoScrim,
++// a compact floating dark-glass call dock at the bottom for video calls
++// (mic, camera, hang up), and a clean frosted play/pause control for playback.
++namespace rise_video_pip {
++
++inline constexpr int kTopScrimHeight = 64;
++inline constexpr int kCallBarBottomMargin = 12;
++
++// Subtle middle + bottom gradient that pairs with CreateTopScrimBackground()
++// without double-darkening the top edge.
++std::unique_ptr<views::Background> CreateScrimBackground();
++
++// Slim top gradient behind the site title and top-right buttons.
++std::unique_ptr<views::Background> CreateTopScrimBackground();
++
++// One circular or capsule button inside CallControlsBar.
++class CallActionButton : public views::Button {
++  METADATA_HEADER(CallActionButton, views::Button)
++
++ public:
++  enum class Tone { kNormal, kMuted, kDestructive };
++
++  CallActionButton(int width,
++                   int height,
++                   const char* symbol_name,
++                   Tone tone,
++                   const std::u16string& title,
++                   PressedCallback callback);
++  CallActionButton(const CallActionButton&) = delete;
++  CallActionButton& operator=(const CallActionButton&) = delete;
++  ~CallActionButton() override;
++
++  void SetAppearance(const char* symbol_name,
++                     Tone tone,
++                     const std::u16string& title);
++
++  // views::Button:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override;
++  void OnPaintBackground(gfx::Canvas* canvas) override;
++  void PaintButtonContents(gfx::Canvas* canvas) override;
++  void StateChanged(ButtonState old_state) override;
++  void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
++  ui::Cursor GetCursor(const ui::MouseEvent& event) override;
++
++ private:
++  void ApplyScale();
++  void ReloadIcon();
++
++  const int width_;
++  const int height_;
++  std::string symbol_name_;
++  Tone tone_;
++  bool pressed_ = false;
++  rise_pip::Motion scale_;
++  gfx::ImageSkia icon_;
++};
++
++// Compact floating dark-glass capsule holding mic, camera and hang-up controls
++// near the bottom of a Video PiP call window.
++class CallControlsBar : public views::View {
++  METADATA_HEADER(CallControlsBar, views::View)
++
++ public:
++  CallControlsBar(views::Button::PressedCallback on_mic,
++                  views::Button::PressedCallback on_camera,
++                  views::Button::PressedCallback on_hang_up);
++  CallControlsBar(const CallControlsBar&) = delete;
++  CallControlsBar& operator=(const CallControlsBar&) = delete;
++  ~CallControlsBar() override;
++
++  void SetButtonVisibility(bool show_mic, bool show_camera, bool show_hang_up);
++  void SetMicrophoneMuted(bool muted);
++  void SetCameraTurnedOn(bool turned_on);
++  void SetButtonsEnabled(bool enabled);
++
++  gfx::Rect GetMicrophoneButtonBoundsInParent() const;
++  gfx::Rect GetCameraButtonBoundsInParent() const;
++  gfx::Rect GetHangUpButtonBoundsInParent() const;
++
++  // views::View:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override;
++  void OnPaintBackground(gfx::Canvas* canvas) override;
++
++ private:
++  void LayoutButtons();
++
++  raw_ptr<CallActionButton> mic_button_ = nullptr;
++  raw_ptr<CallActionButton> camera_button_ = nullptr;
++  raw_ptr<CallActionButton> hang_up_button_ = nullptr;
++};
++
++// Rise-styled center play/pause/replay button for Video PiP playback.
++class PlayPauseButton : public views::Button {
++  METADATA_HEADER(PlayPauseButton, views::Button)
++
++ public:
++  explicit PlayPauseButton(PressedCallback callback);
++  PlayPauseButton(const PlayPauseButton&) = delete;
++  PlayPauseButton& operator=(const PlayPauseButton&) = delete;
++  ~PlayPauseButton() override;
++
++  void SetPlaybackState(content::VideoOverlayWindow::PlaybackState state);
++
++  // views::Button:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override;
++  void OnPaintBackground(gfx::Canvas* canvas) override;
++  void PaintButtonContents(gfx::Canvas* canvas) override;
++  void StateChanged(ButtonState old_state) override;
++  void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
++  ui::Cursor GetCursor(const ui::MouseEvent& event) override;
++
++ private:
++  void ApplyScale();
++  void UpdateIconAndText();
++
++  content::VideoOverlayWindow::PlaybackState playback_state_ =
++      content::VideoOverlayWindow::kEndOfVideo;
++  rise_pip::Motion scale_;
++  gfx::ImageSkia icon_;
++};
++
++}  // namespace rise_video_pip
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OVERLAY_RISE_VIDEO_PIP_UI_H_
+diff --git a/chrome/browser/ui/views/overlay/rise_video_pip_ui.cc b/chrome/browser/ui/views/overlay/rise_video_pip_ui.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/overlay/rise_video_pip_ui.cc
+@@ -0,0 +1,526 @@
++// Copyright 2026 Rise
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/overlay/rise_video_pip_ui.h"
++
++#include <algorithm>
++#include <cmath>
++#include <utility>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "cc/paint/paint_flags.h"
++#include "cc/paint/paint_shader.h"
++#include "chrome/grit/generated_resources.h"
++#include "third_party/skia/include/core/SkPath.h"
++#include "third_party/skia/include/core/SkRRect.h"
++#include "ui/base/cursor/cursor.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/compositor/layer.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/point_f.h"
++#include "ui/gfx/geometry/rect_f.h"
++#include "ui/gfx/geometry/rounded_corners_f.h"
++#include "ui/gfx/geometry/rrect_f.h"
++#include "ui/gfx/geometry/skia_conversions.h"
++#include "ui/gfx/geometry/transform.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/animation/ink_drop.h"
++#include "ui/views/controls/highlight_path_generator.h"
++
++namespace rise_video_pip {
++
++namespace {
++
++constexpr int kCallButtonHeight = 32;
++constexpr int kCallIconButtonWidth = 32;
++constexpr int kCallHangUpButtonWidth = 40;
++constexpr int kCallBarPaddingX = 6;
++constexpr int kCallBarPaddingY = 5;
++constexpr int kCallBarGap = 4;
++constexpr int kCallBarHeight = kCallButtonHeight + 2 * kCallBarPaddingY;
++constexpr float kCallSymbolSize = 13.5f;
++constexpr float kPressedScale = 0.88f;
++
++constexpr int kPlayButtonSize = 48;
++constexpr float kPlaySymbolSize = 19.f;
++constexpr float kPlayHoverScale = 1.06f;
++
++class MultiStopGradientBackground : public views::Background {
++ public:
++  MultiStopGradientBackground(std::vector<SkColor4f> colors,
++                              std::vector<SkScalar> positions)
++      : colors_(std::move(colors)), positions_(std::move(positions)) {}
++  MultiStopGradientBackground(const MultiStopGradientBackground&) = delete;
++  MultiStopGradientBackground& operator=(const MultiStopGradientBackground&) =
++      delete;
++  ~MultiStopGradientBackground() override = default;
++
++  void Paint(gfx::Canvas* canvas, views::View* view) const override {
++    const gfx::Rect bounds = view->GetContentsBounds();
++    if (bounds.IsEmpty()) {
++      return;
++    }
++    const SkPoint points[2] = {gfx::PointToSkPoint(bounds.top_center()),
++                               gfx::PointToSkPoint(bounds.bottom_center())};
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setStyle(cc::PaintFlags::kFill_Style);
++    flags.setShader(cc::PaintShader::MakeLinearGradient(
++        points, colors_.data(), positions_.data(),
++        static_cast<int>(colors_.size()), SkTileMode::kClamp));
++    canvas->DrawRect(bounds, flags);
++  }
++
++ private:
++  const std::vector<SkColor4f> colors_;
++  const std::vector<SkScalar> positions_;
++};
++
++SkColor4f BlackAlpha(float alpha) {
++  return SkColor4f{0.f, 0.f, 0.f, alpha};
++}
++
++SkColor CallIconColor(CallActionButton::Tone tone) {
++  switch (tone) {
++    case CallActionButton::Tone::kMuted:
++      return SkColorSetRGB(0xFF, 0x69, 0x61);
++    case CallActionButton::Tone::kNormal:
++    case CallActionButton::Tone::kDestructive:
++      return SK_ColorWHITE;
++  }
++}
++
++SkColor CallFillColor(CallActionButton::Tone tone,
++                      views::Button::ButtonState state) {
++  const bool hovered = state == views::Button::STATE_HOVERED;
++  const bool pressed = state == views::Button::STATE_PRESSED;
++  switch (tone) {
++    case CallActionButton::Tone::kNormal:
++      if (pressed) {
++        return SkColorSetA(SK_ColorWHITE, 0x46);
++      }
++      if (hovered) {
++        return SkColorSetA(SK_ColorWHITE, 0x30);
++      }
++      return SkColorSetA(SK_ColorWHITE, 0x1E);
++    case CallActionButton::Tone::kMuted:
++      if (pressed) {
++        return SkColorSetARGB(0x73, 0xFF, 0x45, 0x3A);
++      }
++      if (hovered) {
++        return SkColorSetARGB(0x59, 0xFF, 0x45, 0x3A);
++      }
++      return SkColorSetARGB(0x3D, 0xFF, 0x45, 0x3A);
++    case CallActionButton::Tone::kDestructive:
++      if (pressed) {
++        return SkColorSetRGB(0xC9, 0x3B, 0x40);
++      }
++      if (hovered) {
++        return SkColorSetRGB(0xF0, 0x55, 0x5A);
++      }
++      return SkColorSetRGB(0xE5, 0x48, 0x4D);
++  }
++}
++
++}  // namespace
++
++std::unique_ptr<views::Background> CreateScrimBackground() {
++  // Pairs with CreateTopScrimBackground() so the top edge never double-darkens,
++  // keeping the center bright while making bottom controls easy to read.
++  return std::make_unique<MultiStopGradientBackground>(
++      std::vector<SkColor4f>{BlackAlpha(0.00f), BlackAlpha(0.14f),
++                             BlackAlpha(0.16f), BlackAlpha(0.56f)},
++      std::vector<SkScalar>{0.00f, 0.34f, 0.62f, 1.00f});
++}
++
++std::unique_ptr<views::Background> CreateTopScrimBackground() {
++  return std::make_unique<MultiStopGradientBackground>(
++      std::vector<SkColor4f>{BlackAlpha(0.54f), BlackAlpha(0.22f),
++                             BlackAlpha(0.00f)},
++      std::vector<SkScalar>{0.00f, 0.55f, 1.00f});
++}
++
++CallActionButton::CallActionButton(int width,
++                                   int height,
++                                   const char* symbol_name,
++                                   Tone tone,
++                                   const std::u16string& title,
++                                   PressedCallback callback)
++    : views::Button(std::move(callback)),
++      width_(width),
++      height_(height),
++      symbol_name_(symbol_name),
++      tone_(tone),
++      scale_(1.f,
++             base::BindRepeating(&CallActionButton::ApplyScale,
++                                 base::Unretained(this))) {
++  views::InkDrop::Get(this)->SetMode(views::InkDropHost::InkDropMode::OFF);
++  views::HighlightPathGenerator::Install(
++      this, std::make_unique<views::RoundRectHighlightPathGenerator>(
++                gfx::Insets(), gfx::RoundedCornersF(height / 2.f)));
++  SetPaintToLayer();
++  layer()->SetFillsBoundsOpaquely(false);
++  SetInstallFocusRingOnFocus(true);
++  SetTooltipText(title);
++  GetViewAccessibility().SetName(title);
++  SetSize(gfx::Size(width_, height_));
++  ReloadIcon();
++}
++
++CallActionButton::~CallActionButton() = default;
++
++void CallActionButton::SetAppearance(const char* symbol_name,
++                                     Tone tone,
++                                     const std::u16string& title) {
++  symbol_name_ = symbol_name;
++  tone_ = tone;
++  SetTooltipText(title);
++  GetViewAccessibility().SetName(title);
++  ReloadIcon();
++  SchedulePaint();
++}
++
++gfx::Size CallActionButton::CalculatePreferredSize(
++    const views::SizeBounds& available_size) const {
++  return gfx::Size(width_, height_);
++}
++
++void CallActionButton::OnPaintBackground(gfx::Canvas* canvas) {
++  const SkColor fill = CallFillColor(tone_, GetState());
++  if (SkColorGetA(fill) == 0) {
++    return;
++  }
++  cc::PaintFlags flags;
++  flags.setAntiAlias(true);
++  flags.setColor(fill);
++  const gfx::RRectF shape(gfx::RectF(GetLocalBounds()), height_ / 2.f);
++  canvas->DrawPath(SkPath::RRect(SkRRect(shape)), flags);
++}
++
++void CallActionButton::PaintButtonContents(gfx::Canvas* canvas) {
++  if (icon_.isNull()) {
++    return;
++  }
++  const gfx::PointF center = gfx::RectF(GetLocalBounds()).CenterPoint();
++  canvas->DrawImageInt(
++      icon_, static_cast<int>(std::lround(center.x() - icon_.width() / 2.f)),
++      static_cast<int>(std::lround(center.y() - icon_.height() / 2.f)));
++}
++
++void CallActionButton::StateChanged(ButtonState old_state) {
++  views::Button::StateChanged(old_state);
++  SchedulePaint();
++  const bool pressed = GetState() == STATE_PRESSED;
++  if (pressed == pressed_) {
++    return;
++  }
++  pressed_ = pressed;
++  if (pressed) {
++    scale_.EaseTo(kPressedScale, base::Milliseconds(80));
++  } else {
++    scale_.SpringTo(1.f);
++  }
++}
++
++void CallActionButton::OnBoundsChanged(const gfx::Rect& previous_bounds) {
++  views::Button::OnBoundsChanged(previous_bounds);
++  ApplyScale();
++}
++
++ui::Cursor CallActionButton::GetCursor(const ui::MouseEvent& event) {
++  return ui::mojom::CursorType::kHand;
++}
++
++void CallActionButton::ApplyScale() {
++  if (!layer()) {
++    return;
++  }
++  const gfx::PointF center = gfx::RectF(GetLocalBounds()).CenterPoint();
++  gfx::Transform transform;
++  transform.Translate(center.x(), center.y());
++  transform.Scale(scale_.value(), scale_.value());
++  transform.Translate(-center.x(), -center.y());
++  layer()->SetTransform(transform);
++}
++
++void CallActionButton::ReloadIcon() {
++  icon_ = rise_pip::SymbolImage(symbol_name_.c_str(), kCallSymbolSize,
++                                CallIconColor(tone_));
++}
++
++BEGIN_METADATA(CallActionButton)
++END_METADATA
++
++CallControlsBar::CallControlsBar(views::Button::PressedCallback on_mic,
++                                 views::Button::PressedCallback on_camera,
++                                 views::Button::PressedCallback on_hang_up) {
++  mic_button_ = AddChildView(std::make_unique<CallActionButton>(
++      kCallIconButtonWidth, kCallButtonHeight, "mic.fill",
++      CallActionButton::Tone::kNormal,
++      l10n_util::GetStringUTF16(IDS_PICTURE_IN_PICTURE_MUTE_MICROPHONE_TEXT),
++      std::move(on_mic)));
++  camera_button_ = AddChildView(std::make_unique<CallActionButton>(
++      kCallIconButtonWidth, kCallButtonHeight, "video.fill",
++      CallActionButton::Tone::kNormal,
++      l10n_util::GetStringUTF16(IDS_PICTURE_IN_PICTURE_TURN_OFF_CAMERA_TEXT),
++      std::move(on_camera)));
++  hang_up_button_ = AddChildView(std::make_unique<CallActionButton>(
++      kCallHangUpButtonWidth, kCallButtonHeight, "phone.down.fill",
++      CallActionButton::Tone::kDestructive,
++      l10n_util::GetStringUTF16(IDS_PICTURE_IN_PICTURE_HANG_UP_TEXT),
++      std::move(on_hang_up)));
++  mic_button_->SetVisible(false);
++  camera_button_->SetVisible(false);
++  hang_up_button_->SetVisible(false);
++}
++
++CallControlsBar::~CallControlsBar() = default;
++
++void CallControlsBar::SetButtonVisibility(bool show_mic,
++                                          bool show_camera,
++                                          bool show_hang_up) {
++  mic_button_->SetVisible(show_mic);
++  camera_button_->SetVisible(show_camera);
++  hang_up_button_->SetVisible(show_hang_up);
++  LayoutButtons();
++}
++
++void CallControlsBar::SetMicrophoneMuted(bool muted) {
++  mic_button_->SetAppearance(
++      muted ? "mic.slash.fill" : "mic.fill",
++      muted ? CallActionButton::Tone::kMuted : CallActionButton::Tone::kNormal,
++      l10n_util::GetStringUTF16(
++          muted ? IDS_PICTURE_IN_PICTURE_UNMUTE_MICROPHONE_TEXT
++                : IDS_PICTURE_IN_PICTURE_MUTE_MICROPHONE_TEXT));
++}
++
++void CallControlsBar::SetCameraTurnedOn(bool turned_on) {
++  camera_button_->SetAppearance(
++      turned_on ? "video.fill" : "video.slash.fill",
++      turned_on ? CallActionButton::Tone::kNormal
++                : CallActionButton::Tone::kMuted,
++      l10n_util::GetStringUTF16(
++          turned_on ? IDS_PICTURE_IN_PICTURE_TURN_OFF_CAMERA_TEXT
++                    : IDS_PICTURE_IN_PICTURE_TURN_ON_CAMERA_TEXT));
++}
++
++void CallControlsBar::SetButtonsEnabled(bool enabled) {
++  mic_button_->SetEnabled(enabled);
++  camera_button_->SetEnabled(enabled);
++  hang_up_button_->SetEnabled(enabled);
++}
++
++gfx::Rect CallControlsBar::GetMicrophoneButtonBoundsInParent() const {
++  if (!GetVisible() || !mic_button_->GetVisible()) {
++    return gfx::Rect();
++  }
++  return mic_button_->GetMirroredBounds() + origin().OffsetFromOrigin();
++}
++
++gfx::Rect CallControlsBar::GetCameraButtonBoundsInParent() const {
++  if (!GetVisible() || !camera_button_->GetVisible()) {
++    return gfx::Rect();
++  }
++  return camera_button_->GetMirroredBounds() + origin().OffsetFromOrigin();
++}
++
++gfx::Rect CallControlsBar::GetHangUpButtonBoundsInParent() const {
++  if (!GetVisible() || !hang_up_button_->GetVisible()) {
++    return gfx::Rect();
++  }
++  return hang_up_button_->GetMirroredBounds() + origin().OffsetFromOrigin();
++}
++
++gfx::Size CallControlsBar::CalculatePreferredSize(
++    const views::SizeBounds& available_size) const {
++  int width = 2 * kCallBarPaddingX;
++  int count = 0;
++  for (const CallActionButton* button :
++       {mic_button_.get(), camera_button_.get(), hang_up_button_.get()}) {
++    if (!button->GetVisible()) {
++      continue;
++    }
++    if (count > 0) {
++      width += kCallBarGap;
++    }
++    width += button->GetPreferredSize().width();
++    ++count;
++  }
++  return count > 0 ? gfx::Size(width, kCallBarHeight) : gfx::Size();
++}
++
++void CallControlsBar::OnPaintBackground(gfx::Canvas* canvas) {
++  const gfx::RectF bounds(GetLocalBounds());
++  if (bounds.IsEmpty()) {
++    return;
++  }
++  const float radius = bounds.height() / 2.f;
++  cc::PaintFlags fill;
++  fill.setAntiAlias(true);
++  fill.setColor(SkColorSetARGB(0xDA, 0x16, 0x16, 0x18));
++  canvas->DrawPath(SkPath::RRect(SkRRect(gfx::RRectF(bounds, radius))), fill);
++
++  gfx::RectF border_rect = bounds;
++  border_rect.Inset(0.5f);
++  cc::PaintFlags stroke;
++  stroke.setAntiAlias(true);
++  stroke.setStyle(cc::PaintFlags::kStroke_Style);
++  stroke.setStrokeWidth(1.f);
++  stroke.setColor(SkColorSetARGB(0x28, 0xFF, 0xFF, 0xFF));
++  canvas->DrawPath(
++      SkPath::RRect(SkRRect(gfx::RRectF(border_rect, radius - 0.5f))), stroke);
++}
++
++void CallControlsBar::LayoutButtons() {
++  int x = kCallBarPaddingX;
++  for (CallActionButton* button :
++       {mic_button_.get(), camera_button_.get(), hang_up_button_.get()}) {
++    if (!button->GetVisible()) {
++      button->SetBounds(0, 0, 0, 0);
++      continue;
++    }
++    const gfx::Size pref = button->GetPreferredSize();
++    button->SetBounds(x, kCallBarPaddingY, pref.width(), pref.height());
++    x += pref.width() + kCallBarGap;
++  }
++  SchedulePaint();
++}
++
++BEGIN_METADATA(CallControlsBar)
++END_METADATA
++
++PlayPauseButton::PlayPauseButton(PressedCallback callback)
++    : views::Button(std::move(callback)),
++      scale_(1.f,
++             base::BindRepeating(&PlayPauseButton::ApplyScale,
++                                 base::Unretained(this))) {
++  views::InkDrop::Get(this)->SetMode(views::InkDropHost::InkDropMode::OFF);
++  views::HighlightPathGenerator::Install(
++      this, std::make_unique<views::RoundRectHighlightPathGenerator>(
++                gfx::Insets(), gfx::RoundedCornersF(kPlayButtonSize / 2.f)));
++  SetPaintToLayer();
++  layer()->SetFillsBoundsOpaquely(false);
++  SetInstallFocusRingOnFocus(true);
++  SetSize(gfx::Size(kPlayButtonSize, kPlayButtonSize));
++  UpdateIconAndText();
++}
++
++PlayPauseButton::~PlayPauseButton() = default;
++
++void PlayPauseButton::SetPlaybackState(
++    content::VideoOverlayWindow::PlaybackState state) {
++  if (playback_state_ == state) {
++    return;
++  }
++  playback_state_ = state;
++  UpdateIconAndText();
++  SchedulePaint();
++}
++
++gfx::Size PlayPauseButton::CalculatePreferredSize(
++    const views::SizeBounds& available_size) const {
++  return gfx::Size(kPlayButtonSize, kPlayButtonSize);
++}
++
++void PlayPauseButton::OnPaintBackground(gfx::Canvas* canvas) {
++  const gfx::RectF bounds(GetLocalBounds());
++  const float radius = bounds.height() / 2.f;
++  const ButtonState state = GetState();
++  cc::PaintFlags fill;
++  fill.setAntiAlias(true);
++  fill.setColor(state == STATE_PRESSED
++                    ? SkColorSetARGB(0xBD, 0x00, 0x00, 0x00)
++                    : state == STATE_HOVERED
++                          ? SkColorSetARGB(0xA6, 0x00, 0x00, 0x00)
++                          : SkColorSetARGB(0x78, 0x00, 0x00, 0x00));
++  canvas->DrawPath(SkPath::RRect(SkRRect(gfx::RRectF(bounds, radius))), fill);
++
++  gfx::RectF border_rect = bounds;
++  border_rect.Inset(0.5f);
++  cc::PaintFlags stroke;
++  stroke.setAntiAlias(true);
++  stroke.setStyle(cc::PaintFlags::kStroke_Style);
++  stroke.setStrokeWidth(1.f);
++  stroke.setColor(SkColorSetARGB(0x22, 0xFF, 0xFF, 0xFF));
++  canvas->DrawPath(
++      SkPath::RRect(SkRRect(gfx::RRectF(border_rect, radius - 0.5f))), stroke);
++}
++
++void PlayPauseButton::PaintButtonContents(gfx::Canvas* canvas) {
++  if (icon_.isNull()) {
++    return;
++  }
++  const gfx::PointF center = gfx::RectF(GetLocalBounds()).CenterPoint();
++  // Optically center the play triangle slightly to the right.
++  const float nudge_x =
++      playback_state_ == content::VideoOverlayWindow::kPaused ? 1.5f : 0.f;
++  canvas->DrawImageInt(
++      icon_,
++      static_cast<int>(std::lround(center.x() - icon_.width() / 2.f + nudge_x)),
++      static_cast<int>(std::lround(center.y() - icon_.height() / 2.f)));
++}
++
++void PlayPauseButton::StateChanged(ButtonState old_state) {
++  views::Button::StateChanged(old_state);
++  SchedulePaint();
++  const ButtonState state = GetState();
++  if (state == STATE_PRESSED) {
++    scale_.EaseTo(kPressedScale, base::Milliseconds(80));
++  } else if (state == STATE_HOVERED) {
++    scale_.SpringTo(kPlayHoverScale);
++  } else {
++    scale_.SpringTo(1.f);
++  }
++}
++
++void PlayPauseButton::OnBoundsChanged(const gfx::Rect& previous_bounds) {
++  views::Button::OnBoundsChanged(previous_bounds);
++  ApplyScale();
++}
++
++ui::Cursor PlayPauseButton::GetCursor(const ui::MouseEvent& event) {
++  return ui::mojom::CursorType::kHand;
++}
++
++void PlayPauseButton::ApplyScale() {
++  if (!layer()) {
++    return;
++  }
++  const gfx::PointF center = gfx::RectF(GetLocalBounds()).CenterPoint();
++  gfx::Transform transform;
++  transform.Translate(center.x(), center.y());
++  transform.Scale(scale_.value(), scale_.value());
++  transform.Translate(-center.x(), -center.y());
++  layer()->SetTransform(transform);
++}
++
++void PlayPauseButton::UpdateIconAndText() {
++  const char* symbol = "arrow.counterclockwise";
++  int text_id = IDS_PICTURE_IN_PICTURE_REPLAY_CONTROL_TEXT;
++  switch (playback_state_) {
++    case content::VideoOverlayWindow::kPlaying:
++      symbol = "pause.fill";
++      text_id = IDS_PICTURE_IN_PICTURE_PAUSE_CONTROL_TEXT;
++      break;
++    case content::VideoOverlayWindow::kPaused:
++      symbol = "play.fill";
++      text_id = IDS_PICTURE_IN_PICTURE_PLAY_CONTROL_TEXT;
++      break;
++    case content::VideoOverlayWindow::kEndOfVideo:
++      symbol = "arrow.counterclockwise";
++      text_id = IDS_PICTURE_IN_PICTURE_REPLAY_CONTROL_TEXT;
++      break;
++  }
++  icon_ = rise_pip::SymbolImage(symbol, kPlaySymbolSize, SK_ColorWHITE);
++  const std::u16string text = l10n_util::GetStringUTF16(text_id);
++  SetTooltipText(text);
++  GetViewAccessibility().SetName(text);
++}
++
++BEGIN_METADATA(PlayPauseButton)
++END_METADATA
++
++}  // namespace rise_video_pip
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm b/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm
+@@ -19,6 +19,10 @@
+ void VideoOverlayWindowNativeWidgetMac::PopulateCreateWindowParams(
+     const views::Widget::InitParams& widget_params,
+     remote_cocoa::mojom::CreateWindowParams* params) {
++  // Match DocumentPipNativeWidgetMac so Video PiP gets macOS's rounded
++  // corners, drop shadow, and resize affordance while drawing its own controls.
+   params->window_class = remote_cocoa::mojom::WindowClass::kFrameless;
+-  params->style_mask = NSWindowStyleMaskFullSizeContentView;
++  params->style_mask = NSWindowStyleMaskFullSizeContentView |
++                       NSWindowStyleMaskTitled | NSWindowStyleMaskResizable;
++  params->window_title_hidden = true;
+ }
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.h b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.h
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+@@ -53,6 +53,16 @@
+ class ToggleCameraButton;
+ class ToggleMuteButton;
+ 
++namespace rise_pip {
++class GlyphButton;
++class SoundButton;
++}  // namespace rise_pip
++
++namespace rise_video_pip {
++class CallControlsBar;
++class PlayPauseButton;
++}  // namespace rise_video_pip
++
+ // The Chrome desktop implementation of VideoOverlayWindow. This will only be
+ // implemented in views, which will support all desktop platforms.
+ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+@@ -80,7 +90,8 @@
+       base::Milliseconds(100);
+ 
+   // The amount of time to display the title and top controls scrim.
+-  static constexpr base::TimeDelta kTitleShowDuration = base::Seconds(5);
++  static constexpr base::TimeDelta kTitleShowDuration =
++      base::Milliseconds(2500);
+ 
+   // VideoOverlayWindow:
+   void Close() override;
+@@ -321,6 +332,9 @@
+   // available.
+   void CloseAndPauseIfAvailable();
+ 
++  // Closes from Rise's UI buttons, capturing a frame first for Rise's exit.
++  void CloseFromUi(bool focus_opener, bool pause_video);
++
+   // Returns the current frame sink id for the surface displayed in the
+   // |video_view_|. If |video_view_| is not currently displaying a surface then
+   // returns nullptr.
+@@ -502,6 +516,12 @@
+   raw_ptr<OverlayWindowLiveCaptionDialog> live_caption_dialog_ = nullptr;
+   raw_ptr<AutoPipSettingOverlayView> overlay_view_ = nullptr;
+   raw_ptr<views::View> title_view_ = nullptr;
++  raw_ptr<rise_pip::SoundButton> rise_sound_button_ = nullptr;
++  raw_ptr<rise_pip::GlyphButton> rise_back_to_tab_button_ = nullptr;
++  raw_ptr<rise_pip::GlyphButton> rise_close_button_ = nullptr;
++  raw_ptr<rise_video_pip::CallControlsBar> rise_call_controls_ = nullptr;
++  raw_ptr<rise_video_pip::PlayPauseButton> rise_play_pause_button_ = nullptr;
++  std::unique_ptr<views::WidgetFadeAnimator> rise_fade_;
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+   // Generates a nine patch layer painted with a highlight border for ChromeOS
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+@@ -27,6 +27,7 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/views/frame/rise_pip_top_bar.h"
+ #include "chrome/browser/ui/views/overlay/back_to_tab_button.h"
+ #include "chrome/browser/ui/views/overlay/back_to_tab_label_button.h"
+ #include "chrome/browser/ui/views/overlay/close_image_button.h"
+@@ -38,6 +39,7 @@
+ #include "chrome/browser/ui/views/overlay/overlay_window_live_caption_dialog.h"
+ #include "chrome/browser/ui/views/overlay/playback_image_button.h"
+ #include "chrome/browser/ui/views/overlay/resize_handle_button.h"
++#include "chrome/browser/ui/views/overlay/rise_video_pip_ui.h"
+ #include "chrome/browser/ui/views/overlay/simple_overlay_window_image_button.h"
+ #include "chrome/browser/ui/views/overlay/skip_ad_label_button.h"
+ #include "chrome/browser/ui/views/overlay/toggle_camera_button.h"
+@@ -119,9 +121,6 @@
+ // The amount of time the seek buttons next to the play button seek.
+ constexpr base::TimeDelta kSeekTime = base::Seconds(10);
+ 
+-// The size of the view containing the favicon.
+-constexpr gfx::Size kFaviconSize(24, 24);
+-
+ // The size of the favicon image itself.
+ constexpr gfx::Size kFaviconIconSize(16, 16);
+ 
+@@ -179,32 +178,6 @@
+   return static_cast<T*>(views->back().get());
+ }
+ 
+-class GradientBackground : public views::Background {
+- public:
+-  GradientBackground(SkColor4f top_color, SkColor4f bottom_color)
+-      : top_color_(top_color), bottom_color_(bottom_color) {}
+-  GradientBackground(const GradientBackground&) = delete;
+-  GradientBackground& operator=(const GradientBackground&) = delete;
+-  ~GradientBackground() override = default;
+-
+-  void Paint(gfx::Canvas* canvas, views::View* view) const override {
+-    gfx::Rect draw_bounds = view->GetContentsBounds();
+-    const SkColor4f colors[2] = {top_color_, bottom_color_};
+-    const SkPoint points[2] = {
+-        gfx::PointToSkPoint(draw_bounds.top_center()),
+-        gfx::PointToSkPoint(draw_bounds.bottom_center())};
+-    cc::PaintFlags flags;
+-    flags.setAntiAlias(true);
+-    flags.setStyle(cc::PaintFlags::kFill_Style);
+-    flags.setShader(cc::PaintShader::MakeLinearGradient(points, colors, nullptr,
+-                                                        2, SkTileMode::kClamp));
+-    canvas->DrawRect(draw_bounds, flags);
+-  }
+-
+-  const SkColor4f top_color_;
+-  const SkColor4f bottom_color_;
+-};
+-
+ }  // namespace
+ 
+ // OverlayWindow implementation of FrameView.
+@@ -240,7 +213,7 @@
+     VideoOverlayWindowViews* window =
+         static_cast<VideoOverlayWindowViews*>(widget_);
+     if (window->ControlsHitTestContainsPoint(point)) {
+-      return window_component;
++      return HTCLIENT;
+     }
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+@@ -805,8 +778,9 @@
+ 
+   // The title and scrim can be hidden if the overlay window is trusted or meets
+   // the user interaction criteria.
+-  const bool can_hide_title_and_scrim =
+-      IsTrustedForMediaPlayback() || meets_user_interaction_;
++  // Rise: always allow the brief initial title reveal to fade out cleanly so
++  // sites without high media engagement don't keep a top bar stuck on video.
++  const bool can_hide_title_and_scrim = true;
+ 
+   // If the controls are becoming visible, and the title and scrim can be
+   // hidden, stop the initial hide timer.
+@@ -1013,22 +987,29 @@
+   if (!AreControlsVisible()) {
+     return false;
+   }
+-  if (GetBackToTabControlsBounds().Contains(point) ||
++  if ((rise_sound_button_ && rise_sound_button_->GetVisible() &&
++       rise_sound_button_->GetMirroredBounds().Contains(point)) ||
++      GetBackToTabControlsBounds().Contains(point) ||
+       GetSkipAdControlsBounds().Contains(point) ||
+       GetCloseControlsBounds().Contains(point) ||
+       GetMinimizeControlsBounds().Contains(point) ||
+-      GetPlayPauseControlsBounds().Contains(point) ||
+-      GetReplay10SecondsButtonBounds().Contains(point) ||
+-      GetForward10SecondsButtonBounds().Contains(point) ||
+-      GetNextTrackControlsBounds().Contains(point) ||
+-      GetPreviousTrackControlsBounds().Contains(point) ||
+-      GetToggleMicrophoneButtonBounds().Contains(point) ||
+-      GetToggleCameraButtonBounds().Contains(point) ||
+-      GetHangUpButtonBounds().Contains(point) ||
+-      GetToggleMuteButtonBounds().Contains(point) ||
+-      GetProgressViewBounds().Contains(point) ||
+-      GetLiveCaptionButtonBounds().Contains(point) ||
+       GetLiveCaptionDialogBounds().Contains(point)) {
++    return true;
++  }
++  if (vc_controls_container_view_->GetVisible() && rise_call_controls_ &&
++      rise_call_controls_->GetVisible() &&
++      rise_call_controls_->GetMirroredBounds().Contains(point)) {
++    return true;
++  }
++  if (playback_controls_container_view_->GetVisible() &&
++      (GetPlayPauseControlsBounds().Contains(point) ||
++       GetReplay10SecondsButtonBounds().Contains(point) ||
++       GetForward10SecondsButtonBounds().Contains(point) ||
++       GetNextTrackControlsBounds().Contains(point) ||
++       GetPreviousTrackControlsBounds().Contains(point) ||
++       GetToggleMuteButtonBounds().Contains(point) ||
++       GetProgressViewBounds().Contains(point) ||
++       GetLiveCaptionButtonBounds().Contains(point))) {
+     return true;
+   }
+   return false;
+@@ -1068,8 +1049,7 @@
+   auto video_view = std::make_unique<views::View>();
+ 
+   auto controls_scrim_view = std::make_unique<views::View>();
+-  controls_scrim_view->SetBackground(
+-      views::CreateSolidBackground(kColorPipWindowScrimFull));
++  controls_scrim_view->SetBackground(rise_video_pip::CreateScrimBackground());
+ 
+   auto controls_container_view = std::make_unique<views::View>();
+   auto title_view = std::make_unique<views::View>();
+@@ -1088,27 +1068,21 @@
+   auto vc_controls_container_view = std::make_unique<views::View>();
+ 
+   auto controls_top_scrim_view = std::make_unique<views::View>();
+-  controls_top_scrim_view->SetBackground(std::make_unique<GradientBackground>(
+-      SkColor4f::FromColor(
+-          GetColorProvider()->GetColor(kColorPipWindowScrimTopGradientStart)),
+-      SkColor4f::FromColor(
+-          GetColorProvider()->GetColor(kColorPipWindowScrimTopGradientEnd))));
++  controls_top_scrim_view->SetBackground(
++      rise_video_pip::CreateTopScrimBackground());
+ 
+   auto controls_bottom_scrim_view = std::make_unique<views::View>();
+-  controls_bottom_scrim_view->SetBackground(
+-      std::make_unique<GradientBackground>(
+-          SkColor4f::FromColor(GetColorProvider()->GetColor(
+-              kColorPipWindowScrimBottomGradientStart)),
+-          SkColor4f::FromColor(GetColorProvider()->GetColor(
+-              kColorPipWindowScrimBottomGradientEnd))));
+ 
+   auto favicon_view = std::make_unique<views::ImageView>();
+-  favicon_view->SetSize(kFaviconSize);
++  favicon_view->SetSize(kFaviconIconSize);
++  favicon_view->SetPaintToLayer();
++  favicon_view->layer()->SetFillsBoundsOpaquely(false);
++  favicon_view->layer()->SetRoundedCornerRadius(gfx::RoundedCornersF(3.f));
+ 
+   auto origin = std::make_unique<views::Label>(
+       std::u16string(), views::style::CONTEXT_LABEL, views::style::STYLE_BODY_4,
+       gfx::DirectionalityMode::DIRECTIONALITY_AS_URL);
+-  origin->SetEnabledColor(ui::kColorSysOnSurface);
++  origin->SetEnabledColor(SkColorSetA(SK_ColorWHITE, 0xE0));
+   origin->SetBackgroundColor(SK_ColorTRANSPARENT);
+   origin->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+   origin->SetElideBehavior(gfx::ELIDE_HEAD);
+@@ -1195,9 +1169,9 @@
+   auto progress_view =
+       std::make_unique<global_media_controls::MediaProgressView>(
+           /*use_squiggly_line=*/false,
+-          /*playing_foreground_color_id=*/ui::kColorSysPrimary,
++          /*playing_foreground_color_id=*/kColorPipWindowForeground,
+           /*playing_background_color_id=*/ui::kColorSysStateDisabled,
+-          /*paused_foreground_color_id=*/ui::kColorSysStateDisabled,
++          /*paused_foreground_color_id=*/kColorPipWindowForeground,
+           /*paused_background_color_id=*/ui::kColorSysStateDisabled,
+           /*focus_ring_color_id=*/ui::kColorSysStateFocusRing,
+           /*drag_state_change_callback=*/
+@@ -1220,16 +1194,17 @@
+   auto timestamp = std::make_unique<views::Label>(std::u16string(),
+                                                   views::style::CONTEXT_LABEL,
+                                                   views::style::STYLE_BODY_4);
+-  timestamp->SetEnabledColor(ui::kColorSysOnSurfaceSubtle);
++  timestamp->SetEnabledColor(SkColorSetA(SK_ColorWHITE, 0xCC));
+   timestamp->SetBackgroundColor(SK_ColorTRANSPARENT);
+   timestamp->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+ 
+   auto live_status = std::make_unique<views::Label>(
+       l10n_util::GetStringUTF16(IDS_PICTURE_IN_PICTURE_LIVE_STATUS_TEXT),
+       views::style::CONTEXT_LABEL, views::style::STYLE_CAPTION_BOLD);
+-  live_status->SetEnabledColor(ui::kColorSysTonalContainer);
+-  live_status->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 4)));
++  live_status->SetEnabledColor(SK_ColorWHITE);
++  live_status->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 5)));
+   live_status->SetBackground(
+-      views::CreateRoundedRectBackground(ui::kColorSysOnTonalContainer, 4));
++      views::CreateRoundedRectBackground(SkColorSetARGB(0xCC, 0xE5, 0x48, 0x4D),
++                                         4));
+   live_status->SetVisible(false);
+ 
+@@ -1280,6 +1255,54 @@
+     toggle_mute_button->SetSize(kActionButtonSize);
+   }
+ 
++  // Rise's top-right buttons (sound, back to tab, close), call controls dock,
++  // and playback play/pause button.
++  auto rise_sound_button = std::make_unique<rise_pip::SoundButton>(
++      rise_pip::ButtonCorners(/*top_left=*/false, /*top_right=*/false),
++      base::BindRepeating([]() -> content::WebContents* { return nullptr; }));
++  rise_sound_button->SetTab(controller_->GetWebContents());
++  auto rise_back_to_tab_button = std::make_unique<rise_pip::GlyphButton>(
++      rise_pip::GlyphButton::Glyph::kArrows,
++      rise_pip::ButtonCorners(/*top_left=*/false, /*top_right=*/false),
++      l10n_util::GetStringUTF16(
++          IDS_PICTURE_IN_PICTURE_BACK_TO_TAB_CONTROL_TEXT),
++      base::BindRepeating(
++          [](VideoOverlayWindowViews* overlay) {
++            overlay->CloseFromUi(/*focus_opener=*/true, /*pause_video=*/false);
++          },
++          base::Unretained(this)));
++  auto rise_close_button = std::make_unique<rise_pip::GlyphButton>(
++      rise_pip::GlyphButton::Glyph::kCross,
++      rise_pip::ButtonCorners(/*top_left=*/false, /*top_right=*/true),
++      l10n_util::GetStringUTF16(IDS_PICTURE_IN_PICTURE_CLOSE_CONTROL_TEXT),
++      base::BindRepeating(
++          [](VideoOverlayWindowViews* overlay, const ui::Event& event) {
++            const bool pause_video =
++                overlay->show_play_pause_button_ && !event.IsShiftDown();
++            overlay->CloseFromUi(/*focus_opener=*/false, pause_video);
++          },
++          base::Unretained(this)));
++  auto rise_call_controls = std::make_unique<rise_video_pip::CallControlsBar>(
++      base::BindRepeating(
++          [](VideoOverlayWindowViews* overlay) {
++            overlay->controller_->ToggleMicrophone();
++          },
++          base::Unretained(this)),
++      base::BindRepeating(
++          [](VideoOverlayWindowViews* overlay) {
++            overlay->controller_->ToggleCamera();
++          },
++          base::Unretained(this)),
++      base::BindRepeating(
++          [](VideoOverlayWindowViews* overlay) {
++            overlay->controller_->HangUp();
++          },
++          base::Unretained(this)));
++  auto rise_play_pause_button =
++      std::make_unique<rise_video_pip::PlayPauseButton>(base::BindRepeating(
++          [](VideoOverlayWindowViews* overlay) { overlay->TogglePlayPause(); },
++          base::Unretained(this)));
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   auto resize_handle_view =
+       std::make_unique<ResizeHandleButton>(views::Button::PressedCallback());
+@@ -1360,10 +1383,19 @@
+   close_controls_view_ =
+       controls_container_view_->AddChildView(std::move(close_controls_view));
+ 
++  rise_sound_button_ =
++      controls_container_view_->AddChildView(std::move(rise_sound_button));
++  rise_back_to_tab_button_ = controls_container_view_->AddChildView(
++      std::move(rise_back_to_tab_button));
++  rise_close_button_ =
++      controls_container_view_->AddChildView(std::move(rise_close_button));
++
+   replay_10_seconds_button_ = playback_controls_container_view_->AddChildView(
+       std::move(replay_10_seconds_button));
+   play_pause_controls_view_ = playback_controls_container_view_->AddChildView(
+       std::move(play_pause_controls_view));
++  rise_play_pause_button_ = playback_controls_container_view_->AddChildView(
++      std::move(rise_play_pause_button));
+   forward_10_seconds_button_ = playback_controls_container_view_->AddChildView(
+       std::move(forward_10_seconds_button));
+ 
+@@ -1392,12 +1424,22 @@
+   hang_up_button_ =
+       vc_controls_container_view_->AddChildView(std::move(hang_up_button));
+   toggle_microphone_button_ = vc_controls_container_view_->AddChildView(
+       std::move(toggle_microphone_button));
++  rise_call_controls_ = vc_controls_container_view_->AddChildView(
++      std::move(rise_call_controls));
+ 
+   if (toggle_mute_button) {
+     toggle_mute_button_ = playback_controls_container_view_->AddChildView(
+         std::move(toggle_mute_button));
++    toggle_mute_button_->SetVisible(false);
+   }
++  minimize_button_->SetVisible(false);
++  back_to_tab_button_->SetVisible(false);
++  close_controls_view_->SetVisible(false);
++  play_pause_controls_view_->SetVisible(false);
++  hang_up_button_->SetVisible(false);
++  toggle_camera_button_->SetVisible(false);
++  toggle_microphone_button_->SetVisible(false);
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+   resize_handle_view_ =
+@@ -1497,16 +1539,12 @@
+   UpdateResizeHandleBounds(quadrant);
+ #endif
+ 
+-  constexpr int kTopControlsHeight = 34;
++  constexpr int kTopControlsHeight = rise_pip::kTopBarHeight;
+   constexpr int kBottomControlsHeight = 64;
+-  constexpr int kTopScrimHeight = 160;
+-  constexpr int kBottomScrimHeight = 160;
+-  constexpr int kFaviconLeftMargin = 8;
+-  constexpr int kFaviconTopMargin = 5;
+-  constexpr int kFaviconRightMargin = 4;
+-  constexpr int kOriginTopMargin = 5;
+-  constexpr int kOriginHeight = 24;
+-  constexpr int kOriginRightMargin = 80;
++  constexpr int kFaviconLeftMargin = 10;
++  constexpr int kFaviconRightMargin = 6;
++  constexpr int kOriginHeight = 20;
++  constexpr int kTopButtonGap = 2;
+   constexpr int kProgressBarHeight = 26;
+   constexpr int kCenterControlMargin = 16;
+   constexpr int kBottomControlsHorizontalMargin = 12;
+@@ -1539,42 +1577,46 @@
+       top_controls_bounds.bottom_left(),
+       {bounds.width(), bounds.height() - (2 * top_controls_bounds.height())});
+ 
+-  // TODO(crbug.com/433972713): Set to default behavior once fix is confirmed.
+-  if (base::FeatureList::IsEnabled(
+-          media::kVideoPipDisplaySmoothnessOptimization)) {
+-    title_view_->SetBoundsRect(
+-        {top_controls_bounds.x(), top_controls_bounds.y(),
+-         top_controls_bounds.width() - kOriginRightMargin,
+-         kFaviconTopMargin + kFaviconSize.height()});
+-  } else {
+-    title_view_->SetSize(bounds.size());
+-  }
++  const int button_y = rise_pip::kEdgeInset;
++  const int close_x =
++      bounds.width() - rise_pip::kEdgeInset - rise_pip::kButtonSize;
++  const int back_x = close_x - kTopButtonGap - rise_pip::kButtonSize;
++  const int sound_x = back_x - kTopButtonGap - rise_pip::kButtonSize;
++  rise_close_button_->SetBounds(close_x, button_y, rise_pip::kButtonSize,
++                                rise_pip::kButtonSize);
++  rise_back_to_tab_button_->SetBounds(back_x, button_y, rise_pip::kButtonSize,
++                                      rise_pip::kButtonSize);
++  rise_sound_button_->SetBounds(sound_x, button_y, rise_pip::kButtonSize,
++                                rise_pip::kButtonSize);
++
++  minimize_button_->SetBounds(0, 0, 0, 0);
++  back_to_tab_button_->SetBounds(0, 0, 0, 0);
++  close_controls_view_->SetBounds(0, 0, 0, 0);
++
++  const int title_max_x = std::max(0, sound_x - 4);
++  title_view_->SetBoundsRect({top_controls_bounds.x(), top_controls_bounds.y(),
++                              title_max_x, kTopControlsHeight});
+ 
+   playback_controls_container_view_->SetSize(bounds.size());
+   vc_controls_container_view_->SetSize(bounds.size());
+   controls_top_scrim_view_->SetBoundsRect(
+       {top_controls_bounds.x(), top_controls_bounds.y(),
+-       top_controls_bounds.width(), kTopScrimHeight});
+-  controls_bottom_scrim_view_->SetBoundsRect(
+-      {bottom_controls_bounds.x(),
+-       bottom_controls_bounds.y() + bottom_controls_bounds.height() -
+-           kBottomScrimHeight,
+-       bottom_controls_bounds.width(), kBottomScrimHeight});
++       top_controls_bounds.width(), rise_video_pip::kTopScrimHeight});
++  controls_bottom_scrim_view_->SetBoundsRect(gfx::Rect());
+ 
+-  gfx::Rect favicon_view_bounds({top_controls_bounds.x() + kFaviconLeftMargin,
+-                                 top_controls_bounds.y() + kFaviconTopMargin},
+-                                kFaviconSize);
+-  favicon_view_->SetPosition(favicon_view_bounds.origin());
++  const int favicon_y =
++      top_controls_bounds.y() +
++      (kTopControlsHeight - kFaviconIconSize.height()) / 2;
++  gfx::Rect favicon_view_bounds(
++      {top_controls_bounds.x() + kFaviconLeftMargin, favicon_y},
++      kFaviconIconSize);
++  favicon_view_->SetBoundsRect(favicon_view_bounds);
+ 
+-  gfx::Point origin_position(favicon_view_bounds.right() + kFaviconRightMargin,
+-                             kOriginTopMargin);
+-  origin_->SetPosition(origin_position);
+-  origin_->SetSize(
+-      {top_controls_bounds.width() - origin_position.x() - kOriginRightMargin,
+-       kOriginHeight});
+-
+-  minimize_button_->SetPosition(GetBounds().size());
+-  back_to_tab_button_->SetPosition(GetBounds().size());
++  const int origin_x = favicon_view_bounds.right() + kFaviconRightMargin;
++  const int origin_y =
++      top_controls_bounds.y() + (kTopControlsHeight - kOriginHeight) / 2;
++  origin_->SetBounds(origin_x, origin_y,
++                     std::max(0, title_max_x - origin_x - 4), kOriginHeight);
+ 
+   const bool showing_vc_controls = show_toggle_camera_button_ ||
+                                    show_toggle_microphone_button_ ||
+@@ -1600,21 +1642,34 @@
+ 
+   // If any VC control is visible, then we will hide the playback controls
+   // and just show VC controls.
+-  hang_up_button_->SetVisible(show_hang_up_button_);
+-  toggle_camera_button_->SetVisible(show_toggle_camera_button_);
+-  toggle_microphone_button_->SetVisible(show_toggle_microphone_button_);
++  hang_up_button_->SetBounds(0, 0, 0, 0);
++  toggle_camera_button_->SetBounds(0, 0, 0, 0);
++  toggle_microphone_button_->SetBounds(0, 0, 0, 0);
+   if (showing_vc_controls) {
+-    hang_up_button_->SetPosition(center_control_position);
+-    toggle_camera_button_->SetPosition(center_left_control_position);
+-    toggle_microphone_button_->SetPosition(center_right_control_position);
++    rise_call_controls_->SetButtonVisibility(show_toggle_microphone_button_,
++                                             show_toggle_camera_button_,
++                                             show_hang_up_button_);
++    const gfx::Size pill_size = rise_call_controls_->GetPreferredSize();
++    rise_call_controls_->SetBounds(
++        (bounds.width() - pill_size.width()) / 2,
++        std::max(kTopControlsHeight + 4,
++                 bounds.height() - pill_size.height() -
++                     rise_video_pip::kCallBarBottomMargin),
++        pill_size.width(), pill_size.height());
++    rise_call_controls_->SetVisible(true);
+     vc_controls_container_view_->SetVisible(true);
+     playback_controls_container_view_->SetVisible(false);
+     return;
+   }
++  rise_call_controls_->SetVisible(false);
++  rise_call_controls_->SetBounds(0, 0, 0, 0);
+   playback_controls_container_view_->SetVisible(show_playback_controls_);
+   vc_controls_container_view_->SetVisible(false);
+ 
+-  play_pause_controls_view_->SetPosition(center_control_position);
++  play_pause_controls_view_->SetBounds(0, 0, 0, 0);
++  rise_play_pause_button_->SetBounds(center_control_position.x(),
++                                     center_control_position.y(),
++                                     kCenterButtonSize, kCenterButtonSize);
+   replay_10_seconds_button_->SetPosition(center_left_control_position);
+   forward_10_seconds_button_->SetPosition(center_right_control_position);
+ 
+@@ -1683,12 +1738,6 @@
+ 
+   live_caption_button_->SetPosition(live_caption_button_bounds.origin());
+ 
+-  if (toggle_mute_button_) {
+-    toggle_mute_button_->SetPosition(
+-        {live_caption_button_bounds.x() - kActionButtonSize.width() - 4,
+-         live_caption_button_bounds.y()});
+-  }
+-
+   live_caption_dialog_->SetPosition(
+       {live_caption_button_bounds.right() - live_caption_dialog_->width(),
+        live_caption_button_bounds.y() - live_caption_dialog_->height()});
+@@ -1698,8 +1747,9 @@
+   const bool is_dragging_progress_bar =
+       progress_view_drag_state_ ==
+       global_media_controls::DragState::kDragStarted;
+-  play_pause_controls_view_->SetVisible(show_play_pause_button_ &&
+-                                        !is_dragging_progress_bar);
++  play_pause_controls_view_->SetVisible(false);
++  rise_play_pause_button_->SetVisible(show_play_pause_button_ &&
++                                      !is_dragging_progress_bar);
+   replay_10_seconds_button_->SetVisible(!is_dragging_progress_bar && !is_live_);
+   forward_10_seconds_button_->SetVisible(!is_dragging_progress_bar &&
+                                          !is_live_);
+@@ -1725,6 +1775,10 @@
+   if (fade_animator_) {
+     fade_animator_->CancelAndReset();
+   }
++  if (rise_fade_) {
++    rise_fade_->CancelFadeIn();
++    rise_fade_.reset();
++  }
+   PictureInPictureWindowManager::GetInstance()->OnPictureInPictureWindowHidden(
+       this);
+ }
+@@ -1733,7 +1787,21 @@
+ // Fade in animation is disabled for Document and Video Picture-in-Picture on
+ // Windows. On Windows, resizable windows can not be translucent. See
+ // crbug.com/425711450.
+-#if BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_MAC)
++  if (IsVisible()) {
++    SetOpacity(1.0f);
++  } else {
++    SetOpacity(0.01f);
++    rise_pip::AnnounceShowing(GetNativeWindow());
++    rise_fade_ = std::make_unique<views::WidgetFadeAnimator>(this);
++    rise_fade_->set_fade_in_duration(
++        base::Milliseconds(rise_pip::kFadeInDurationMs));
++    rise_fade_->set_tween_type(gfx::Tween::EASE_IN_OUT);
++    rise_fade_->set_show_type(
++        views::WidgetFadeAnimator::WidgetShowType::kShowInactive);
++    rise_fade_->FadeIn();
++  }
++#elif BUILDFLAG(IS_WIN)
+   views::Widget::ShowInactive();
+ #else
+   if (!fade_animator_) {
+@@ -1786,6 +1854,9 @@
+   if (toggle_mute_button_) {
+     toggle_mute_button_->SetMutedState(controller_->GetMuteStatus());
+   }
++  if (rise_sound_button_) {
++    rise_sound_button_->SetTab(controller_->GetWebContents());
++  }
+ 
+   // If this is not the first time the window is shown, this will be a no-op.
+   has_been_shown_ = true;
+@@ -1807,6 +1878,10 @@
+   if (fade_animator_) {
+     fade_animator_->CancelAndReset();
+   }
++  if (rise_fade_) {
++    rise_fade_->CancelFadeIn();
++    rise_fade_.reset();
++  }
+   MaybeUnregisterFrameSinkHierarchy();
+   PictureInPictureWindowManager::GetInstance()->OnPictureInPictureWindowHidden(
+       this);
+@@ -1844,6 +1919,9 @@
+ void VideoOverlayWindowViews::SetPlaybackState(PlaybackState playback_state) {
+   playback_state_for_testing_ = playback_state;
+   play_pause_controls_view_->SetPlaybackState(playback_state);
++  if (rise_play_pause_button_) {
++    rise_play_pause_button_->SetPlaybackState(playback_state);
++  }
+ }
+ 
+ void VideoOverlayWindowViews::SetPlayPauseButtonVisibility(bool is_visible) {
+@@ -1904,10 +1982,16 @@
+ 
+ void VideoOverlayWindowViews::SetMicrophoneMuted(bool muted) {
+   toggle_microphone_button_->SetMutedState(muted);
++  if (rise_call_controls_) {
++    rise_call_controls_->SetMicrophoneMuted(muted);
++  }
+ }
+ 
+ void VideoOverlayWindowViews::SetCameraState(bool turned_on) {
+   toggle_camera_button_->SetCameraState(turned_on);
++  if (rise_call_controls_) {
++    rise_call_controls_->SetCameraTurnedOn(turned_on);
++  }
+ }
+ 
+ void VideoOverlayWindowViews::SetMediaMuted(bool muted) {
+@@ -2059,7 +2143,10 @@
+ }
+ 
+ gfx::Rect VideoOverlayWindowViews::GetBackToTabControlsBounds() {
+-  return back_to_tab_button_->GetMirroredBounds();
++  if (rise_back_to_tab_button_ && rise_back_to_tab_button_->GetVisible()) {
++    return rise_back_to_tab_button_->GetMirroredBounds();
++  }
++  return gfx::Rect();
+ }
+ 
+ gfx::Rect VideoOverlayWindowViews::GetSkipAdControlsBounds() {
+@@ -2068,11 +2155,14 @@
+ }
+ 
+ gfx::Rect VideoOverlayWindowViews::GetCloseControlsBounds() {
+-  return close_controls_view_->GetMirroredBounds();
++  if (rise_close_button_ && rise_close_button_->GetVisible()) {
++    return rise_close_button_->GetMirroredBounds();
++  }
++  return gfx::Rect();
+ }
+ 
+ gfx::Rect VideoOverlayWindowViews::GetMinimizeControlsBounds() {
+-  return minimize_button_->GetMirroredBounds();
++  return gfx::Rect();
+ }
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+@@ -2082,7 +2172,11 @@
+ #endif
+ 
+ gfx::Rect VideoOverlayWindowViews::GetPlayPauseControlsBounds() {
+-  return play_pause_controls_view_->GetMirroredBounds();
++  if (playback_controls_container_view_->GetVisible() &&
++      rise_play_pause_button_ && rise_play_pause_button_->GetVisible()) {
++    return rise_play_pause_button_->GetMirroredBounds();
++  }
++  return gfx::Rect();
+ }
+ 
+ gfx::Rect VideoOverlayWindowViews::GetReplay10SecondsButtonBounds() {
+@@ -2102,15 +2196,24 @@
+ }
+ 
+ gfx::Rect VideoOverlayWindowViews::GetToggleMicrophoneButtonBounds() {
+-  return toggle_microphone_button_->GetMirroredBounds();
++  if (vc_controls_container_view_->GetVisible() && rise_call_controls_) {
++    return rise_call_controls_->GetMicrophoneButtonBoundsInParent();
++  }
++  return gfx::Rect();
+ }
+ 
+ gfx::Rect VideoOverlayWindowViews::GetToggleCameraButtonBounds() {
+-  return toggle_camera_button_->GetMirroredBounds();
++  if (vc_controls_container_view_->GetVisible() && rise_call_controls_) {
++    return rise_call_controls_->GetCameraButtonBoundsInParent();
++  }
++  return gfx::Rect();
+ }
+ 
+ gfx::Rect VideoOverlayWindowViews::GetHangUpButtonBounds() {
+-  return hang_up_button_->GetMirroredBounds();
++  if (vc_controls_container_view_->GetVisible() && rise_call_controls_) {
++    return rise_call_controls_->GetHangUpButtonBoundsInParent();
++  }
++  return gfx::Rect();
+ }
+ 
+ gfx::Rect VideoOverlayWindowViews::GetProgressViewBounds() {
+@@ -2129,10 +2232,7 @@
+ }
+ 
+ gfx::Rect VideoOverlayWindowViews::GetToggleMuteButtonBounds() {
+-  if (!toggle_mute_button_) {
+-    return gfx::Rect();
+-  }
+-  return toggle_mute_button_->GetMirroredBounds();
++  return gfx::Rect();
+ }
+ 
+ bool VideoOverlayWindowViews::HasHighMediaEngagement(
+@@ -2187,7 +2287,11 @@
+   // TogglePlayPause() since the IPC message may not have been propagated
+   // the media player yet.
+   bool is_active = controller_->TogglePlayPause();
+-  play_pause_controls_view_->SetPlaybackState(is_active ? kPlaying : kPaused);
++  const PlaybackState next = is_active ? kPlaying : kPaused;
++  play_pause_controls_view_->SetPlaybackState(next);
++  if (rise_play_pause_button_) {
++    rise_play_pause_button_->SetPlaybackState(next);
++  }
+ }
+ 
+ void VideoOverlayWindowViews::Replay10Seconds() {
+@@ -2203,10 +2307,34 @@
+ void VideoOverlayWindowViews::CloseAndPauseIfAvailable() {
+   // Only pause the video if play/pause is available.
+   const bool should_pause_video = !!show_play_pause_button_;
+-  PictureInPictureWindowManager::GetInstance()->ExitPictureInPictureViaWindowUi(
+-      should_pause_video
+-          ? PictureInPictureWindowManager::UiBehavior::kCloseWindowAndPauseVideo
+-          : PictureInPictureWindowManager::UiBehavior::kCloseWindowOnly);
++  CloseFromUi(/*focus_opener=*/false, should_pause_video);
++}
++
++void VideoOverlayWindowViews::CloseFromUi(bool focus_opener, bool pause_video) {
++  const auto behavior =
++      focus_opener
++          ? PictureInPictureWindowManager::UiBehavior::
++                kCloseWindowAndFocusOpener
++          : pause_video
++                ? PictureInPictureWindowManager::UiBehavior::
++                      kCloseWindowAndPauseVideo
++                : PictureInPictureWindowManager::UiBehavior::kCloseWindowOnly;
++#if BUILDFLAG(IS_MAC)
++  rise_pip::CloseWithPicture(
++      this,
++      base::BindOnce(
++          [](base::WeakPtr<VideoOverlayWindowViews> overlay,
++             PictureInPictureWindowManager::UiBehavior ui_behavior) {
++            if (overlay) {
++              PictureInPictureWindowManager::GetInstance()
++                  ->ExitPictureInPictureViaWindowUi(ui_behavior);
++            }
++          },
++          weak_factory_.GetWeakPtr(), behavior));
++#else
++  PictureInPictureWindowManager::GetInstance()->ExitPictureInPictureViaWindowUi(
++      behavior);
++#endif
+ }
+ 
+ PlaybackImageButton*
+@@ -2427,18 +2555,25 @@
+       minimize_button_.get(),
+       back_to_tab_button_.get(),
+       close_controls_view_.get(),
++      rise_sound_button_.get(),
++      rise_back_to_tab_button_.get(),
++      rise_close_button_.get(),
+       replay_10_seconds_button_.get(),
+       play_pause_controls_view_.get(),
++      rise_play_pause_button_.get(),
+       forward_10_seconds_button_.get(),
+       previous_track_controls_view_.get(),
+       progress_view_.get(),
+       next_track_controls_view_.get(),
+       toggle_camera_button_.get(),
+       toggle_microphone_button_.get(),
+       hang_up_button_.get()};
+   for (auto* control : controls_to_be_disabled_when_live_caption_is_open) {
+     control->SetEnabled(!wanted_visibility);
+   }
++  if (rise_call_controls_) {
++    rise_call_controls_->SetButtonsEnabled(!wanted_visibility);
++  }
+   // Handled separately since it's disabled by default and may not exist in some
+   // configurations.
+   if (toggle_mute_button_) {

@@ -10,7 +10,14 @@ enum GmailCategory: String, CaseIterable {
         }
     }
     private var inboxQuery: String { self == .all ? "in:inbox" : "in:inbox category:\(rawValue)" }
-    var previewRoute: String { self == .allMail ? route : "search/\(inboxQuery)" }
+    /// Primary uses `#inbox` directly so Workspace accounts without Inbox Category tabs still show
+    /// their inbox instead of an empty `category:primary` search.
+    var previewRoute: String {
+        switch self {
+        case .primary, .allMail: route
+        default: "search/\(inboxQuery)"
+        }
+    }
     /// Gmail's own view of the category: an inbox tab where it has one, else its search.
     var route: String {
         switch self {
@@ -247,29 +254,44 @@ extension MailInbox where Reader == GmailPageReader {
         if companion == nil { companion = Self.makeCompanion(in: host, like: source) }
     }
     /// Runs one of the scripts below, in Rise's own world.
-    private func run(_ script: String, in web: WebPage) async throws -> Any? {
-        try await web.evaluate("return " + script, arguments: [:], in: nil, world: .named(Self.world))
+    private func run(_ script: String, arguments: [String: Any] = [:], in web: WebPage) async throws -> Any? {
+        try await web.evaluate("return " + script, arguments: arguments, in: nil, world: .named(Self.world))
     }
     static let world = "Rise.Gmail"
     func load(_ request: Request, _ page: Int) async throws -> GmailPage {
         guard let web = companion else { throw Failure.unavailable }
         let previous = firstID
+        var staleToken = ""
         if self.request == request, self.page == page-1, page > 1 {
+            staleToken = UUID().uuidString
+            _ = try? await web.evaluate(Self.markStale, arguments: ["token": staleToken], in: nil, world: .named(Self.world))
             let advanced = try await run(Self.nextPage, in: web) as? Bool ?? false
             if !advanced { throw Failure.unavailable }
         } else {
-            self.request = request; self.page = 0; firstID = nil
             let url = request.account.previewURL(category: request.category, page: page)
+            let sameRoute = Self.route(web.url) == Self.route(url)
+            self.request = request; self.page = 0; firstID = nil
             // Gmail rewrites the address's encoding. The same route would only scroll to its
             // fragment, so refreshing it needs a real reload.
-            if Self.route(web.url) == Self.route(url) { web.reload() } else { web.load(url) }
+            if sameRoute {
+                web.reload()
+            } else {
+                // Switching categories on the same Gmail page only changes the fragment, leaving
+                // the previous category's visible rows or empty notice on screen briefly after
+                // location.hash updates. Mark them stale so snapshot waits for the new view.
+                if GmailAccount(url: web.url) == request.account {
+                    staleToken = UUID().uuidString
+                    _ = try? await web.evaluate(Self.markStale, arguments: ["token": staleToken], in: nil, world: .named(Self.world))
+                }
+                web.load(url)
+            }
         }
         let deadline = Date().addingTimeInterval(25)
         while Date() < deadline {
             try Task.checkCancellation()
             if let url = web.url, url.host == "accounts.google.com" { throw Failure.signedOut }
             if !web.isLoading, GmailAccount(url: web.url) == request.account,
-               let value = try? await run(Self.snapshot, in: web),
+               let value = try? await run(Self.snapshot, arguments: ["stale": staleToken], in: web),
                let raw = value as? [String: Any], raw["ready"] as? Bool == true,
                raw["list"] as? String == request.category.previewRoute, page > 1 || raw["page"] as? Int == 1,
                let result = try? Self.decodePage(raw),
@@ -315,13 +337,21 @@ extension MailInbox where Reader == GmailPageReader {
         })();
         """
     }
-    // .amJ is Gmail's Older arrow, independent of the interface language.
+    // .amJ is Gmail's Older arrow, independent of the interface language. Gmail keeps hidden
+    // toolbars from earlier views in the DOM, and its Closure buttons act on mousedown/mouseup.
     static let nextPage = """
     (() => {
-      const button = document.querySelector('.amJ')?.closest('[role="button"]');
+      const button = [...document.querySelectorAll('.amJ')].find(e => e.getClientRects().length)?.closest('[role="button"]');
       if (!button || button.getAttribute('aria-disabled') === 'true' || button.classList.contains('T-I-JE')) return false;
-      button.click(); return true;
+      for (const type of ['mousedown', 'mouseup', 'click'])
+        button.dispatchEvent(new MouseEvent(type, {bubbles: true, cancelable: true, view: window, button: 0}));
+      return true;
     })();
+    """
+    static let markStale = """
+    for (const el of document.querySelectorAll('tr.zA, .ae4 .TC')) {
+      if (el.getClientRects().length) el.dataset.riseStale = token;
+    }
     """
     static let snapshot = #"""
     (() => {
@@ -332,7 +362,9 @@ extension MailInbox where Reader == GmailPageReader {
         copy.querySelectorAll('img, svg, script, style, .Zt, [aria-hidden="true"]').forEach(e => e.remove());
         return clean(copy.textContent);
       };
-      const rows = [...document.querySelectorAll('tr.zA')].filter(row => row.getClientRects().length);
+      const staleToken = typeof stale === 'string' ? stale : '';
+      const fresh = el => !staleToken || el.dataset.riseStale !== staleToken;
+      const rows = [...document.querySelectorAll('tr.zA')].filter(row => row.getClientRects().length && fresh(row));
       const emails = rows.map(row => {
         const thread = row.querySelector('[data-legacy-thread-id]');
         const id = thread?.getAttribute('data-legacy-thread-id') || '';
@@ -341,9 +373,9 @@ extension MailInbox where Reader == GmailPageReader {
         return {id, sender, subject: plain(row.querySelector('.bog')) || '(No subject)', preview: plain(row.querySelector('.y2')),
                 unread: row.classList.contains('zE')};
       }).filter(email => /^[0-9a-f]+$/i.test(email.id));
-      const next = document.querySelector('.amJ')?.closest('[role="button"]');
+      const next = [...document.querySelectorAll('.amJ')].find(e => e.getClientRects().length)?.closest('[role="button"]');
       const hasMore = !!next && next.getAttribute('aria-disabled') !== 'true' && !next.classList.contains('T-I-JE');
-      const empty = [...document.querySelectorAll('.ae4 .TC')].some(e => e.getClientRects().length && clean(e.textContent));
+      const empty = [...document.querySelectorAll('.ae4 .TC')].some(e => e.getClientRects().length && fresh(e) && clean(e.textContent));
       const route = decodeURIComponent(location.hash.slice(1)).replace(/\+/g, ' ');
       const list = route.replace(/\/p\d+$/, '');
       const page = Number(route.match(/\/p(\d+)$/)?.[1] || 1);

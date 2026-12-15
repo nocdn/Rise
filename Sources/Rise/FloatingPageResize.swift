@@ -1,7 +1,7 @@
 import AppKit
 
-/// Resizes Chromium's Document Picture-in-Picture window through its native
-/// frame, so the page gets the new viewport and its usual edge resize stays free.
+/// Resizes Chromium's Picture-in-Picture windows (Document PiP and Video PiP) through
+/// their native frame, keeping their usual edge resize free.
 @MainActor final class FloatingPageResize {
     static let shared = FloatingPageResize()
     private let openingSizes = NSMapTable<NSWindow, NSValue>.weakToStrongObjects()
@@ -47,7 +47,7 @@ import AppKit
 
     private func canResize(_ window: NSWindow) -> Bool {
         window.isVisible && window.contentView?.inLiveResize != true && window.styleMask.contains(.resizable) && !window.styleMask.contains(.fullScreen)
-            && FloatingPageGestures.isFloatingPage(window) && FloatingPageTuck.shared.veil(of: window) == nil
+            && FloatingPageGestures.isFloatingWindow(window) && FloatingPageTuck.shared.veil(of: window) == nil
     }
 
     private func routePinch(_ event: NSEvent) -> Bool {

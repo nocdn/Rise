@@ -56,7 +56,7 @@ typealias GoogleChatInbox = MailInbox<GoogleChatPageReader>
     }
     private struct Snapshot: Decodable { let ready: Bool; let emails: [ChatConversation]; let rows: Int }
     /// How many DMs the first page gathers, scrolling past spaces, and how far a page scrolls.
-    static let firstPage = 10, maximumScrolls = 4
+    static let firstPage = 10, maximumScrolls = 6
     private(set) var companion: WebPage?
     private var request: Request?
     init() {}
@@ -109,27 +109,33 @@ typealias GoogleChatInbox = MailInbox<GoogleChatPageReader>
     }
     func tearDown() { Self.close(companion); companion = nil; request = nil }
 
-    /// Home's list: the rows that say whether they're read, which the sidebar's don't.
-    static let homeList = "document.querySelector('[role=list] > [role=listitem][data-is-unread]')?.parentElement"
+    /// Home's rows across all of its sections (such as Today and Earlier): only Home's rows carry
+    /// `data-is-unread`, which the sidebar's lists do not.
+    static let homeRowSelector = "[role=list] > [role=listitem][data-is-unread][data-group-id]"
     static let scroll = """
     (() => {
-      let box = \(homeList);
+      const first = document.querySelector('\(homeRowSelector)');
+      let box = first?.parentElement;
       while (box && box.scrollHeight <= box.clientHeight+2) box = box.parentElement;
       if (!box) return false;
-      box.scrollTop = box.scrollHeight; return true;
+      box.scrollTop = box.scrollHeight;
+      box.dispatchEvent(new Event('scroll', {bubbles: true}));
+      return true;
     })();
     """
     /// Opens a conversation in the tab's own Chat as a click on its Home row does: beside Home,
     /// with Home staying. 'away' until Home shows; 'more' while it scrolls for an older row.
     static let open = """
-    const list = \(homeList);
-    if (!list) return 'away';
-    const row = [...list.querySelectorAll(':scope > [role=listitem]')].find(e => e.getAttribute('data-group-id') === id);
+    const rows = [...document.querySelectorAll('\(homeRowSelector)')];
+    if (!rows.length) return 'away';
+    const row = rows.find(e => e.getAttribute('data-group-id') === id);
     if (!row) {
-      let box = list;
+      let box = rows[0].parentElement;
       while (box && box.scrollHeight <= box.clientHeight+2) box = box.parentElement;
       if (!box || box.scrollTop+box.clientHeight >= box.scrollHeight-2) return 'missing';
-      box.scrollTop = box.scrollHeight; return 'more';
+      box.scrollTop = box.scrollHeight;
+      box.dispatchEvent(new Event('scroll', {bubbles: true}));
+      return 'more';
     }
     row.scrollIntoView({block: 'nearest'});
     const target = row.querySelector('[jsname=LNl4xb]') || row.firstElementChild || row;
@@ -138,7 +144,8 @@ typealias GoogleChatInbox = MailInbox<GoogleChatPageReader>
     return 'opened';
     """
     /// People's DMs, apps aside, and the unnamed group conversations the sidebar files with them;
-    /// meetings' chats and spaces are left out, unless `everything`. Home repeats a space for each of its threads.
+    /// meetings' chats and spaces are left out, unless `everything`. Home repeats a space for each
+    /// of its threads, and splits rows across sections (Today, Earlier) that are all read in order.
     static let snapshot = #"""
     (() => {
       const clean = text => (text || '').replace(/[\u034f\u200b-\u200f\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim();
@@ -148,12 +155,16 @@ typealias GoogleChatInbox = MailInbox<GoogleChatPageReader>
         copy.querySelectorAll('img').forEach(img => img.replaceWith(img.getAttribute('alt') || img.getAttribute('aria-label') || img.dataset.emoji || ''));
         return clean(copy.textContent);
       };
-      const list = \#(homeList);
-      if (!list) return {ready: false, emails: [], rows: 0};
-      const rows = [...list.querySelectorAll(':scope > [role=listitem][data-group-id]')];
-      const person = [...document.querySelectorAll('[role=listitem][data-group-id^="dm/"]')].find(e => !list.contains(e));
-      const section = person?.closest('[role=list]') || person?.parentElement;
-      const filed = new Set([...(section?.querySelectorAll('[data-group-id]') || [])].map(e => e.getAttribute('data-group-id')));
+      const rows = [...document.querySelectorAll('\#(homeRowSelector)')];
+      if (!rows.length) return {ready: false, emails: [], rows: 0};
+      const homeLists = new Set(rows.map(r => r.parentElement));
+      const sidebarLists = [...document.querySelectorAll('[role=list]')].filter(l => !homeLists.has(l));
+      const dmGroup = document.querySelector('[role=group][aria-label="List of Direct Messages"]');
+      const dmList = dmGroup?.querySelector('[role=list]')
+        || sidebarLists
+             .filter(l => l.querySelector('[role=listitem][data-group-id^="dm/"]'))
+             .sort((a, b) => b.querySelectorAll('[data-group-id^="dm/"]').length - a.querySelectorAll('[data-group-id^="dm/"]').length)[0];
+      const filed = new Set([...(dmList?.querySelectorAll('[data-group-id]') || [])].map(e => e.getAttribute('data-group-id')));
       const seen = new Set(), emails = [];
       for (const row of rows) {
         const id = row.getAttribute('data-group-id'), type = row.getAttribute('data-group-type');

@@ -1,11 +1,11 @@
 import AppKit
 
-/// A page's own floating window (Meet's call, from Document Picture-in-Picture) is Chrome's, with
-/// its title bar along the top. Two fingers on that bar move it just as they move Rise's floating
-/// video: flicked, it springs to the nearest corner; let go slowly, it stays where it's left. It
-/// keeps its size throughout: only its place changes, every frame of the display. Flicked off the
-/// screen's left or right side, it tucks away past it, as the floating video does
-/// (`FloatingPageTuck`), and two fingers anywhere on it then move it.
+/// Chrome's floating picture-in-picture windows — Document PiP (like Meet's call) and Video PiP
+/// (like RealtimeKit or DRM video) — move with two fingers just like Rise's floating video:
+/// flicked, they spring to the nearest corner; let go slowly, they stay where they're left; flicked
+/// off the screen's left or right side, they tuck away past it (`FloatingPageTuck`). Document PiP
+/// moves from its top bar so the page beneath keeps its scrolls; Video PiP has no page and moves
+/// from anywhere on it.
 @MainActor final class FloatingPageGestures {
     static let shared = FloatingPageGestures()
     /// Chrome's picture-in-picture title bar (kTopControlsHeight, Rise's rise_pip::kTopBarHeight).
@@ -46,15 +46,16 @@ import AppKit
         // A dialog the window holds (the auto picture-in-picture choice, a site's permission) is a
         // window of its own over it, and leaves the bar beneath it to move the window.
         var page = window, location = point
-        if veil == nil, !Self.isFloatingPage(window), let parent = window.parent, Self.isFloatingPage(parent) {
+        if veil == nil, !Self.isFloatingWindow(window), let parent = window.parent, Self.isFloatingWindow(parent) {
             let inParent = parent.convertPoint(fromScreen: window.convertPoint(toScreen: point))
-            if Self.startsMove(at: inParent, in: parent) { page = parent; location = inParent }
+            if inParent.y >= parent.frame.height-Self.barHeight { page = parent; location = inParent }
         }
         let moves = input.precise && (veil != nil || Self.startsMove(at: location, in: page))
         if FloatingPageWatcher.shared.watches(page) {
             let reason = !input.precise ? "not a trackpad's" : veil != nil ? "on its tuck veil"
                 : !Self.isFloatingChromeWindow(page) ? "not Chrome's floating window"
-                : !Self.isFloatingPage(page) ? "the window doesn't hold its page yet"
+                : !Self.isFloatingWindow(page) ? "the window has no content yet"
+                : Self.isFloatingVideo(page) ? "on a floating video"
                 : location.y < page.frame.height-Self.barHeight ? "below the bar, so the page's" : "on the bar"
             let verb = moves ? "move" : "don't move"
             FloatingPageLog.logger.notice("Two fingers \(verb, privacy: .public) it: \(reason, privacy: .public), at y \(Int(location.y)) of \(Int(page.frame.height)); \(FloatingPageLog.describe(page), privacy: .public)")
@@ -65,19 +66,39 @@ import AppKit
         return true
     }
 
-    /// Over the title bar of a page's floating window.
+    /// Over the draggable area of a floating Chrome window: the title bar of a page's floating
+    /// window (so the page beneath keeps its scrolls), or anywhere on a floating video window.
     static func startsMove(at point: NSPoint, in window: NSWindow) -> Bool {
-        point.y >= window.frame.height-barHeight && isFloatingPage(window)
+        if isFloatingPage(window) { return startsMove(at: point, height: window.frame.height, holdsPage: true) }
+        if isFloatingVideo(window) { return startsMove(at: point, height: window.frame.height, holdsPage: false) }
+        return false
     }
-    /// Chrome's picture-in-picture window holding a page, not its floating video, which has no page.
+    static func startsMove(at point: NSPoint, height: CGFloat, holdsPage: Bool) -> Bool {
+        holdsPage ? point.y >= height-barHeight : point.y >= 0 && point.y <= height
+    }
+    /// Chrome's picture-in-picture window holding a page (Document PiP, as Meet's call).
     static func isFloatingPage(_ window: NSWindow) -> Bool {
         guard isFloatingChromeWindow(window), let content = window.contentView else { return false }
         return holdsPage(content)
     }
+    /// Chrome's video picture-in-picture window (VideoOverlayWindowViews, as RealtimeKit or DRM
+    /// video), which holds a video surface rather than a webpage.
+    static func isFloatingVideo(_ window: NSWindow) -> Bool {
+        guard isFloatingChromeWindow(window), let content = window.contentView else { return false }
+        return !holdsPage(content)
+    }
+    /// Any Chrome picture-in-picture window, whether holding a page or a video.
+    static func isFloatingWindow(_ window: NSWindow) -> Bool {
+        isFloatingPage(window) || isFloatingVideo(window)
+    }
     /// Chrome's floating window, which may not hold its page yet as it first shows.
     static func isFloatingChromeWindow(_ window: NSWindow) -> Bool {
         guard let frameless = NSClassFromString("NativeWidgetMacFramelessNSWindow"), window.isKind(of: frameless) else { return false }
-        return window.parent == nil && window.level.rawValue >= NSWindow.Level.floating.rawValue
+        // Offstage tests (Tests/Offstage/Offstage.m) sink all windows to the minimum window level
+        // under the desktop picture so checks never appear on screen.
+        let level = window.level.rawValue
+        let floating = level >= NSWindow.Level.floating.rawValue || level == Int(CGWindowLevelForKey(.minimumWindow))
+        return window.parent == nil && floating
     }
     private static func holdsPage(_ view: NSView) -> Bool {
         NSStringFromClass(type(of: view)) == "RenderWidgetHostViewCocoa" || view.subviews.contains(where: holdsPage)
@@ -210,7 +231,11 @@ import AppKit
         // The engine says so just before it shows the window and fades it in, so the spring
         // starts with its first frame; delivered as posted.
         observers.append(NotificationCenter.default.addObserver(forName: Notification.Name("RisePictureInPictureWillShow"), object: nil, queue: nil) { note in
-            MainActor.assumeIsolated { if let window = note.object as? NSWindow { FloatingPageEntrance.shared.begin(window) } }
+            MainActor.assumeIsolated {
+                guard let window = note.object as? NSWindow else { return }
+                if !window.isVisible { FloatingPageEntrance.shared.entered.remove(window) }
+                FloatingPageEntrance.shared.begin(window)
+            }
         })
         // Otherwise it's caught as it shows, still faint.
         observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { note in

@@ -3,12 +3,23 @@ import XCTest
 @testable import Rise
 
 @MainActor final class FloatingPageGesturesTests: XCTestCase {
-    func testOnlyChromesFloatingPageWindowsMove() {
+    func testOnlyChromesFloatingWindowsMove() {
         // Rise's own windows, and any window that isn't Chrome's picture in picture, keep their scrolls.
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 240), styleMask: [.titled], backing: .buffered, defer: true)
         window.level = .floating
         XCTAssertFalse(FloatingPageGestures.isFloatingPage(window))
+        XCTAssertFalse(FloatingPageGestures.isFloatingVideo(window))
+        XCTAssertFalse(FloatingPageGestures.isFloatingWindow(window))
         XCTAssertFalse(FloatingPageGestures.startsMove(at: NSPoint(x: 100, y: 230), in: window))
+    }
+
+    func testFloatingPagesMoveFromTheirBarWhileFloatingVideosMoveFromAnywhere() {
+        let height: CGFloat = 240
+        XCTAssertTrue(FloatingPageGestures.startsMove(at: NSPoint(x: 100, y: 220), height: height, holdsPage: true))
+        XCTAssertFalse(FloatingPageGestures.startsMove(at: NSPoint(x: 100, y: 120), height: height, holdsPage: true))
+        XCTAssertTrue(FloatingPageGestures.startsMove(at: NSPoint(x: 100, y: 220), height: height, holdsPage: false))
+        XCTAssertTrue(FloatingPageGestures.startsMove(at: NSPoint(x: 100, y: 120), height: height, holdsPage: false))
+        XCTAssertTrue(FloatingPageGestures.startsMove(at: NSPoint(x: 100, y: 20), height: height, holdsPage: false))
     }
 
     func testResetUsesTheCaptionAndKeepsTheCurrentLocationWhenItFits() {

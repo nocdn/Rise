@@ -19,6 +19,8 @@ final class GmailTooltipTests: XCTestCase {
         XCTAssertNil(GmailAccount(url: URL(string: "https://mail.google.com/chat/")))
         XCTAssertEqual(account(2).baseURL.absoluteString, "https://mail.google.com/mail/u/2/")
         XCTAssertEqual(account(2).previewURL(category: .updates, page: 2).fragment?.removingPercentEncoding, "search/in:inbox category:updates/p2")
+        XCTAssertEqual(account().previewURL(category: .primary, page: 1).fragment, "inbox")
+        XCTAssertEqual(account().previewURL(category: .primary, page: 2).fragment, "inbox/p2")
         XCTAssertEqual(account().previewURL(category: .all, page: 1).fragment?.removingPercentEncoding, "search/in:inbox")
         XCTAssertEqual(account(2).previewURL(category: .allMail, page: 2).absoluteString, "https://mail.google.com/mail/u/2/#all/p2")
         let auth = GmailAccount(url: URL(string: "https://mail.google.com/mail/?authuser=person@example.com#inbox"))!
