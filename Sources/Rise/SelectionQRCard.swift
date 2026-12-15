@@ -24,7 +24,7 @@ import RiseCore
     static let dimming: CGFloat = 0.4
 
     /// Spans the window, catching every click; one outside the card closes it.
-    let overlay = QRCodeOverlay()
+    let overlay = ClickAwayOverlay()
     let ghost: PeekGhost
     let dim: Surface?
     weak var page: WebPage?
@@ -82,8 +82,9 @@ import RiseCore
     }
 }
 
-/// The window-wide layer the card lives in. Clicks on the card stay with it; any other closes it.
-final class QRCodeOverlay: FlippedView {
+/// The window-wide layer a card lives in, the QR code's or a group's icons': clicks on the card
+/// stay with it; any other closes it.
+final class ClickAwayOverlay: FlippedView {
     var dismiss: (() -> Void)?
     weak var card: NSView?
     /// Once closing, clicks reach whatever is under it again.
@@ -92,6 +93,8 @@ final class QRCodeOverlay: FlippedView {
         guard let card else { return true }
         return !card.frame.contains(convert(event.locationInWindow, from: nil))
     }
+    /// A click away closes the card in a window in the background too, rather than only bringing it forward.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { if outside(event) { dismiss?() } }
     override func rightMouseDown(with event: NSEvent) { if outside(event) { dismiss?() } }
     override func otherMouseDown(with event: NSEvent) { if outside(event) { dismiss?() } }

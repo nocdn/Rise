@@ -415,6 +415,10 @@ import RiseCore
                 }, left: 8, anchorTop: 8, maxBottom: 740, theme: kit.theme)
             }]
         },
+        Component("Tab group’s icon and colour", "TabGroupIconPicker") { kit in
+            let picker = TabGroupIconPicker(groupID: UUID(), color: 0, icon: "briefcase", theme: kit.theme)
+            return [kit.card(picker) { picker.place(left: 8, anchorTop: 8, maxBottom: 740) }]
+        },
         Component("Calendar", "CalendarTooltip") { kit in
             let agenda = CalendarAgenda(), card = CalendarTooltip()
             let calendar = Calendar.current, now = Date()

@@ -154,7 +154,8 @@ import RiseCore
             var samples: [(angle: CGFloat, height: CGFloat, radius: CGFloat)] = []
             let start = Date()
             var clicks = 0
-            while Date().timeIntervalSince(start) < 1.6 {
+            // All seven, however long the window takes to get to them, and then a while to settle.
+            while clicks < 7 || Date().timeIntervalSince(start) < 1.6 {
                 if clicks < 7, Date().timeIntervalSince(start) > Double(clicks)*0.09 {
                     clicks += 1
                     for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -333,6 +334,9 @@ import RiseCore
 
         guard let shots, let window = browser.window else { return }
         try? FileManager.default.createDirectory(at: shots, withIntermediateDirectories: true)
+        // Work keeps its folder; the others have icons of their own.
+        if let trip { browser.setGroupIcon(trip, "plane") }
+        if let reading { browser.setGroupIcon(reading, "book") }
         for theme in [RiseTheme.neutral, .dark] {
             browser.chooseTheme(theme)
             do {
@@ -369,6 +373,28 @@ import RiseCore
                     try? await Task.sleep(for: .milliseconds(300))
                     photograph(browser, window, as: name+"-card", in: shots, wider: 300)
                     browser.tabPressed()
+                }
+                // Its icons and colours, opened from its icon: one under the pointer, then a colour
+                // picked, caught mid-wave and once it's done.
+                if let work {
+                    browser.showGroupIconPicker(work)
+                    try? await Task.sleep(for: .milliseconds(600))
+                    if let picker = browser.groupIconPicker {
+                        picker.cells.first { $0.glyph.name == "star" }?.isHovered = true
+                        try? await Task.sleep(for: .milliseconds(100))
+                        photograph(browser, window, as: name+"-icons", in: shots, wider: 300)
+                        picker.cells.forEach { $0.isHovered = false }
+                        picker.pickColour(4)
+                        try? await Task.sleep(for: .milliseconds(120))
+                        if let layer = picker.layer { retime(layer, speed: 0) }
+                        photograph(browser, window, as: name+"-icons-wave", in: shots, wider: 300)
+                        if let layer = picker.layer { retime(layer, speed: 1) }
+                        try? await Task.sleep(for: .milliseconds(800))
+                        photograph(browser, window, as: name+"-icons-picked", in: shots, wider: 300)
+                        picker.pickColour(0)
+                        try? await Task.sleep(for: .milliseconds(800))
+                        browser.closeGroupIconPicker(animated: false)
+                    } else { check(false, "Its icon opens its icons and colours") }
                 }
             }
         }

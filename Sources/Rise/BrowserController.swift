@@ -307,6 +307,8 @@ import RiseCore
     var peekOrigin: PeekOrigin?
     /// Encode → QR Code's card, while it's open (SelectionQRCard).
     var qrCodeCard: QRCodeCard?
+    /// A group's icons and colours, opened from its icon.
+    var groupIconPicker: TabGroupIconPicker?
     var peekMotionToken: UUID?
     var peekLeftovers: [NSView] = []
     /// A pill hide held back while a Shift-click inside the Peek may still be refused.
@@ -525,6 +527,7 @@ import RiseCore
             let editingCard = self.tabHoverCards.pullRequestCard.isEditing || self.linkPullRequests.card.isEditing
             guard self.palette.isHidden, !self.isSwitchingTabs, self.sidebar.drag == nil, !editingCard else { return false }
             if self.qrCodeCard != nil { swallowingEscape = true; self.closeQRCode(); return true }
+            if self.groupIconPicker != nil { swallowingEscape = true; self.closeGroupIconPicker(); return true }
             if self.annotations.activeID != nil && self.annotations.bar.superview != nil { self.annotations.collapse(); return true }
             if self.findBar.isPresented { swallowingEscape = true; self.findBar.handleEscape(); return true }
             if self.sidebar.hasShiftSelection { swallowingEscape = true; self.sidebar.clearShiftSelection(); return true }
@@ -551,6 +554,7 @@ import RiseCore
             if self.annotations.activeID != nil && self.annotations.bar.superview != nil { self.annotations.collapse(); return true }
             if self.findBar.isPresented { self.findBar.handleEscape(); return true }
             if self.qrCodeCard != nil { self.closeQRCode(); return true }
+            if self.groupIconPicker != nil { self.closeGroupIconPicker(); return true }
             if self.peekTab != nil { self.closePeek(animated: true); return true }
             return false
         }
@@ -614,6 +618,7 @@ import RiseCore
         sidebar.onToggleGroup = { [weak self] id in self?.tabPressed(); self?.toggleGroup(id) }
         sidebar.onGroupHover = { [weak self] id, hovering in self?.groupHeaderHoverChanged(id, hovering: hovering) }
         sidebar.onGroupMenu = { [weak self] id, event in self?.groupMenu(id, event: event) }
+        sidebar.onGroupIcon = { [weak self] id in self?.toggleGroupIconPicker(id) }
         sidebar.onRenameGroup = { [weak self] id, title in self?.renameGroup(id, title) }
         sidebar.onTabGroupChanged = { [weak self] id, group in self?.dragChangedGroup(of: id, to: group) }
         installSplitDrop()
@@ -1113,7 +1118,7 @@ import RiseCore
         annotations.layout()
         refreshTabScroll()
         nowPlaying.setNeedsRefresh()
-        refreshTabHoverCard(); refreshPersonCalendar(); refreshPullRequestTabs(); preloadGmailInbox(); preloadProtonMailInbox(); preloadChatInbox(); preloadCalendarAgenda()
+        refreshTabHoverCard(); refreshGroupIconPicker(); refreshPersonCalendar(); refreshPullRequestTabs(); preloadGmailInbox(); preloadProtonMailInbox(); preloadChatInbox(); preloadCalendarAgenda()
         // The Window menu, Mission Control and the Dock's list tell a private window apart.
         let name = isPrivate ? "Private Browsing" : "Rise"
         window?.title = (selectedTab?.title).map { "\($0) — \(name)" } ?? name

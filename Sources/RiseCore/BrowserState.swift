@@ -95,15 +95,18 @@ public struct TabGroup: Codable, Equatable {
     public var collapsed: Bool
     /// One of the sidebar's group colours, by its place in `TabGroupColor`'s list.
     public var color: Int
-    public init(id: UUID = UUID(), title: String, tabIDs: [UUID], collapsed: Bool = false, color: Int = 0) {
-        self.id = id; self.title = title; self.tabIDs = tabIDs; self.collapsed = collapsed; self.color = color
+    /// Its icon, by name from `TabGroupIcons`; nil for the folder every group starts with.
+    public var icon: String?
+    public init(id: UUID = UUID(), title: String, tabIDs: [UUID], collapsed: Bool = false, color: Int = 0, icon: String? = nil) {
+        self.id = id; self.title = title; self.tabIDs = tabIDs; self.collapsed = collapsed; self.color = color; self.icon = icon
     }
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.init(id: try container.decode(UUID.self, forKey: .id), title: try container.decodeIfPresent(String.self, forKey: .title) ?? "",
                   tabIDs: try container.decodeIfPresent([UUID].self, forKey: .tabIDs) ?? [],
                   collapsed: try container.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false,
-                  color: try container.decodeIfPresent(Int.self, forKey: .color) ?? 0)
+                  color: try container.decodeIfPresent(Int.self, forKey: .color) ?? 0,
+                  icon: try container.decodeIfPresent(String.self, forKey: .icon))
     }
     public func contains(_ id: UUID) -> Bool { tabIDs.contains(id) }
     /// Each group with only the tabs still there, each tab in its first group, and no group left empty.

@@ -51,15 +51,28 @@ import RiseCore
     }
 }
 
-/// A group's header: its title, and at its end, where a tab's close button is, a chevron, which
-/// fold the group away or open it. It has no fill of its own: it sits on its card, open or folded.
+/// A group's header: its icon, its title, and at its end, where a tab's close button is, a chevron,
+/// which fold the group away or open it. It has no fill of its own: it sits on its card, open or
+/// folded. Its icon is a button, lit under the pointer as a tab's close button is, that opens the
+/// group's icons and colours beside it.
 @MainActor final class TabGroupHeader: FlippedView, NSTextFieldDelegate {
     let groupID: UUID
     let title = NSTextField(labelWithString: "")
+    /// A folder before its title, where its tabs' favicons are, drawn in its ink and filled with
+    /// it faintly, as Dia's folders have; or the icon it's been given.
+    let icon = TabGroupIcon()
+    /// Behind the icon: a tab's close button's shade, under the pointer or while its icons show.
+    let iconShade = CALayer()
+    /// Whether the pointer is over the icon.
+    private(set) var isIconHovered = false
+    /// Lit as if hovered while the icons it opened show.
+    var holdsIconHover = false { didSet { if holdsIconHover != oldValue { shadeIcon() } } }
+    private lazy var iconElement = TabGroupIconElement(header: self)
     private let chevron = CAShapeLayer()
     private var theme = RiseTheme.neutral
     private(set) var group: TabGroup
     private(set) var isRenaming = false
+    private var hasInk = false
     /// Whether the pointer is over it.
     private(set) var isHovered = false
     /// Whether it has taken its place in the list yet, which a new one fades in at.
@@ -68,14 +81,19 @@ import RiseCore
     var onMenu: ((NSEvent) -> Void)?
     var onRename: ((String) -> Void)?
     var onHover: ((Bool) -> Void)?
+    /// A click on its icon.
+    var onIconClick: (() -> Void)?
     /// Dragged, it takes its whole group along.
     var onDragStart: ((NSEvent) -> Void)?
     var onDragMove: ((NSEvent) -> Void)?
     var onDragEnd: ((NSEvent) -> Void)?
     static let turnKey = "Rise.GroupChevronTurn"
-    /// Where the title starts, its text in line with its tabs' favicons; and the chevron's centre
-    /// from the end, in line with their close buttons.
-    static let titleX: CGFloat = TabGroupLayout.indent+6, chevronInset: CGFloat = TabGroupLayout.trailing+16.5
+    /// The folder's centre, on its tabs' favicons'; where the title starts, its text in line with
+    /// theirs; and the chevron's centre from the end, in line with their close buttons.
+    static let iconX: CGFloat = TabGroupLayout.indent+16, titleX: CGFloat = TabGroupLayout.indent+30
+    /// The icon's button, as big as a tab's close button.
+    static let iconButtonSide: CGFloat = 24
+    static let chevronInset: CGFloat = TabGroupLayout.trailing+16.5
     init(group: TabGroup) {
         groupID = group.id; self.group = group
         super.init(frame: .zero)
@@ -86,6 +104,12 @@ import RiseCore
         chevron.path = TablerIcon.path(TablerIcon.chevronDown).copy(using: &scale)
         chevron.setAffineTransform(Self.chevronTransform(folded: group.collapsed))
         layer?.addSublayer(chevron)
+        iconShade.bounds = CGRect(x: 0, y: 0, width: Self.iconButtonSide, height: Self.iconButtonSide)
+        iconShade.cornerCurve = .continuous
+        // A tab's close button's corners, worked out again when the style set's switched.
+        StyleSet.follow(self) { $0.iconShade.cornerRadius = Corner.control(6) }
+        layer?.addSublayer(iconShade)
+        layer?.addSublayer(icon)
         title.font = .systemFont(ofSize: 13, weight: .medium)
         title.lineBreakMode = .byTruncatingTail; title.cell?.usesSingleLineMode = true
         title.delegate = self; title.focusRingType = .none
@@ -106,13 +130,26 @@ import RiseCore
 
     func apply(group: TabGroup, theme: RiseTheme) {
         let folding = group.collapsed != self.group.collapsed
+        let moves = window != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // A colour picked turns it, as the icons it was picked among turn; a new theme is simply there.
+        let inked = hasInk && theme == self.theme && group.color == self.group.color
+        let recolouring = moves && hasInk && theme == self.theme && group.color != self.group.color
+        hasInk = true
+        let swapping = TabGroupIcons.glyph(group.icon).name != icon.glyph.name
         let start = shownChevronAngle
         self.group = group; self.theme = theme
         if !isRenaming { title.stringValue = group.title }
         let ink = TabGroupColor.ink(group.color, theme)
+        if recolouring { title.layer?.add(Self.crossfade(), forKey: Self.recolourKey) }
         title.textColor = ink
+        if swapping { swapIcon(to: group.icon, animated: moves && hasBeenPlaced) }
+        if recolouring {
+            icon.ink(ink, dark: theme.isDark, after: 0)
+            Recolour.fade(chevron, "strokeColor", to: ink.withAlphaComponent(0.75).cgColor)
+        }
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        chevron.strokeColor = ink.withAlphaComponent(0.75).cgColor
+        // Inked already, it's left as it is, a colour still fading in included.
+        if !recolouring, !inked { chevron.strokeColor = ink.withAlphaComponent(0.75).cgColor; icon.ink(ink, dark: theme.isDark) }
         let end = Self.chevronAngle(folded: group.collapsed)
         chevron.setAffineTransform(Self.chevronTransform(folded: group.collapsed))
         CATransaction.commit()
@@ -125,7 +162,41 @@ import RiseCore
         } else if folding { chevron.removeAnimation(forKey: Self.turnKey) }
         let count = group.tabIDs.count
         setAccessibilityLabel("\(group.displayTitle), \(count) tab\(count == 1 ? "" : "s"), \(group.collapsed ? "collapsed" : "expanded")")
+        shadeIcon()
         needsLayout = true
+    }
+    static let recolourKey = "Rise.GroupHeaderRecolour", swapKey = "Rise.GroupIconSwap", popKey = "Rise.GroupIconPop"
+    static func crossfade() -> CATransition {
+        let fade = CATransition(); fade.type = .fade; fade.duration = Recolour.duration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        return fade
+    }
+    /// A new icon comes in where the last was, crossfading as it springs up from a little smaller.
+    private func swapIcon(to name: String?, animated: Bool) {
+        icon.show(name)
+        guard animated else { return }
+        let fade = CATransition(); fade.type = .fade; fade.duration = 0.15
+        icon.add(fade, forKey: Self.swapKey)
+        let pop = CASpringAnimation(keyPath: "transform.scale")
+        pop.mass = 1; pop.stiffness = 520; pop.damping = 2*0.6*sqrt(520)
+        pop.fromValue = 0.7; pop.toValue = 1; pop.duration = pop.settlingDuration
+        icon.add(pop, forKey: Self.popKey)
+    }
+    /// Where its icon's button is, in its own coordinates.
+    var iconFrame: NSRect {
+        let side = Self.iconButtonSide
+        return NSRect(x: Self.iconX-side/2, y: bounds.midY-side/2, width: side, height: side)
+    }
+    private func shadeIcon() {
+        let lit = (isIconHovered || holdsIconHover) && !isRenaming
+        let shade = theme.isDark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.05)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        iconShade.backgroundColor = lit ? shade.cgColor : nil
+        CATransaction.commit()
+    }
+    private func setIconHovered(_ hovered: Bool) {
+        guard hovered != isIconHovered else { return }
+        isIconHovered = hovered; shadeIcon()
     }
     override func layout() {
         super.layout()
@@ -136,6 +207,8 @@ import RiseCore
         title.frame = NSRect(x: titleX, y: (h-titleHeight)/2, width: isRenaming ? room : min(textWidth+4, room), height: titleHeight)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         chevron.position = CGPoint(x: w-Self.chevronInset, y: h/2)
+        icon.position = CGPoint(x: Self.iconX, y: h/2)
+        iconShade.position = icon.position
         CATransaction.commit()
     }
 
@@ -145,14 +218,20 @@ import RiseCore
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
         refreshHover()
     }
-    override func mouseEntered(with event: NSEvent) { setHovered(window == nil || isFrontmost(at: event.locationInWindow)) }
-    override func mouseMoved(with event: NSEvent) { setHovered(window == nil || isFrontmost(at: event.locationInWindow)) }
-    override func mouseExited(with event: NSEvent) { setHovered(false) }
+    override func mouseEntered(with event: NSEvent) { pointerMoved(to: event.locationInWindow) }
+    override func mouseMoved(with event: NSEvent) { pointerMoved(to: event.locationInWindow) }
+    override func mouseExited(with event: NSEvent) { setHovered(false); setIconHovered(false) }
+    private func pointerMoved(to location: NSPoint) {
+        let frontmost = window == nil || isFrontmost(at: location)
+        setHovered(frontmost)
+        setIconHovered(frontmost && iconFrame.contains(convert(location, from: nil)))
+    }
     /// Moving or folding can leave its tracking state at the old geometry.
     func refreshHover() {
-        guard let window, window.isVisible, !isHiddenOrHasHiddenAncestor, alphaValue > 0.01 else { setHovered(false); return }
-        let location = window.mouseLocationOutsideOfEventStream
-        setHovered(visibleRect.intersection(bounds).contains(convert(location, from: nil)) && isFrontmost(at: location))
+        guard let window, window.isVisible, !isHiddenOrHasHiddenAncestor, alphaValue > 0.01 else { setHovered(false); setIconHovered(false); return }
+        let location = window.mouseLocationOutsideOfEventStream, point = convert(location, from: nil)
+        let over = visibleRect.intersection(bounds).contains(point) && isFrontmost(at: location)
+        setHovered(over); setIconHovered(over && iconFrame.contains(point))
     }
     /// Under the pointer, folded, its tabs show in a card beside it (`TabGroupCard.swift`).
     func setHovered(_ hovered: Bool) {
@@ -173,6 +252,8 @@ import RiseCore
     /// title waits a double-click's time: a second there renames it instead.
     private var pendingToggle: DispatchWorkItem?
     private var pressedTitle = false, pressRenamed = false
+    /// A press on the icon, which shrinks it a little until it's let go, as a button's glyph does.
+    private var pressedIcon = false
     private var pressEvent: NSEvent?, dragging = false
     private func isOnTitle(_ event: NSEvent) -> Bool {
         !group.title.isEmpty && title.frame.contains(convert(event.locationInWindow, from: nil))
@@ -183,6 +264,12 @@ import RiseCore
         pressedTitle = isOnTitle(event)
         if pressedTitle, event.clickCount >= 2, pendingToggle != nil { pressRenamed = true; beginRename(); return }
         if !isRenaming { pressEvent = event }
+        if !isRenaming, iconFrame.contains(convert(event.locationInWindow, from: nil)) { pressIcon(true) }
+    }
+    private func pressIcon(_ pressed: Bool) {
+        guard pressed != pressedIcon else { return }
+        pressedIcon = pressed
+        PressScale.set(icon, to: pressed ? 0.86 : 1)
     }
     override var mouseDownCanMoveWindow: Bool { false }
     /// As far as a tab is pulled before it's dragged rather than clicked.
@@ -192,17 +279,20 @@ import RiseCore
         if !dragging, abs(to.y-from.y) >= 3 || to.x-from.x >= 3 {
             // A click just before, still waiting to see if it was a double-click's first, was this drag's.
             pendingToggle?.cancel(); pendingToggle = nil
+            pressIcon(false)
             dragging = true; onDragStart?(pressEvent)
         }
         if dragging { onDragMove?(event) }
     }
-    func cancelPress() { pressEvent = nil; dragging = false }
+    func cancelPress() { pressEvent = nil; dragging = false; pressIcon(false) }
     override func mouseUp(with event: NSEvent) {
-        let pressed = pressEvent != nil, wasDragging = dragging
+        let pressed = pressEvent != nil, wasDragging = dragging, onIcon = pressedIcon
         cancelPress()
         if wasDragging { onDragEnd?(event); return }
         guard pressed, !event.modifierFlags.contains(.control), !pressRenamed, !isRenaming,
               bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        // Its icon opens its icons and colours; it doesn't fold or open the group.
+        if onIcon { if iconFrame.contains(convert(event.locationInWindow, from: nil)) { onIconClick?() }; return }
         guard pressedTitle, event.clickCount == 1 else { onToggle?(); return }
         if let earlier = pendingToggle { earlier.cancel(); pendingToggle = nil; onToggle?() }
         let toggle = DispatchWorkItem { [weak self] in self?.pendingToggle = nil; self?.onToggle?() }
@@ -211,11 +301,12 @@ import RiseCore
     }
     override func rightMouseDown(with event: NSEvent) { onMenu?(event) }
     override func accessibilityPerformPress() -> Bool { onToggle?(); return true }
+    override func accessibilityChildren() -> [Any]? { (super.accessibilityChildren() ?? [])+[iconElement] }
 
     func beginRename() {
         pendingToggle?.cancel(); pendingToggle = nil
         guard !isRenaming else { return }
-        setHovered(false); isRenaming = true
+        setHovered(false); isRenaming = true; shadeIcon()
         title.isEditable = true; title.isSelectable = true
         title.stringValue = group.title
         needsLayout = true; layoutSubtreeIfNeeded()
@@ -256,10 +347,23 @@ import RiseCore
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     var radius: CGFloat { layer?.cornerRadius ?? 0 }
     static let roundKey = "Rise.GroupCardRadius"
-    /// A group's colour; a selection's, the colour its group will take.
+    private var shown: (color: Int, theme: RiseTheme)?
+    /// A group's colour; a selection's, the colour its group will take. A colour picked for it
+    /// fades in, as its header's ink does.
     func apply(color: Int, theme: RiseTheme) {
-        layer?.backgroundColor = TabGroupColor.fill(color, theme).cgColor
-        layer?.borderColor = TabGroupColor.edge(color, theme).cgColor
+        guard let layer, shown.map({ $0.color != color || $0.theme != theme }) ?? true else { return }
+        let fades = shown?.theme == theme && window != nil
+        shown = (color, theme)
+        let fill = TabGroupColor.fill(color, theme).cgColor, edge = TabGroupColor.edge(color, theme).cgColor
+        guard fades else {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            layer.removeAnimation(forKey: TabGroupIcon.recolourKey+"backgroundColor"); layer.removeAnimation(forKey: TabGroupIcon.recolourKey+"borderColor")
+            layer.backgroundColor = fill; layer.borderColor = edge
+            CATransaction.commit()
+            return
+        }
+        Recolour.fade(layer, "backgroundColor", to: fill)
+        Recolour.fade(layer, "borderColor", to: edge)
     }
     /// Its corners for where it sits, on the rows' curve as it glides there, from what shows.
     func round(to radius: CGFloat, animated: Bool) {
@@ -269,14 +373,24 @@ import RiseCore
         layer.cornerRadius = radius
         CATransaction.commit()
         guard animated else { layer.removeAnimation(forKey: Self.roundKey); return }
-        let turn = CABasicAnimation(keyPath: "cornerRadius")
-        turn.fromValue = shown; turn.toValue = radius
-        turn.duration = TabListMotion.pace.duration; turn.timingFunction = TabListMotion.pace.curve
-        layer.add(turn, forKey: Self.roundKey)
+        layer.add(TabListMotion.animation("cornerRadius", from: shown, to: radius), forKey: Self.roundKey)
     }
 }
 
 extension TabGroup {
     /// Its title, or what it's called in menus while it has none.
     var displayTitle: String { title.isEmpty ? "Untitled Group" : title }
+}
+
+/// A group's icon to VoiceOver: a button of its own in its header, that opens its icons and colours.
+@MainActor final class TabGroupIconElement: NSAccessibilityElement {
+    private weak var header: TabGroupHeader?
+    init(header: TabGroupHeader) {
+        self.header = header
+        super.init()
+        setAccessibilityRole(.button); setAccessibilityLabel("Icon and Colour")
+        setAccessibilityParent(header)
+    }
+    override func accessibilityFrameInParentSpace() -> NSRect { header?.iconFrame ?? .zero }
+    override func accessibilityPerformPress() -> Bool { header?.onIconClick?(); return header?.onIconClick != nil }
 }

@@ -2,24 +2,54 @@ import AppKit
 import QuartzCore
 
 @MainActor enum TabListMotion {
-    /// How long a move takes, and its curve.
+    /// How a move goes: over a time on a curve, or on a spring, which takes as long as it takes to
+    /// settle. Moves at the same pace started together keep in step, however far each goes.
     struct Pace {
+        enum Motion { case curve(Double, Double, Double, Double), spring(stiffness: Double, damping: Double) }
+        let motion: Motion
         let duration: Double
-        let x1: Double, y1: Double, x2: Double, y2: Double
-        var curve: CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2)) }
+        init(_ motion: Motion, duration: Double? = nil) {
+            self.motion = motion
+            if case .spring(let stiffness, let damping) = motion {
+                let spring = CASpringAnimation(); spring.mass = 1; spring.stiffness = stiffness; spring.damping = damping
+                self.duration = spring.settlingDuration
+            } else { self.duration = duration ?? 0 }
+        }
+        /// Its curve, or, on a spring, a quick ease out for what can't spring, such as a fade.
+        var curve: CAMediaTimingFunction {
+            guard case .curve(let x1, let y1, let x2, let y2) = motion else { return CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1) }
+            return CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
+        }
         /// How far along it is, `t` of the way through, for motion stepped frame by frame alongside
-        /// rows gliding on it.
+        /// rows moving on it; a spring's goes a little past the end and back.
         func ease(_ t: Double) -> Double {
             let t = min(max(t, 0), 1)
-            func bezier(_ s: Double, _ a: Double, _ b: Double) -> Double { 3*(1-s)*(1-s)*s*a + 3*(1-s)*s*s*b + s*s*s }
-            var low = 0.0, high = 1.0, s = t
-            for _ in 0..<30 { s = (low+high)/2; if bezier(s, x1, x2) < t { low = s } else { high = s } }
-            return bezier(s, y1, y2)
+            switch motion {
+            case .curve(let x1, let y1, let x2, let y2):
+                func bezier(_ s: Double, _ a: Double, _ b: Double) -> Double { 3*(1-s)*(1-s)*s*a + 3*(1-s)*s*s*b + s*s*s }
+                var low = 0.0, high = 1.0, s = t
+                for _ in 0..<30 { s = (low+high)/2; if bezier(s, x1, x2) < t { low = s } else { high = s } }
+                return bezier(s, y1, y2)
+            case .spring(let stiffness, let damping):
+                let time = t*duration, w = stiffness.squareRoot(), z = damping/(2*w), wd = w*(1-z*z).squareRoot()
+                return t >= 1 ? 1 : 1-exp(-z*w*time)*(cos(wd*time)+z*w/wd*sin(wd*time))
+            }
         }
-        static let list = Pace(duration: 0.18, x1: 0.2, y1: 0.8, x2: 0.2, y2: 1)
-        /// A group folding or opening, and the rows below it: gentler off the mark, so its edge is
-        /// seen passing over its tabs.
-        static let fold = Pace(duration: 0.24, x1: 0.3, y1: 0.5, x2: 0.2, y2: 1)
+        /// A move of its own: a spring, or a timed curve.
+        func animation(_ path: String) -> CABasicAnimation {
+            guard case .spring(let stiffness, let damping) = motion else {
+                let animation = CABasicAnimation(keyPath: path)
+                animation.duration = duration; animation.timingFunction = curve
+                return animation
+            }
+            let spring = CASpringAnimation(keyPath: path)
+            spring.mass = 1; spring.stiffness = stiffness; spring.damping = damping; spring.duration = duration
+            return spring
+        }
+        static let list = Pace(.curve(0.2, 0.8, 0.2, 1), duration: 0.18)
+        /// A group folding or opening, and the rows below it: a quick spring, nine tenths there in
+        /// 100 ms, going about 1.5% past and back.
+        static let fold = Pace(.spring(stiffness: 900, damping: 2*0.8*900.0.squareRoot()))
     }
     /// What the list moves at now: its own pace, or, as a group folds or opens, that motion's.
     static var pace = Pace.list
@@ -63,9 +93,8 @@ import QuartzCore
     }
     /// A change at the list's pace. Those added together start together and stay in step.
     static func animation(_ path: String, from: Any, to: Any) -> CABasicAnimation {
-        let animation = CABasicAnimation(keyPath: path)
+        let animation = pace.animation(path)
         animation.fromValue = from; animation.toValue = to
-        animation.duration = pace.duration; animation.timingFunction = pace.curve
         return animation
     }
     /// Where a view shows on screen, mid-animation included, in its superview's terms.

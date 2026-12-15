@@ -123,7 +123,7 @@ import RiseCore
         update(); scheduleSave()
     }
     func setGroupColor(_ id: UUID, _ color: Int) {
-        guard let index = tabGroups.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = tabGroups.firstIndex(where: { $0.id == id }), tabGroups[index].color != color else { return }
         tabGroups[index].color = color
         update(); scheduleSave()
     }
@@ -154,6 +154,7 @@ import RiseCore
         }
         colors.submenu = colorMenu
         menu.addItem(colors)
+        menu.addItem(menuItem("Change Icon…") { [weak self] in self?.showGroupIconPicker(id) })
         menu.addItem(.separator())
         menu.addItem(menuItem("Ungroup Tabs") { [weak self] in self?.ungroup(id) })
         menu.addItem(menuItem("Close Group") { [weak self] in self?.closeGroup(id) })

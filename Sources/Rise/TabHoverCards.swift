@@ -50,6 +50,8 @@ import AppKit
     func tabHoverChanged(_ id: UUID, hovering: Bool) {
         guard !isScrollingTabs else { return }
         let hover = tabHoverCards
+        // A group's icons and colours keep the pointer's attention while they're open.
+        if hovering, groupIconPicker != nil { return }
         if hovering {
             hover.timer?.invalidate()
             guard sidebar.drag == nil, sidebar.pinnedDrag == nil, hoverTab(id) != nil, (hoverAnchor(id) != nil && !sidebar.isRenaming(hoverRowID(id))) else {
@@ -252,7 +254,7 @@ import AppKit
     /// once while another card shows; it goes as a preview's does.
     func groupHeaderHoverChanged(_ id: UUID, hovering: Bool) {
         guard hovering else { tabHoverChanged(id, hovering: false); return }
-        guard !isScrollingTabs else { return }
+        guard !isScrollingTabs, groupIconPicker == nil else { return }
         let hover = tabHoverCards
         hover.timer?.invalidate()
         guard sidebar.drag == nil, sidebar.pinnedDrag == nil, tabGroups.first(where: { $0.id == id })?.collapsed == true,
@@ -288,6 +290,14 @@ import AppKit
         let anchor = previewAnchor(header)
         hover.groupCard.present(key: "group|"+id.uuidString, items: items, left: sidebar.frame.maxX+TabHoverCards.gap,
                                 anchorTop: anchor.top, maxBottom: root.bounds.height-8, theme: theme, growsFrom: anchor.growsFrom)
+    }
+    /// A group's icons and colours open where its folded tabs' card shows: that card gives way to
+    /// them at once, any other goes as it does, and none comes while they're open.
+    func giveWayToGroupIconPicker() {
+        let hover = tabHoverCards
+        hover.timer?.invalidate(); hover.hoveredID = nil
+        if hover.kind == .group { hover.groupCard.dismiss(animated: false) }
+        hideTabHoverCard(); hover.hiddenAt = -.infinity
     }
     /// Its tabs as they are now; folded no more, or gone, it goes.
     func refreshGroupCard() {

@@ -84,6 +84,7 @@ struct SidebarListPlan {
         header.onMenu = { [weak self] event in self?.onGroupMenu?(id, event) }
         header.onRename = { [weak self] title in self?.onRenameGroup?(id, title) }
         header.onHover = { [weak self] hovering in self?.onGroupHover?(id, hovering) }
+        header.onIconClick = { [weak self] in self?.onGroupIcon?(id) }
         header.onDragStart = { [weak self] event in self?.beginGroupDrag(id, event: event) }
         header.onDragMove = { [weak self] event in self?.moveTabDrag(event) }
         header.onDragEnd = { [weak self] event in self?.endTabDrag(at: event.locationInWindow) }

@@ -96,6 +96,8 @@ import RiseCore
     var reveals = 0
     var onToggleGroup: ((UUID) -> Void)?
     var onGroupMenu: ((UUID, NSEvent) -> Void)?
+    /// A click on a group's icon.
+    var onGroupIcon: ((UUID) -> Void)?
     var onRenameGroup: ((UUID, String) -> Void)?
     /// The pointer onto a group's header or off it, for its card of tabs while it's folded.
     var onGroupHover: ((UUID, Bool) -> Void)?

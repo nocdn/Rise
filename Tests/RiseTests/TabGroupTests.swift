@@ -257,11 +257,17 @@ final class TabGroupTests: XCTestCase {
             XCTAssertEqual(row.plainBackground.radius, row.layer?.cornerRadius)
         }
         XCTAssertEqual(tab.layer?.cornerRadius, TabAppearance.radius)
-        // The title starts in line with its tabs' favicons; the chevron sits where their close buttons are.
+        // Its folder is where its tabs' favicons are, its title in line with theirs, and the chevron where
+        // their close buttons are.
         let member = try XCTUnwrap(browser.sidebar.rows[tabs[1].id])
         member.layoutSubtreeIfNeeded(); header.layoutSubtreeIfNeeded()
         let favicon = member.icon.convert(member.icon.bounds, to: header), close = member.close.convert(member.close.bounds, to: header)
-        XCTAssertEqual(header.title.frame.minX+2, favicon.minX, "Its text starts where their favicons do")
+        let title = member.titleField.convert(member.titleField.bounds, to: header)
+        XCTAssertEqual(header.icon.position.x, favicon.midX, "Its folder is centred on their favicons")
+        XCTAssertEqual(header.icon.position.y, header.bounds.midY)
+        XCTAssertEqual(header.title.frame.minX, title.minX, "Its title starts where theirs do")
+        XCTAssertEqual(header.icon.outline.strokeColor, TabGroupColor.ink(color, theme).cgColor, "Drawn in its ink")
+        XCTAssertEqual(header.icon.inside.fillColor?.alpha ?? 0, 0.22, accuracy: 0.001, "And filled with it faintly")
         XCTAssertEqual(header.chevronCentre.x, close.midX, accuracy: 0.5, "Its chevron is where their close buttons are")
         header.setHovered(true)
         XCTAssertNil(header.layer?.backgroundColor, "Open, the pointer doesn't light it")
@@ -630,5 +636,136 @@ final class TabGroupTests: XCTestCase {
         press(1)
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         XCTAssertTrue(rows.allSatisfy(\.isHidden), "Folded at last, they're put away")
+    }
+    @MainActor func testEveryGroupIconIsDrawnInsideItsBoxTheFolderFirst() {
+        let all = TabGroupIcons.all
+        XCTAssertEqual(all.first?.name, "folder", "Every group starts with the folder")
+        XCTAssertEqual(Set(all.map(\.name)).count, all.count, "Each has a name of its own")
+        XCTAssertEqual(all.count%TabGroupIconPicker.columns, 0, "They fill their rows")
+        XCTAssertEqual(TabGroupIcons.glyph(nil).name, "folder")
+        XCTAssertEqual(TabGroupIcons.glyph("no-such-icon").name, "folder", "A name no icon has any more is the folder")
+        let side = GroupIconCell.side
+        for glyph in all {
+            let paths = TabGroupIcons.paths(glyph, side: side)
+            for (part, path) in [("outline", paths.outline), ("fill", paths.fill)] {
+                let box = path.boundingBoxOfPath
+                XCTAssertFalse(box.isEmpty, "\(glyph.name)'s \(part) is drawn")
+                XCTAssertTrue(CGRect(x: -0.5, y: -0.5, width: side+1, height: side+1).contains(box), "\(glyph.name)'s \(part) stays in its box: \(box)")
+            }
+            XCTAssertFalse(glyph.label.isEmpty)
+        }
+        // Tabler's fill more of their grid than the folder does: drawn smaller, they look its size.
+        let folder = TabGroupIcons.paths(TabGroupIcons.folder, side: 20).outline.boundingBoxOfPath
+        let star = TabGroupIcons.paths(TabGroupIcons.glyph("star"), side: 20).outline.boundingBoxOfPath
+        let starGrid = TablerIcon.path(TabGroupIcons.glyph("star").outline).boundingBoxOfPath
+        XCTAssertEqual(folder.width, 20*14/24, accuracy: 0.1)
+        XCTAssertEqual(star.width, starGrid.width*20*TabGroupIcons.tablerShare/24, accuracy: 0.01)
+        XCTAssertEqual(star.midX, 10, accuracy: 0.5, "In the middle of its box")
+    }
+    func testAGroupKeepsItsIconAndOneSavedBeforeIconsHasTheFolder() throws {
+        let group = TabGroup(title: "Work", tabIDs: [UUID()], color: 2, icon: "briefcase")
+        let decoded = try JSONDecoder().decode(TabGroup.self, from: JSONEncoder().encode(group))
+        XCTAssertEqual(decoded, group)
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(group)) as? [String: Any])
+        old["icon"] = nil
+        XCTAssertNil(try JSONDecoder().decode(TabGroup.self, from: JSONSerialization.data(withJSONObject: old)).icon)
+    }
+    @MainActor func testClickingAGroupsIconOpensItsIconsAndColoursBesideItAndPickingThemSetsThem() throws {
+        let (browser, tabs) = browser(tabs: 3); defer { browser.closeGroupIconPicker(animated: false); clean(browser) }
+        browser.select(tabs[0].id)
+        let id = try XCTUnwrap(browser.groupTabs([tabs[1].id, tabs[2].id], title: "Work", color: 0, rename: false))
+        let header = try XCTUnwrap(browser.sidebar.groupHeaders[id])
+        header.layoutSubtreeIfNeeded()
+        let iconFrame = header.iconFrame
+        XCTAssertEqual(iconFrame.midX, header.icon.position.x); XCTAssertEqual(iconFrame.width, 24, "As big as a tab's close button")
+        // The pointer over it lights it as a tab's close button is.
+        XCTAssertNil(header.iconShade.backgroundColor)
+        header.mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: header.convert(NSPoint(x: iconFrame.midX, y: iconFrame.midY), to: nil),
+            modifierFlags: [], timestamp: 0, windowNumber: browser.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
+        XCTAssertTrue(header.isIconHovered)
+        XCTAssertEqual(header.iconShade.backgroundColor, NSColor.black.withAlphaComponent(0.05).cgColor)
+        header.mouseExited(with: NSEvent.mouseEvent(with: .mouseMoved, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: browser.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
+        XCTAssertNil(header.iconShade.backgroundColor)
+        // A click on it opens them, without folding the group.
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { send(type, NSPoint(x: iconFrame.midX, y: iconFrame.midY), in: header, browser: browser) }
+        RunLoop.current.run(until: Date().addingTimeInterval(NSEvent.doubleClickInterval+0.1))
+        XCTAssertEqual(browser.tabGroups.first?.collapsed, false, "It doesn't fold the group")
+        let picker = try XCTUnwrap(browser.groupIconPicker, "It opens its icons and colours")
+        XCTAssertTrue(header.holdsIconHover, "Its icon stays lit while they show")
+        XCTAssertNotNil(header.iconShade.backgroundColor)
+        XCTAssertEqual(picker.frame.minX, browser.sidebar.frame.maxX+TabHoverCards.gap, "Beside the sidebar, as a folded group's card")
+        XCTAssertEqual(picker.frame.minY, header.convert(header.bounds, to: browser.root).minY, accuracy: 0.5, "Level with its header")
+        XCTAssertEqual(picker.dots.count, TabGroupColor.all.count)
+        XCTAssertEqual(picker.dots.filter(\.isSelected).map(\.index), [0], "Its colour is ringed")
+        XCTAssertEqual(picker.dots[0].ring.opacity, 1); XCTAssertEqual(picker.dots[1].ring.opacity, 0)
+        XCTAssertEqual(picker.cells.filter(\.isSelected).map(\.glyph.name), ["folder"], "Its folder is chosen")
+        XCTAssertEqual(picker.cells[1].icon.outline.strokeColor, TabGroupColor.ink(0, browser.theme).cgColor, "Every icon is in its ink")
+        // A colour turns the group to it and the icons in a wave from its column, the card staying.
+        picker.layoutSubtreeIfNeeded()
+        let dot = picker.dots[3]
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { send(type, NSPoint(x: dot.bounds.midX, y: dot.bounds.midY), in: dot, browser: browser) }
+        XCTAssertEqual(browser.tabGroups.first?.color, 3, "The group takes it")
+        XCTAssertTrue(browser.groupIconPicker === picker, "The card stays")
+        XCTAssertEqual(picker.dots.filter(\.isSelected).map(\.index), [3])
+        XCTAssertEqual(header.icon.outline.strokeColor, TabGroupColor.ink(3, browser.theme).cgColor, "Its header turns too")
+        XCTAssertEqual(picker.cells[20].icon.outline.strokeColor, TabGroupColor.ink(3, browser.theme).cgColor)
+        XCTAssertEqual(TabGroupIconPicker.waveDelay(index: 3, from: 3), 0, "The top row's icon under the colour first")
+        XCTAssertEqual(TabGroupIconPicker.waveDelay(index: 2, from: 3), TabGroupIconPicker.waveStep, "Then a step for each column")
+        XCTAssertEqual(TabGroupIconPicker.waveDelay(index: 8+3, from: 3), TabGroupIconPicker.waveStep, "And each row")
+        func start(_ cell: GroupIconCell) -> CFTimeInterval? { cell.icon.outline.animation(forKey: TabGroupIcon.recolourKey+"strokeColor")?.beginTime }
+        let first = try XCTUnwrap(start(picker.cells[3])), next = try XCTUnwrap(start(picker.cells[11])), far = try XCTUnwrap(start(picker.cells[72]))
+        XCTAssertEqual(next-first, TabGroupIconPicker.waveStep, accuracy: 0.005)
+        XCTAssertEqual(far-first, 12*TabGroupIconPicker.waveStep, accuracy: 0.005, "Nine rows down and three columns across")
+        // An icon is the group's, and the card goes.
+        let briefcase = try XCTUnwrap(picker.cells.first { $0.glyph.name == "briefcase" })
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            send(type, NSPoint(x: briefcase.bounds.midX, y: briefcase.bounds.midY), in: briefcase, browser: browser)
+        }
+        XCTAssertEqual(browser.tabGroups.first?.icon, "briefcase")
+        XCTAssertNil(browser.groupIconPicker, "Picking an icon closes them")
+        XCTAssertFalse(header.holdsIconHover)
+        XCTAssertEqual(header.icon.iconName, "briefcase", "Its header shows it")
+        XCTAssertEqual(header.icon.outline.path, TabGroupIcons.paths(TabGroupIcons.glyph("briefcase"), side: TabGroupIcon.side).outline)
+        browser.saveNow(); SessionStorage.writer.sync {}
+        XCTAssertEqual(try XCTUnwrap(SessionStorage.read(from: browser.sessionURL)).tabGroups.first?.icon, "briefcase", "Saved")
+        // Escape closes them, as a click away does; a second click on the icon too.
+        browser.toggleGroupIconPicker(id)
+        let window = try XCTUnwrap(browser.window as? BrowserWindow)
+        let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        XCTAssertEqual(window.escapeEvent?(escape), true)
+        XCTAssertNil(browser.groupIconPicker)
+        browser.toggleGroupIconPicker(id)
+        let overlay = try XCTUnwrap(browser.groupIconPicker?.superview)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { send(type, NSPoint(x: overlay.bounds.maxX-20, y: overlay.bounds.maxY-20), in: overlay, browser: browser) }
+        XCTAssertNil(browser.groupIconPicker, "A click away closes them")
+        XCTAssertEqual(browser.tabGroups.first?.collapsed, false)
+        browser.toggleGroupIconPicker(id); browser.toggleGroupIconPicker(id)
+        XCTAssertNil(browser.groupIconPicker)
+        // The folder again is no icon of its own.
+        browser.setGroupIcon(id, "folder")
+        XCTAssertNil(browser.tabGroups.first?.icon)
+        XCTAssertNil(header.icon.iconName)
+    }
+    @MainActor func testAFoldedGroupsCardGivesWayAtOnceToItsIconsAndNoneComesWhileTheyShow() throws {
+        let (browser, tabs) = browser(tabs: 4); defer { browser.closeGroupIconPicker(animated: false); clean(browser) }
+        browser.select(tabs[0].id)
+        let id = try XCTUnwrap(browser.groupTabs([tabs[1].id, tabs[2].id], title: "Work", collapsed: true, rename: false))
+        let card = browser.tabHoverCards.groupCard
+        browser.groupHeaderHoverChanged(id, hovering: true)
+        RunLoop.current.run(until: Date().addingTimeInterval(CardMotion.hoverDelay+0.15))
+        XCTAssertNotNil(card.key)
+        browser.toggleGroupIconPicker(id)
+        XCTAssertNil(card.key); XCTAssertTrue(card.isHidden, "Its tabs' card goes at once where the icons come")
+        XCTAssertNotNil(browser.groupIconPicker)
+        browser.groupHeaderHoverChanged(id, hovering: true)
+        browser.tabHoverChanged(tabs[3].id, hovering: true)
+        RunLoop.current.run(until: Date().addingTimeInterval(max(CardMotion.hoverDelay, TabHoverCards.delay)+0.15))
+        XCTAssertNil(card.key, "No card comes while they show")
+        XCTAssertNil(browser.tabHoverCards.shownID)
+        // Its group gone, they go.
+        browser.ungroup(id)
+        XCTAssertNil(browser.groupIconPicker)
     }
 }
