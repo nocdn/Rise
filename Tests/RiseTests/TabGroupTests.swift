@@ -342,7 +342,12 @@ final class TabGroupTests: XCTestCase {
         XCTAssertTrue(sidebar.foldingRows.isEmpty)
         browser.toggleGroup(id)
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
-        XCTAssertTrue(rows.allSatisfy { $0.isHidden && $0.layer?.mask == nil }, "Folded, they're put away")
+        XCTAssertTrue(rows.allSatisfy { $0.isHidden }, "Folded, they're put away")
+        XCTAssertTrue(rows.allSatisfy { ($0.layer?.mask as? GroupCover).map { $0.edge.to < 0 } == true },
+                      "Still covered, so nothing shows of them before AppKit hides them")
+        browser.toggleGroup(id)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertTrue(rows.allSatisfy { !$0.isHidden && $0.layer?.mask == nil }, "Opened, they're whole again")
         XCTAssertTrue(sidebar.foldingRows.isEmpty); XCTAssertTrue(sidebar.passingRows.isEmpty)
     }
     @MainActor func testTheCurrentTabPassesOverTheTabsItsGroupFoldsAway() throws {
@@ -364,6 +369,23 @@ final class TabGroupTests: XCTestCase {
         browser.select(tabs[3].id)
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         XCTAssertTrue(current.isHidden); XCTAssertFalse(sidebar.rows[tabs[3].id]!.isHidden); XCTAssertNil(sidebar.rows[tabs[3].id]!.layer?.mask)
+    }
+    @MainActor func testOpeningUncoversTheTabsUnderTheCurrentOneAsTheEdgeReachesThem() throws {
+        let (browser, tabs) = browser(tabs: 6); defer { clean(browser) }
+        browser.select(tabs[1].id)
+        let id = try XCTUnwrap(browser.groupTabs(tabs[1...5].map(\.id), rename: false))
+        let sidebar: SidebarView = browser.sidebar
+        let rows = try tabs[2...5].map { try XCTUnwrap(sidebar.rows[$0.id]) }
+        _ = frame(rows[0], browser)
+        browser.toggleGroup(id); RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        browser.toggleGroup(id)
+        XCTAssertEqual(sidebar.passingRows[id], tabs[1].id, "The current tab, under the header, stays where it is")
+        for row in rows {
+            // Where the card's edge ends up, below the row, all of the row shows.
+            let cover = try XCTUnwrap(row.layer?.mask as? GroupCover)
+            let shown = (cover.sublayers ?? []).map { cover.convert($0.frame, to: row.layer) }
+            XCTAssertTrue(shown.contains { $0.minY <= 0 && $0.maxY >= row.bounds.height }, "\(row.titleField.stringValue) shows as the edge passes it")
+        }
     }
     @MainActor func testUngroupingAFoldedGroupShowsItsTabsAgain() throws {
         let (browser, tabs) = browser(tabs: 4); defer { clean(browser) }

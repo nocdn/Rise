@@ -25,8 +25,10 @@ final class GroupCover: CALayer {
     @MainActor func cover(_ row: CALayer, x: CGFloat, width: CGFloat, radius: CGFloat, edge: Edge, passing: (top: Edge, bottom: Edge)?) {
         self.edge = edge
         flipped = row.contentsAreFlipped()
-        // Tall enough to reach over the row's top wherever its bottom edge is.
-        let tall = max(edge.from, edge.to, row.bounds.height)+40
+        // Tall enough to reach over the row's top wherever its bottom edge is, and for what shows
+        // under the current tab's row to reach down to it from wherever that is, far above or not.
+        let highest = passing.map { min(0, $0.top.from, $0.top.to, $0.bottom.from, $0.bottom.to) } ?? 0
+        let tall = max(edge.from, edge.to, row.bounds.height)-highest+40
         cornerRadius = radius; cornerCurve = .continuous; masksToBounds = true
         let ink = CGColor(gray: 0, alpha: 1)
         backgroundColor = passing == nil ? ink : nil
@@ -134,13 +136,15 @@ final class GroupCover: CALayer {
             CATransaction.commit()
         }
     }
-    /// A row done folding or opening: shown whole, or put away.
+    /// A row done folding or opening: shown whole, or put away. Put away, it keeps its cover, all
+    /// of it under the header, until it's next shown: AppKit hides a view's layer only as it next
+    /// draws, which can be a frame after the cover would be gone, and the row would flash up.
     func settleFoldedRow(_ id: UUID, _ row: NSView) {
         foldingRows[id] = nil
+        if foldedRows[id] != nil { row.isHidden = true; return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         row.layer?.mask = nil; row.layer?.zPosition = 0
         CATransaction.commit()
-        if foldedRows[id] != nil { row.isHidden = true }
     }
     /// Every row folding or opening lands at once, as for a group picked up in the middle of it.
     func finishFolding() {
