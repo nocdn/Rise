@@ -32,4 +32,6 @@
 <key>SUEnableAutomaticChecks</key><true/>
 <key>SUVerifyUpdateBeforeExtraction</key><true/>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Web URLs</string><key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array></dict></array>
+<!-- macOS requires both http/https URL schemes and HTML document types before LaunchServices assigns com.apple.default-app.web-browser and lists Rise in System Settings. -->
+<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeName</key><string>HTML Document</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>public.html</string><string>public.xhtml</string></array></dict></array>
 </dict></plist>

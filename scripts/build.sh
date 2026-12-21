@@ -26,7 +26,7 @@ cp scripts/Info.plist "$APP/Contents/Info.plist"
 [[ -n "${RISE_UPDATE_FEED:-}" ]] && /usr/libexec/PlistBuddy -c "Add :SUFeedURL string $RISE_UPDATE_FEED" "$APP/Contents/Info.plist"
 if [[ "$EXECUTABLE" == RiseLab ]]; then
   for change in "Set :CFBundleIdentifier dev.bartosz.Rise.PaletteLab" "Set :CFBundleExecutable RiseLab" "Set :CFBundleName Rise Lab" \
-                "Set :CFBundleDisplayName Rise Palette Lab" "Add :RisePaletteLab bool true" "Delete :CFBundleURLTypes"; do
+                "Set :CFBundleDisplayName Rise Palette Lab" "Add :RisePaletteLab bool true" "Delete :CFBundleURLTypes" "Delete :CFBundleDocumentTypes"; do
     /usr/libexec/PlistBuddy -c "$change" "$APP/Contents/Info.plist"
   done
 fi
