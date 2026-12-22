@@ -234,8 +234,57 @@ import RiseChromium
         await waitUntil("⌥⌘J opens them again") { panel.isOpen && panel.progress == 1 && panel.shownPanel == "elements" }
         if let elements = panel.clip.subviews.first as? RCBrowserView {
             await waitUntil("On Elements, picking", 20) { await self.value(picking, in: elements) as? Bool == true }
+            // Switching away from Elements inside DevTools cancels Inspect Element mode so page clicks work.
+            _ = await value(legacy + "await UI.ViewManager.ViewManager.instance().showView('network'); return 0", in: elements)
+            await waitUntil("Switching to Network stops picking an element", 10) { await self.value(picking, in: elements) as? Bool == false }
+            // Layout badges cache across panel switches and invalidate when a node's style changes.
+            _ = await value("const d = document.createElement('div'); d.id = 'rise-flex'; d.style.display = 'flex'; document.body.append(d); return 0", in: tab.page)
+            let layoutCheck = await value("""
+                const SDK = await import('./core/sdk/sdk.js');
+                const UI = await import('./ui/legacy/legacy.js');
+                await UI.ViewManager.ViewManager.instance().showView('elements');
+                const target = SDK.TargetManager.TargetManager.instance().primaryPageTarget();
+                const dom = target.model(SDK.DOMModel.DOMModel);
+                const css = target.model(SDK.CSSModel.CSSModel);
+                const doc = await dom.requestDocument();
+                const {nodeId} = await target.domAgent().invoke_querySelector({nodeId: doc.id, selector: '#rise-flex'});
+                const first = await css.getLayoutPropertiesFromComputedStyle(nodeId);
+                let cdpCalls = 0;
+                const host = window.InspectorFrontendHost;
+                const origSend = host.sendMessageToBackend.bind(host);
+                host.sendMessageToBackend = msg => {
+                  try {
+                    const p = JSON.parse(msg);
+                    if (p.method === 'CSS.getComputedStyleForNode' && p.params?.nodeId === nodeId) cdpCalls++;
+                  } catch {}
+                  return origSend(msg);
+                };
+                await UI.ViewManager.ViewManager.instance().showView('console');
+                await UI.ViewManager.ViewManager.instance().showView('elements');
+                const cached = await css.getLayoutPropertiesFromComputedStyle(nodeId);
+                const cachedCalls = cdpCalls;
+                host.sendMessageToBackend = origSend;
+                return JSON.stringify({firstFlex: !!first?.isFlex, cachedFlex: !!cached?.isFlex, cachedCalls});
+                """, in: elements) as? String ?? ""
+            check(layoutCheck == #"{"firstFlex":true,"cachedFlex":true,"cachedCalls":0}"#, "Elements caches layout properties across tab switches: \(layoutCheck)")
+            _ = await value("document.getElementById('rise-flex').style.display = 'grid'; return 0", in: tab.page)
+            await waitUntil("Style changes invalidate cached layout properties", 10) {
+                let s = await self.value("""
+                    const SDK = await import('./core/sdk/sdk.js');
+                    const target = SDK.TargetManager.TargetManager.instance().primaryPageTarget();
+                    const dom = target.model(SDK.DOMModel.DOMModel);
+                    const css = target.model(SDK.CSSModel.CSSModel);
+                    const doc = await dom.requestDocument();
+                    const {nodeId} = await target.domAgent().invoke_querySelector({nodeId: doc.id, selector: '#rise-flex'});
+                    const props = await css.getLayoutPropertiesFromComputedStyle(nodeId);
+                    return JSON.stringify({flex: !!props?.isFlex, grid: !!props?.isGrid});
+                    """, in: elements) as? String
+                return s == #"{"flex":false,"grid":true}"#
+            }
+            // A stalled DevTools frontend still closes on ⌥⌘J instead of hanging the shortcut.
+            _ = await value("globalThis.riseDevTools.toggle = () => new Promise(() => {}); return 0", in: elements)
         }
         browser.toggleDevTools()
-        await waitUntil("⌥⌘J on Elements puts them away") { panel.shadow.isHidden && panel.tabID == nil }
+        await waitUntil("⌥⌘J puts a stalled DevTools panel away", 5) { panel.shadow.isHidden && panel.tabID == nil }
     }
 }

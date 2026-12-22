@@ -48,6 +48,225 @@ import RiseChromium
     }
     /// Narrower and DevTools stop being usable; the page keeps as much beside them.
     static let minimumWidth: CGFloat = 320, minimumPageWidth: CGFloat = 360
+    /// How long ⌥⌘J / ⌥⌘K waits for a stalled DevTools renderer before closing the panel directly.
+    static let toggleTimeout: TimeInterval = 1.0
+    /// Works around Chromium 159's Elements tree performance regressions on CSS-heavy pages:
+    /// 1) Deduplicates concurrent `CSS.enable` calls while `CSSModel` is still enabling.
+    /// 2) Caches `getLayoutPropertiesFromComputedStyle` per `CSSModel` (invalidating on style,
+    ///    class, id, stylesheet, pseudo-state, media-query and document changes) and bounds
+    ///    concurrent cold `CSS.getComputedStyleForNode` requests so large trees don't flood CDP
+    ///    or stall the inspected page and DevTools renderers.
+    /// 3) Skips `storeScrollPositions`/`restoreScrollPositions` on individual `DOMTreeElementWidget`
+    ///    rows, which never scroll themselves (`DOMTreeWidget` still restores tree scroll).
+    static let smoothElements = """
+    (() => {
+      const states = new WeakMap();
+      const liveModels = new Set();
+      const MAX_INFLIGHT = 6;
+
+      const flushQueued = () => {
+        for (const model of liveModels) states.get(model)?.flushQueued();
+      };
+
+      import('./core/sdk/sdk.js').then(SDK => {
+        const CSSModel = SDK.CSSModel?.CSSModel;
+        if (!CSSModel?.prototype) return;
+
+        const enabling = new WeakMap();
+        const wrapEnable = methodName => {
+          const orig = CSSModel.prototype[methodName];
+          if (typeof orig !== 'function') return;
+          CSSModel.prototype[methodName] = async function (...args) {
+            if (!this.isEnabled()) {
+              let pending = enabling.get(this);
+              if (pending) {
+                await pending;
+              } else {
+                let resolve;
+                pending = new Promise(r => { resolve = r; });
+                const done = () => {
+                  this.removeEventListener('ModelWasEnabled', done);
+                  if (enabling.get(this) === pending) enabling.delete(this);
+                  resolve();
+                };
+                this.addEventListener('ModelWasEnabled', done);
+                enabling.set(this, pending);
+                try {
+                  return await orig.apply(this, args);
+                } finally {
+                  done();
+                }
+              }
+            }
+            return orig.apply(this, args);
+          };
+        };
+        wrapEnable('getComputedStyle');
+        wrapEnable('getComputedStyleExtraFields');
+
+        const origLayout = CSSModel.prototype.getLayoutPropertiesFromComputedStyle;
+        if (typeof origLayout !== 'function') return;
+
+        const getState = model => {
+          let state = states.get(model);
+          if (state) return state;
+          const cache = new Map();
+          const queue = [];
+          let inFlight = 0;
+          let generation = 0;
+          let scheduled = false;
+
+          const schedule = () => {
+            if (scheduled || !queue.length || inFlight >= MAX_INFLIGHT) return;
+            scheduled = true;
+            setTimeout(() => { scheduled = false; drain(); }, 0);
+          };
+          const drain = () => {
+            while (inFlight < MAX_INFLIGHT && queue.length) {
+              const job = queue.shift();
+              if (job.gen !== generation) { job.resolve(null); continue; }
+              const dom = model.domModel?.();
+              if (dom && !dom.nodeForId(job.nodeId)) {
+                if (cache.get(job.nodeId) === job.promise) cache.delete(job.nodeId);
+                job.resolve(null);
+                continue;
+              }
+              inFlight++;
+              Promise.resolve(origLayout.call(model, job.nodeId)).then(
+                value => {
+                  if (job.gen !== generation || !value) {
+                    if (cache.get(job.nodeId) === job.promise) cache.delete(job.nodeId);
+                  }
+                  job.resolve(value);
+                },
+                () => {
+                  if (cache.get(job.nodeId) === job.promise) cache.delete(job.nodeId);
+                  job.resolve(null);
+                }
+              ).finally(() => {
+                inFlight--;
+                schedule();
+              });
+            }
+          };
+          const invalidate = () => {
+            generation++;
+            cache.clear();
+            for (const job of queue) {
+              job.gen = generation;
+              cache.set(job.nodeId, job.promise);
+            }
+          };
+          const reset = () => {
+            generation++;
+            cache.clear();
+            while (queue.length) queue.shift().resolve(null);
+          };
+          const flushQueued = () => {
+            while (queue.length) {
+              const job = queue.shift();
+              if (cache.get(job.nodeId) === job.promise) cache.delete(job.nodeId);
+              job.resolve(null);
+            }
+          };
+
+          for (const ev of ['StyleSheetChanged', 'PseudoStateForced', 'MediaQueryResultChanged']) {
+            model.addEventListener(ev, invalidate);
+          }
+          // Ignore the initial StyleSheetAdded burst emitted before CSS.enable finishes.
+          for (const ev of ['StyleSheetAdded', 'StyleSheetRemoved']) {
+            model.addEventListener(ev, () => { if (model.isEnabled()) invalidate(); });
+          }
+          const dom = model.domModel?.();
+          if (dom) {
+            dom.addEventListener('DocumentUpdated', reset);
+            const onAttr = event => {
+              const name = event?.data?.name;
+              if (name === 'class' || name === 'id' || name === 'style') { invalidate(); return; }
+              const id = event?.data?.node?.id;
+              if (id !== undefined) cache.delete(id);
+            };
+            dom.addEventListener('AttrModified', onAttr);
+            dom.addEventListener('AttrRemoved', onAttr);
+            dom.addEventListener('NodeRemoved', event => {
+              const id = event?.data?.node?.id;
+              if (id !== undefined) cache.delete(id);
+            });
+          }
+
+          state = {
+            cache,
+            reset,
+            flushQueued,
+            enqueue(nodeId) {
+              const gen = generation;
+              const job = { nodeId, gen, resolve: null, promise: null };
+              const promise = new Promise(resolve => { job.resolve = resolve; });
+              job.promise = promise;
+              queue.push(job);
+              cache.set(nodeId, promise);
+              if (inFlight < MAX_INFLIGHT) drain();
+              else schedule();
+              return promise;
+            }
+          };
+          states.set(model, state);
+          liveModels.add(model);
+          return state;
+        };
+
+        SDK.TargetManager?.TargetManager?.instance?.().observeModels(CSSModel, {
+          modelAdded() {},
+          modelRemoved(model) {
+            liveModels.delete(model);
+            states.get(model)?.reset();
+          }
+        });
+
+        CSSModel.prototype.getLayoutPropertiesFromComputedStyle = function (nodeId) {
+          if (nodeId === undefined || nodeId === null) return Promise.resolve(null);
+          const state = getState(this);
+          const cached = state.cache.get(nodeId);
+          if (cached) return cached;
+          return state.enqueue(nodeId);
+        };
+      }).catch(() => {});
+
+      const patchTreeRows = () => import('./panels/elements/elements.js').then(Elements => {
+        const Row = Elements.DOMTreeElementWidget?.DOMTreeElementWidget;
+        if (Row?.prototype) Row.prototype.elementsToRestoreScrollPositionsFor = () => [];
+      }).catch(() => {});
+      patchTreeRows();
+
+      import('./ui/legacy/legacy.js').then(UI => {
+        const Widget = UI.Widget?.Widget;
+        const origScrollEls = Widget?.prototype?.elementsToRestoreScrollPositionsFor;
+        if (typeof origScrollEls === 'function') {
+          Widget.prototype.elementsToRestoreScrollPositionsFor = function () {
+            if (this.element?.classList?.contains('elements-tree-expand-button')) return [];
+            return origScrollEls.call(this);
+          };
+        }
+      }).catch(() => {});
+
+      (async () => {
+        for (let tries = 0; tries < 150; tries++) {
+          try {
+            const UI = await import('./ui/legacy/legacy.js');
+            const inspector = UI.InspectorView.InspectorView.maybeGetInspectorViewInstance();
+            if (inspector?.tabbedPane) {
+              inspector.tabbedPane.addEventListener('TabSelected', event => {
+                if (event?.data?.tabId === 'elements') patchTreeRows();
+                else flushQueued();
+              });
+              return;
+            }
+          } catch {}
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+      })();
+    })();
+    """
     /// About a third of the window, within reason, or as dragged, leaving the
     /// page `room` of the window's width to keep some for itself.
     func width(in bounds: NSRect, room: CGFloat) -> CGFloat {
@@ -86,12 +305,18 @@ import RiseChromium
             }
             return null;
           })();
+          let switching = false;
           const show = async panel => {
             const found = await ready;
             if (!found) return false;
             const search = found.registry.getAction('elements.toggle-element-search');
-            await found.UI.ViewManager.ViewManager.instance().showView(panel);
-            if ((panel === 'elements') !== search.toggled()) await search.execute();
+            switching = true;
+            try {
+              await found.UI.ViewManager.ViewManager.instance().showView(panel);
+              if ((panel === 'elements') !== search.toggled()) await search.execute();
+            } finally {
+              switching = false;
+            }
             return true;
           };
           // Showing `panel` already, says so for Rise to put them away; otherwise shows it.
@@ -110,7 +335,16 @@ import RiseChromium
             const opening = \(opening.map { "'\($0.rawValue)'" } ?? "null");
             if (opening) await show(opening);
             const pane = found.inspector.tabbedPane;
-            pane.addEventListener('TabSelected', event => report(event.data.tabId));
+            pane.addEventListener('TabSelected', event => {
+              const id = event.data.tabId;
+              // Clicking away from Elements (e.g. Console or Network) leaves Inspect Element mode
+              // on in Chromium unless cancelled, which hijacks clicks on the page.
+              if (!switching && id !== 'elements') {
+                const search = found.registry.getAction('elements.toggle-element-search');
+                if (search?.toggled()) search.execute();
+              }
+              report(id);
+            });
             report(pane.selectedTabId);
           })();
         })();
@@ -156,6 +390,19 @@ enum DevToolsTool: String {
         panel.events.onClose = { [weak self] view in
             guard let self, view === self.devTools.frontend else { return }
             self.closeDevTools()
+        }
+        panel.events.onCrash = { [weak self] view in
+            guard let self else { return }
+            if view === self.devTools.frontend {
+                self.closeDevTools()
+            } else if view === self.devTools.toolbox {
+                self.devTools.toolbox?.delegate = nil
+                self.devTools.toolbox?.close()
+                self.devTools.toolbox?.removeFromSuperview()
+                self.devTools.toolbox = nil
+                self.devTools.inspectedBounds = nil
+                self.layoutDevToolsMotion()
+            }
         }
         panel.events.onPopup = { [weak self] opener, popup, url in
             guard let self, opener === self.devTools.frontend, url.lastPathComponent == "device_mode_emulation_frame.html" else { return false }
@@ -221,14 +468,24 @@ enum DevToolsTool: String {
         guard let page = tab.page as? ChromiumPage else { if panel.isOpen, panel.tabID == tab.id { closeDevTools() } else { NSSound.beep() }; return }
         if panel.isOpen, panel.tabID == tab.id, let frontend = panel.frontend as? RCBrowserView {
             // DevTools know best which panel they show, whatever was clicked in them since.
+            // If their renderer is stalled or dead, don't let the shortcut hang: close the panel.
+            var settled = false
+            let fallback = DispatchWorkItem { [weak self, weak frontend] in
+                guard !settled, let self, let frontend, self.devTools.frontend === frontend, self.devTools.isOpen else { return }
+                settled = true
+                self.closeDevTools()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + DevToolsPanel.toggleTimeout, execute: fallback)
             frontend.evaluateFunctionBody("return await globalThis.riseDevTools?.toggle(panel) ?? 'missing';", arguments: ["panel": tool.rawValue],
-                                          frame: nil, world: nil) { [weak self, weak frontend] result, _ in
+                                          frame: nil, world: nil) { [weak self, weak frontend] result, error in
+                guard !settled else { return }
+                settled = true; fallback.cancel()
                 guard let self, let frontend, self.devTools.frontend === frontend, self.devTools.isOpen else { return }
                 switch result as? String {
                 case "switched": self.devTools.shownPanel = tool.rawValue
                 case "shown": self.closeDevTools()
-                // Not ready to say, as Rise last heard.
-                default: if self.devTools.shownPanel == tool.rawValue { self.closeDevTools() }
+                // Not ready to say, or failed: close if already on that panel or the frontend errored.
+                default: if error != nil || self.devTools.shownPanel == tool.rawValue { self.closeDevTools() }
                 }
             }
             window?.makeFirstResponder(frontend)
@@ -280,6 +537,7 @@ enum DevToolsTool: String {
         // DevTools paint the page's size on it as it's resized, which Rise's slide does on every frame.
         frontend.addUserScript(DevToolsPanel.quietResizes, world: nil, mainFrameOnly: true, handlers: [])
         frontend.addUserScript(DevToolsPanel.undocked, world: nil, mainFrameOnly: true, handlers: [])
+        frontend.addUserScript(DevToolsPanel.smoothElements, world: nil, mainFrameOnly: true, handlers: [])
         frontend.delegate = panel.events
         // They open ready to pick an element in the page, or on the console, unless an element
         // was picked to open them; and say which panel they show from then on.
@@ -430,6 +688,7 @@ enum DevToolsTool: String {
 @MainActor final class DevToolsEvents: NSObject, RCBrowserViewDelegate {
     var onContextMenu: ((RCContextMenu, RCBrowserView) -> Void)?
     var onClose: ((RCBrowserView) -> Void)?
+    var onCrash: ((RCBrowserView) -> Void)?
     /// The panel they show, as they change it.
     var onPanel: ((RCBrowserView, String) -> Void)?
     var onPopup: ((_ opener: RCBrowserView, _ popup: RCBrowserView, URL) -> Bool)?
@@ -467,5 +726,8 @@ enum DevToolsTool: String {
     /// Their close button.
     nonisolated func browserViewDidRequestClose(_ browserView: RCBrowserView) {
         MainActor.assumeIsolated { onClose?(browserView) }
+    }
+    nonisolated func browserViewDidCrash(_ browserView: RCBrowserView) {
+        MainActor.assumeIsolated { onCrash?(browserView) }
     }
 }
