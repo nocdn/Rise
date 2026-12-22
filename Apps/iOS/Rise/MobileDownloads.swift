@@ -15,7 +15,12 @@ import WebKit
         let id: UUID
         let url: URL
         let date: Date
-        var state: State
+        var state: State {
+            didSet {
+                guard state != oldValue else { return }
+                RiseLog.note(.downloads, "\(state)", ["kind": url.pathExtension, "bytes": Int(receivedBytes), "took": Date().timeIntervalSince(date)*1000])
+            }
+        }
         var receivedBytes: Int64 = 0
         var totalBytes: Int64 = 0
         var bytesPerSecond: Double = 0

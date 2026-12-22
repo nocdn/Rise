@@ -6,6 +6,15 @@ public struct HistoryEntry: Codable, Equatable {
     public var visits: Int
     public var lastVisited: Date
 }
+extension HistoryEntry {
+    init(_ record: SharedHistoryRecord) {
+        self.init(url: record.url, title: record.title, visits: record.visits, lastVisited: record.lastVisited)
+    }
+    /// The order History keeps its pages in: the latest visited first.
+    static func isBefore(_ a: Self, _ b: Self) -> Bool {
+        a.lastVisited == b.lastVisited ? a.url < b.url : a.lastVisited > b.lastVisited
+    }
+}
 
 /// Bounded frecency ranking: literal URL prefixes outrank text matches;
 /// within a match tier, frequently and recently visited pages rise to the top.
@@ -18,14 +27,17 @@ public final class BrowsingHistory {
     private var searchable: [Searchable]?
     /// Kept by address across changes, so a visit only lowers what's new or retitled.
     private var searchableByAddress: [String: Searchable] = [:]
+    private static func searchable(_ entry: HistoryEntry) -> Searchable {
+        let title = entry.title.lowercased(), address = entry.url.lowercased()
+        return Searchable(source: entry.title, title: title, text: Array((title + " " + address).precomposedStringWithCanonicalMapping.utf8),
+                          forms: forms(address, for: "ab"), shortForm: forms(address, for: "a")[0])
+    }
     private var searchableEntries: [Searchable] {
         if let searchable { return searchable }
         var kept: [String: Searchable] = [:]
         let made = entries.map { entry -> Searchable in
             if let known = searchableByAddress[entry.url], known.source == entry.title { kept[entry.url] = known; return known }
-            let title = entry.title.lowercased(), address = entry.url.lowercased()
-            let value = Searchable(source: entry.title, title: title, text: Array((title + " " + address).precomposedStringWithCanonicalMapping.utf8),
-                                   forms: Self.forms(address, for: "ab"), shortForm: Self.forms(address, for: "a")[0])
+            let value = Self.searchable(entry)
             kept[entry.url] = value
             return value
         }
@@ -35,7 +47,19 @@ public final class BrowsingHistory {
     /// Gets what typing matches against ready, so the first keystroke doesn't wait for it.
     public func prepareForTyping() { _ = searchableEntries; _ = weighedPages }
     /// An address's parts that finding where typing leads needs, parsed once for each address.
-    private struct ParsedAddress { let url: URL?, site: URL?, forms: [String], shortForm: String }
+    private struct ParsedAddress {
+        let url: URL?, site: URL?, forms: [String], shortForm: String
+        /// The site it stands for in an empty address field, if it may (`startPageSuggestions`).
+        let startSite: String?
+        init(_ address: String) {
+            let key = BrowsingHistory.key(URL(string: address))
+            url = URL(string: address)
+            site = url.flatMap(BrowsingHistory.site(of:))
+            forms = key.map { BrowsingHistory.forms($0, for: "ab").map { $0.lowercased() } } ?? []
+            shortForm = key.map { BrowsingHistory.forms($0, for: "a")[0].lowercased() } ?? ""
+            startSite = url.flatMap { BrowsingHistory.isStartPageDestination($0) ? BrowsingHistory.suggestionSite($0) : nil }
+        }
+    }
     private var parsedAddresses: [String: ParsedAddress] = [:]
     /// Each page's weight for `destination`, its visits and typings, with its address parsed:
     /// the same for every keystroke until the history changes.
@@ -59,10 +83,7 @@ public final class BrowsingHistory {
     }
     private func parsed(_ address: String) -> ParsedAddress {
         if let known = parsedAddresses[address] { return known }
-        let url = URL(string: address), key = Self.key(url)
-        let value = ParsedAddress(url: url, site: url.flatMap(Self.site(of:)),
-                                  forms: key.map { Self.forms($0, for: "ab").map { $0.lowercased() } } ?? [],
-                                  shortForm: key.map { Self.forms($0, for: "a")[0].lowercased() } ?? "")
+        let value = ParsedAddress(address)
         if parsedAddresses.count > 20_000 { parsedAddresses.removeAll(keepingCapacity: true) }
         parsedAddresses[address] = value
         return value
@@ -89,6 +110,9 @@ public final class BrowsingHistory {
         public let storageURL: URL
         private let ready = DispatchSemaphore(value: 0)
         fileprivate var decoded: (storage: Storage, entries: [HistoryEntry])?
+        /// The history made from this, which takes what typing needs of its pages once that's
+        /// worked out here too. Only touched on the main thread.
+        fileprivate weak var history: BrowsingHistory?
         public init(storageURL: URL) {
             self.storageURL = storageURL
             DispatchQueue.global(qos: .userInitiated).async { [self] in
@@ -97,7 +121,15 @@ public final class BrowsingHistory {
                     saved.clock = max(saved.clock, saved.snapshot.maximumClock)
                     decoded = (saved, saved.snapshot.entries)
                 }
+                let entries = decoded?.entries ?? []
                 ready.signal()
+                nonisolated(unsafe) var addresses: [String: ParsedAddress] = [:]
+                nonisolated(unsafe) var searchable: [String: Searchable] = [:]
+                for entry in entries { addresses[entry.url] = ParsedAddress(entry.url); searchable[entry.url] = BrowsingHistory.searchable(entry) }
+                DispatchQueue.main.async { [self] in
+                    history?.parsedAddresses.merge(addresses) { mine, _ in mine }
+                    history?.searchableByAddress.merge(searchable) { mine, _ in mine }
+                }
             }
         }
         fileprivate func wait() -> (storage: Storage, entries: [HistoryEntry])? { ready.wait(); ready.signal(); return decoded }
@@ -109,6 +141,7 @@ public final class BrowsingHistory {
         } else {
             self.init(storageURL: preload.storageURL)
         }
+        preload.history = self
     }
     private init(storageURL: URL, decoded: (storage: Storage, entries: [HistoryEntry])) {
         self.storageURL = storageURL
@@ -162,11 +195,8 @@ public final class BrowsingHistory {
         record.counts[storage.deviceID] = min(1_000_000, (record.counts[storage.deviceID] ?? 0)+1)
         if !title.isEmpty { record.title = String(title.prefix(512)); record.titleVersion = version }
         storage.snapshot.records[id] = record
-        entries = storage.snapshot.entries
-        if storage.snapshot.records.count > Self.maximumEntries {
-            let keep = Set(entries.map { SharedHistoryRecord.id(for: $0.url) })
-            storage.snapshot.records = storage.snapshot.records.filter { $0.value.counts.isEmpty || keep.contains($0.key) }
-        }
+        // Every page visited is among the entries, so those this pushes out are all there is to forget.
+        for dropped in place(record) { storage.snapshot.records[SharedHistoryRecord.id(for: dropped.url)] = nil }
         dirty = true; onChange?()
     }
 
@@ -175,7 +205,24 @@ public final class BrowsingHistory {
         let id = SharedHistoryRecord.id(for: key), title = String(title.prefix(512))
         guard var record = storage.snapshot.records[id], record.visits > 0, record.title != title else { return }
         record.title = title; record.titleVersion = nextVersion(); storage.snapshot.records[id] = record
-        entries = storage.snapshot.entries; dirty = true; onChange?()
+        place(record); dirty = true; onChange?()
+    }
+    /// Puts one page where it now goes among the entries, as sorting them all again would, and
+    /// gives those there's no longer room for.
+    @discardableResult private func place(_ record: SharedHistoryRecord) -> [HistoryEntry] {
+        let entry = HistoryEntry(record)
+        var next = entries
+        if let old = next.firstIndex(where: { $0.url == entry.url }) { next.remove(at: old) }
+        var low = 0, high = next.count
+        while low < high {
+            let middle = (low+high)/2
+            if HistoryEntry.isBefore(next[middle], entry) { low = middle+1 } else { high = middle }
+        }
+        next.insert(entry, at: low)
+        let dropped = Array(next.dropFirst(Self.maximumEntries))
+        next.removeLast(dropped.count)
+        entries = next
+        return dropped
     }
 
     /// Removes the visit record and its suggestion ranking on every synced device.
@@ -260,8 +307,7 @@ public final class BrowsingHistory {
         guard limit > 0 else { return [] }
         var sites: [String: (entry: HistoryEntry, score: Double, lastUsed: Date)] = [:]
         for entry in entries {
-            guard let url = URL(string: entry.url), Self.isStartPageDestination(url),
-                  let site = Self.suggestionSite(url) else { continue }
+            guard let site = parsed(entry.url).startSite else { continue }
             let chosen = storage.typed?[entry.url]
             let lastUsed = max(entry.lastVisited, chosen?.last ?? .distantPast)
             let age = max(0, date.timeIntervalSince(lastUsed)/86400)

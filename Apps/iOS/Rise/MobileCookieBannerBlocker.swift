@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 import WebKit
 
 /// Consent automation runs in an isolated world. Only bundled, named CMP functions may
@@ -13,6 +14,8 @@ import WebKit
     private static var catalog: Catalog?
     private struct Catalog { let script: WKUserScript; let rules: CookieConsentRules }
     private static let loading: Task<Catalog, Error> = Task { @MainActor in
+        let started = CACurrentMediaTime()
+        defer { RiseLog.note(.launch, "Cookie rules ready", ["took": (CACurrentMediaTime()-started)*1000]) }
         guard let directory = Bundle.main.resourceURL else { throw CookieConsentRules.Failure.resources }
         let rules = try await Task.detached(priority: .userInitiated) { try CookieConsentRules.load(from: directory) }.value
         let value = Catalog(script: WKUserScript(source: rules.source, injectionTime: .atDocumentEnd,

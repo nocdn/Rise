@@ -1,0 +1,21 @@
+[Unit]
+Description=Rise for iPhone's logs, from Send Logs
+After=network.target
+
+[Service]
+User=ubuntu
+UMask=0027
+EnvironmentFile=/etc/rise-logs.env
+ExecStart=/usr/bin/python3 -I /opt/rise-logs/server.py
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ReadWritePaths=/srv/rise-logs
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

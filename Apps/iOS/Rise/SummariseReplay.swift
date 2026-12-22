@@ -305,7 +305,7 @@ import UIKit
         var result = Result()
         SummariseView.replayWithoutAccessories = !accessories
         forceSoftwareKeyboard()
-        if prewarm { KeyboardWarmer.warm(in: controller.view.window, like: SummariseView.followUpTraits) }
+        if prewarm { KeyboardWarmer.warm(.followUp, in: controller.view.window, like: SummariseView.followUpTraits) }
         controller.webView.loadHTMLString(page, baseURL: URL(string: "https://lalinsky.com/"))
         for _ in 0..<250 where controller.webView.isLoading { try? await Task.sleep(for: .milliseconds(20)) }
         try? await Task.sleep(for: .milliseconds(800))

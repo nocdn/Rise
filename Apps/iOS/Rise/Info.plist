@@ -48,6 +48,9 @@
         <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string><string>rise</string></array>
     </dict></array>
     <key>RiseCloudKitEnabled</key><true/>
+    <!-- Where Send Logs sends to, from scripts/ios-ota.py; empty, as in every other build, there's no log. -->
+    <key>RiseLogsURL</key><string>$(RISE_LOGS_URL)</string>
+    <key>RiseLogsToken</key><string>$(RISE_LOGS_TOKEN)</string>
     <key>UIBackgroundModes</key><array><string>remote-notification</string></array>
     <!-- Downloads land in Documents/Downloads, shown in Files under On My iPhone › Rise. -->
     <key>UIFileSharingEnabled</key><true/>

@@ -354,13 +354,15 @@ import Foundation
     /// updates, fetched batches, status changes), and the cache holds every tab's and history
     /// entry's CloudKit fields, megabytes once a device has synced for a while.
     static let persistDelay: TimeInterval = 0.5
+    static let idlePersistDelay: TimeInterval = 10
     private var persistPending = false
     /// Notes a change to save. Changes within `persistDelay` share one write, encoded off the main
     /// thread, so neither the keyboard nor typing waits on it. `flush` writes at once.
     private func persist() {
         guard !persistPending else { return }
         persistPending = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.persistDelay) { [weak self] in
+        // With sync off it's only there for when it's turned on, and it's written as the app's left.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (isEnabled ? Self.persistDelay : Self.idlePersistDelay)) { [weak self] in
             MainActor.assumeIsolated { self?.writeCache() }
         }
     }

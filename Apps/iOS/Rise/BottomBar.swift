@@ -31,6 +31,10 @@ final class BottomBar: UIView {
     let waveform = VoiceWaveform()
     private(set) var isListening = false
     let moreButton = AnimatedSymbolButton(symbol: "ellipsis", pointSize: 14)
+    /// The space between New Page and More, which held opens a menu with Send Logs. Only a build
+    /// with somewhere to send them has it.
+    private let logsButton: UIButton? = RiseLog.isOn ? UIButton(type: .custom) : nil
+    var onSendLogs: (() -> Void)?
     /// The download's landing kick stays independent of the button's normal press scale.
     let moreLanding = UIView()
     private(set) var pageHint: ToolbarPageHint?
@@ -106,24 +110,24 @@ final class BottomBar: UIView {
     let menu = MenuPanel()
     let tabMenu = TabMenuPanel()
     /// More's Find: a find field.
-    let find = FindPanel()
+    var find: FindPanel { late(.find, { FindPanel() }) { $0.buttons+[$0.modeButton, $0.sendButton] } }
     /// Site protections, currently a visual preview.
-    let siteSettings = SiteSettingsPanel()
-    let appSettings = AppSettingsPanel()
-    let aiOptions = AIOptionsPanel()
-    let aiPrompt = AIPromptPanel()
+    var siteSettings: SiteSettingsPanel { late(.siteSettings, SiteSettingsPanel.init) { $0.buttons } }
+    var appSettings: AppSettingsPanel { late(.appSettings, AppSettingsPanel.init) { $0.buttons } }
+    var aiOptions: AIOptionsPanel { late(.aiOptions, AIOptionsPanel.init) { $0.buttons } }
+    var aiPrompt: AIPromptPanel { late(.aiPrompt, AIPromptPanel.init) { $0.buttons } }
     /// Settings' Source, Edit: the contact card's copy that Autofill fills from.
-    let autofillInfo = AutofillInfoPanel()
-    let privacyPolicy = PrivacyPolicyPanel()
+    var autofillInfo: AutofillInfoPanel { late(.autofillInfo, { AutofillInfoPanel() }) { $0.buttons } }
+    var privacyPolicy: PrivacyPolicyPanel { late(.privacyPolicy, { PrivacyPolicyPanel() }) { $0.buttons } }
     /// More's Downloads: the list of downloads.
     let downloads = DownloadsPanel()
     let history = HistoryPanel()
     /// The selection menu's Font info.
-    let fontInfo = FontInfoPanel()
+    var fontInfo: FontInfoPanel { late(.fontInfo, FontInfoPanel.init) { $0.buttons } }
     /// A held link's Summarise.
-    let linkSummary = LinkSummaryPanel()
+    var linkSummary: LinkSummaryPanel { late(.linkSummary, LinkSummaryPanel.init) { $0.buttons } }
     /// Encode → QR Code, from the selection's menu or a held link's.
-    let encoded = EncodedPanel()
+    var encoded: EncodedPanel { late(.encoded, EncodedPanel.init) { $0.buttons } }
     /// Which panel the bar grows into.
     var panel = Panel.search
     /// The search's, and the address's, distance from the panel's top.
@@ -146,7 +150,51 @@ final class BottomBar: UIView {
     private var copySuccessTask: Task<Void, Never>?
     /// Whichever of the row, the search and the menu is showing, if any.
     private(set) var shown: UIView?
-    private var contents: [UIView] { [home, search, menu, tabMenu, find, siteSettings, appSettings, aiOptions, aiPrompt, autofillInfo, privacyPolicy, downloads, history, fontInfo, linkSummary, encoded] }
+    private var contents: [UIView] { [home, search, menu, tabMenu]+Self.latePanels.compactMap { latePanels[$0] }+[downloads, history] }
+
+    // MARK: Panels made late
+
+    /// The panels a tap or two away, made when they're first asked for or in a quiet moment
+    /// (`makeNextLatePanel`): making them all was most of what a launch waited for. From the back.
+    static let latePanels: [Panel] = [.find, .siteSettings, .appSettings, .aiOptions, .aiPrompt, .autofillInfo, .privacyPolicy, .fontInfo, .linkSummary, .encoded]
+    private var latePanels: [Panel: UIView] = [:]
+    private var setUps: [Panel: [(UIView) -> Void]] = [:]
+    private func late<Content: UIView>(_ panel: Panel, _ make: () -> Content, buttons: (Content) -> [UIButton]) -> Content {
+        if let made = latePanels[panel] as? Content { return made }
+        let view = make()
+        latePanels[panel] = view
+        UIView.performWithoutAnimation {
+            let behind = Self.latePanels.prefix { $0 != panel }.compactMap { latePanels[$0] }.last ?? tabMenu
+            insertSubview(view, aboveSubview: behind)
+            hide(view)
+            for button in buttons(view) { ticks(button) }
+            for setUp in setUps.removeValue(forKey: panel) ?? [] { setUp(view) }
+            // Laid out as the rest are, so it's in place for whatever opens it.
+            if bounds.width > 0 { setNeedsLayout(); layoutIfNeeded(); view.layoutIfNeeded() }
+        }
+        return view
+    }
+    func isMade(_ panel: Panel) -> Bool { !Self.latePanels.contains(panel) || latePanels[panel] != nil }
+    /// Sets a panel up as it's made, or now if it has been.
+    func whenMade<Content: UIView>(_ panel: Panel, _ setUp: @escaping (Content) -> Void) {
+        if let made = latePanels[panel] as? Content { setUp(made) }
+        else { setUps[panel, default: []].append { view in if let view = view as? Content { setUp(view) } } }
+    }
+    /// Puts the keyboard away from whichever of the panels with fields have been made.
+    func endEditingInPanels(except kept: Panel? = nil) {
+        for panel in [Panel.aiOptions, .aiPrompt, .autofillInfo] where panel != kept { latePanels[panel]?.endEditing(true) }
+    }
+    /// Makes one more of them, so opening it later needn't. False once there are none left.
+    func makeNextLatePanel() -> Bool {
+        guard let next = Self.latePanels.first(where: { latePanels[$0] == nil }) else { return false }
+        _ = view(of: next)
+        return true
+    }
+    private func hide(_ view: UIView) {
+        view.alpha = 0
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+    }
     /// Collapsed, only the strip remains; set it inside an animation to animate.
     var isCollapsed = false {
         didSet {
@@ -255,9 +303,7 @@ final class BottomBar: UIView {
         home.addSubview(row)
         for view in contents {
             addSubview(view)
-            view.alpha = 0
-            view.isUserInteractionEnabled = false
-            view.accessibilityElementsHidden = true
+            hide(view)
         }
         show(home, animated: false)
         addSubview(loadingLine)
@@ -287,23 +333,30 @@ final class BottomBar: UIView {
             }, for: [.touchUpInside, .touchUpOutside, .touchDragExit, .touchCancel])
         }
 
+        if let logsButton {
+            logsButton.accessibilityLabel = "Logs"
+            logsButton.menu = UIMenu(children: [UIAction(title: "Send Logs", image: UIImage(systemName: "paperplane")) { [weak self] _ in self?.onSendLogs?() }])
+            row.addSubview(logsButton)
+        }
         for button in [tabsButton, newPageButton] { row.addSubview(button) }
         row.addSubview(moreLanding)
         moreLanding.addSubview(moreButton)
-        for button in [tabsButton, newPageButton, moreButton]+menu.address.buttons+[search.clearButton, search.privateButton, tabMenu.incognitoRow, tabMenu.historyButton, history.closeButton]+menu.buttons+siteSettings.buttons+appSettings.buttons+aiOptions.buttons+aiPrompt.buttons+autofillInfo.buttons+privacyPolicy.buttons+fontInfo.buttons+linkSummary.buttons+encoded.buttons+downloads.buttons+find.buttons+[find.modeButton, find.sendButton] {
-            // A light, crisp tap as the finger lands, rather than a soft thud; actions wait for it to lift.
-            button.addAction(UIAction { [weak self, weak button] _ in
-                guard let self else { return }
-                // A running translation reserves its one click for the recognised hold.
-                if button === menu.address.translateButton, menu.address.translateButton.symbolName == "page-translation-loading" { return }
-                tap.impactOccurred(intensity: 0.5)
-            }, for: .touchDown)
-        }
+        for button in [tabsButton, newPageButton, moreButton]+menu.address.buttons+[search.clearButton, search.privateButton, tabMenu.incognitoRow, tabMenu.historyButton, history.closeButton]+menu.buttons+downloads.buttons { ticks(button) }
         downloads.onTouchDown = { [weak self] in self?.tap.impactOccurred(intensity: 0.5) }
         tap.prepare()
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// A light, crisp tap as the finger lands, rather than a soft thud; actions wait for it to lift.
+    private func ticks(_ button: UIControl) {
+        button.addAction(UIAction { [weak self, weak button] _ in
+            guard let self else { return }
+            // A running translation reserves its one click for the recognised hold.
+            if button === menu.address.translateButton, menu.address.translateButton.symbolName == "page-translation-loading" { return }
+            tap.impactOccurred(intensity: 0.5)
+        }, for: .touchDown)
+    }
 
     /// A successful copy briefly acknowledges the action in More, using Send/Stop's icon swap.
     func showCopySuccess() {
@@ -335,10 +388,12 @@ final class BottomBar: UIView {
         #endif
     }
 
-    /// Shows the row of buttons, or a panel's contents, swapping them with a quick crossfade, each
-    /// softly blurred as it passes.
+    /// Shows the row of buttons, or a panel's contents, swapping them with a quick crossfade.
     func showContents(of panel: Panel?, animated: Bool = true) {
-        let view: UIView? = switch panel {
+        show(panel.map(view(of:)) ?? home, animated: animated)
+    }
+    private func view(of panel: Panel) -> UIView {
+        switch panel {
         case .search: search
         case .menu: menu
         case .tabMenu: tabMenu
@@ -354,9 +409,7 @@ final class BottomBar: UIView {
         case .fontInfo: fontInfo
         case .linkSummary: linkSummary
         case .encoded: encoded
-        case nil: home
         }
-        show(view, animated: animated)
     }
 
     /// Swaps New Page's plus for the waveform while a hold listens, and back, as icons swap elsewhere.
@@ -389,7 +442,7 @@ final class BottomBar: UIView {
         search.transform = .identity
         if UIAccessibility.isReduceMotionEnabled {
             for view in [menu]+earlier { view.alpha = 0; view.transform = .identity }
-        } else { BlurCrossfade.swap(from: menu, to: nil, alsoHiding: earlier) }
+        } else { BlurCrossfade.swap(from: menu, to: nil, alsoHiding: earlier, style: .surface) }
     }
 
     func restoreAddress() {
@@ -412,7 +465,7 @@ final class BottomBar: UIView {
             next?.transform = .identity
             return
         }
-        BlurCrossfade.swap(from: previous, to: next, alsoHiding: earlier)
+        BlurCrossfade.swap(from: previous, to: next, alsoHiding: earlier, style: .surface)
     }
 
     /// Freeze the current poses before starting another swap, and keep every visible outgoing
@@ -460,6 +513,8 @@ final class BottomBar: UIView {
         let menuSide = Self.menuSize
         moreLanding.bounds = CGRect(x: 0, y: 0, width: menuSide, height: menuSide)
         moreLanding.center = CGPoint(x: bounds.width-centre, y: midY)
+        let gap = (from: newPageButton.center.x+Self.newPageSize.width/2, to: moreLanding.center.x-menuSide/2)
+        logsButton?.frame = CGRect(x: gap.from+4, y: midY-22, width: max(0, gap.to-gap.from-8), height: 44)
         translationStatus?.bounds = CGRect(x: 0, y: 0, width: 44, height: 44)
         translationStatus?.center = CGPoint(x: moreLanding.center.x-ToolbarPageHint.leadingDistance, y: midY)
         moreButton.bounds = CGRect(x: 0, y: 0, width: menuSide, height: menuSide)
@@ -476,18 +531,19 @@ final class BottomBar: UIView {
         place(search, Self.searchTop, SearchPanel.height)
         place(menu, Self.searchTop, MenuPanel.height(width: bounds.width))
         place(tabMenu, Self.searchTop, TabMenuPanel.height)
-        place(find, Self.searchTop, SearchPanel.fieldHeight+find.answerHeight)
-        place(siteSettings, Self.searchTop, SiteSettingsPanel.height)
-        place(appSettings, Self.searchTop, AppSettingsPanel.height)
-        place(aiOptions, Self.searchTop, AIOptionsPanel.height)
         let safeBottom = window?.safeAreaInsets.bottom ?? 0
-        place(aiPrompt, Self.searchTop, max(0, bounds.height-Self.searchTop-max(safeBottom, 16)))
-        place(privacyPolicy, Self.searchTop, max(0, bounds.height-Self.searchTop-max(safeBottom,16)))
-        place(autofillInfo, Self.searchTop, max(0, bounds.height-Self.searchTop-max(safeBottom, 16)))
-        // To the bar's bottom edge, its last lines fading under it.
-        place(fontInfo, Self.searchTop, max(0, bounds.height-Self.searchTop))
-        place(linkSummary, Self.searchTop, max(0, bounds.height-Self.searchTop-max(safeBottom, 16)))
-        place(encoded, Self.searchTop, max(0, bounds.height-Self.searchTop-max(safeBottom, 16)))
+        for (late, view) in latePanels {
+            let height = switch late {
+            case .find: SearchPanel.fieldHeight+find.answerHeight
+            case .siteSettings: SiteSettingsPanel.height
+            case .appSettings: AppSettingsPanel.height
+            case .aiOptions: AIOptionsPanel.height
+            // To the bar's bottom edge, its last lines fading under it.
+            case .fontInfo: max(0, bounds.height-Self.searchTop)
+            default: max(0, bounds.height-Self.searchTop-max(safeBottom, 16))
+            }
+            place(view, Self.searchTop, height)
+        }
         let historyHeight = Self.historyHeight(screenHeight: superview?.bounds.height ?? bounds.height,
                                                safeTop: window?.safeAreaInsets.top ?? 0)
         place(history, Self.searchTop, max(0, historyHeight-Self.searchTop-max(safeBottom,16)))

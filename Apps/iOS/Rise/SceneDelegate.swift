@@ -279,7 +279,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             ?? (urls.contains(where: Self.isDownloadsLink) ? .downloads : nil)
         let browser = LaunchSignposts.interval("Browser init") {
             BrowserViewController(opensSearchOnFirstAppearance: action == nil && BackgroundSearch.opensNewPage, sessionStore: .shared, tabSync: sync,
-                previewCacheURL: URL.cachesDirectory.appendingPathComponent("TabPreviews"))
+                previewCacheURL: TabPreviewCache.defaultFolder())
         }
         window.rootViewController = browser
         self.window = window
@@ -318,6 +318,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if let window { (window.rootViewController as? BrowserViewController)?.quickActions.setActive(false, in: window) }
         (window?.rootViewController as? BrowserViewController)?.panelMotion.stop()
         (window?.rootViewController as? BrowserViewController)?.setTabPreviewsActive(false)
+        (window?.rootViewController as? BrowserViewController)?.saveLaunchCover()
         saveSession()
     }
     private var enteredBackground: Date?
@@ -327,6 +328,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         (window?.rootViewController as? BrowserViewController)?.saveLaunchCover()
         (window?.rootViewController as? BrowserViewController)?.backgroundSearch.enteredBackground()
         (window?.rootViewController as? BrowserViewController)?.lockPrivateTabs()
+        (window?.rootViewController as? BrowserViewController)?.restPictures()
         saveSession()
     }
     func sceneDidDisconnect(_ scene: UIScene) { saveSession() }
@@ -336,6 +338,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         #endif
         let browser = window?.rootViewController as? BrowserViewController
         if let window { browser?.quickActions.setActive(true, in: window) }
+        browser?.launchCoverWentStale()
         browser?.applyPendingChanges()
         // The UK county of a card picked offline, or before Rise looked counties up.
         AutofillStore.shared.lookUpCounties()
@@ -358,6 +361,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 /// Shakes that nothing on screen used, such as a search field clearing itself, reach the
 /// window: the browser in front brings back a closed tab, or the system's shake to undo runs.
 final class RiseWindow: UIWindow {
+    /// When the screen was last touched, for work that can wait until it isn't being.
+    @MainActor private(set) static var lastTouched: CFTimeInterval = 0
+    override func sendEvent(_ event: UIEvent) {
+        if event.type == .touches { Self.lastTouched = CACurrentMediaTime() }
+        TouchWatch.shared.send(event) { super.sendEvent(event) }
+    }
     override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
         guard motion == .motionShake, let browser = frontBrowser, browser.reopenClosedTab() else {
             return super.motionEnded(motion, with: event)

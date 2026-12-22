@@ -807,6 +807,29 @@ Measured on the iPhone (ProMotion, iOS 27.2) unless noted.
   other cards to be waiting behind the shrinking page. Button entry now sets the grid fully
   visible before committing the flight and makes no incoming blurred copy. The outgoing
   grid crossfade when choosing a tab still runs after the flight's first commit.
+- **The panels' own blur went (22 December 2026):** the user asked for the large blurs to go, as
+  the bar's contents swapping behind an expanding panel hardly showed theirs, and to keep the
+  icons' and other small ones. `BlurCrossfade`'s `.surface` has no radius now, so opening a panel
+  copies nothing; its fades, scale and timing are as they were. The small blurs are drawn and
+  softened in one go on the processor (`ScreenBitmap`) rather than on Core Image.
+- **Taps on a moving deck (22 December 2026):** "when I'm swiping and I see a tab I tap it and it
+  doesn't open". The scroll view took the first touch to stop itself, and the card under the
+  finger had usually moved on by the second. `TabDeckTap` opens the card *drawn* under the
+  finger, however fast it's going: within 0.4 s, 10 pt of where it began, and slower than
+  200 pt/s once it's more than 6 pt away. Anything longer or further still catches, drags or
+  flings the deck. Its card shows the press after 70 ms, so a swipe never flashes one.
+- **Pictures crossfade into their pages (22 December 2026):** "could it be done with a quick but
+  smooth crossfade instead of an immediate switch?" A card grown to fill the window used to be
+  taken away in one frame, and a tab that had yet to load went from its picture to white and a
+  spinner, then the page. Its picture now stays as the page's cover (`coverPage`, `landOnPage`),
+  the same one a cold launch has. A page that's there fades in over 0.2 s; one that isn't, over
+  0.25 s, 0.3 s after it has loaded or 1.5 s after it first paints, whichever's first. Touching the
+  page shows it at once (0.15 s) if it has painted. Turning a flight round, or letting a swipe go
+  short, still ends on the replica, which is the page as it is.
+  - Checked by recording it with inverted pictures: brightness went from 17 to 235 over 0.23 s at
+    a launch, and from 64 to 188 over 0.24 s in a tab, on an even S-curve.
+  - The keyboard's warming began as a page finished loading and held a fade up for a second, so
+    `isQuiet` now waits for the cover to have gone.
 - **Sideways swiping through the deck (8 November 2026),** with `tabsSwipe` on the iPhone 14
   Pro: an update (the deck's layout and its commit) costs about 1.8 ms, and Animation Hitches
   traces found no hitches across the sweeps. The worst updates are the first time a card comes
@@ -1004,7 +1027,7 @@ Measured on the iPhone (ProMotion, iOS 27.2) unless noted.
     --last 1` reports the phases' frame rates and each dropped frame with what happened near it.
   - **When to use it:** when he says "the last one was choppy", read that record.
 - **Animation Hitches traces:** `xcrun xctrace record --template 'Animation Hitches' --device
-  00008120-000275180C10201E --time-limit 30s --launch -- dev.bartosz.Rise.iOS …`. xctrace knows the
+  <UDID> --time-limit 30s --launch -- dev.bartosz.Rise.iOS …`. xctrace knows the
   iPhone by that UDID, not devicectl's.
 - **Frame strips from recordings:** `ffmpeg` at 60–120 fps, tiled with Python (zsh trips over
   filter strings). Write each strip to a new filename; image viewers cache by path.

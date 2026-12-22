@@ -1,5 +1,34 @@
 # iOS cold-launch performance audit
 
+## December 2026: with 150 tabs
+
+The user, with 152 tabs, had launches that showed "just a spinner" before anything could be pressed, and a slow tab switcher for a while after. The phone's logs ([iOSLogs.md](iOSLogs.md)) had 860–939 ms of a launch going on making the tabs, 141 web processes killed by iOS in a run, and 101 ms to open the switcher.
+
+A minute's tour of the same taps, on the simulator with 200 real tabs and 2,000 pages of history:
+
+| | Before | After |
+| --- | ---: | ---: |
+| Main thread frozen (100 ms or more at a time) | 66.5 s | 1.7 s |
+| Web processes | 203 | 8 |
+| Making the tabs at launch | 1,510 ms | 1 ms |
+| Switcher opened | 422 ms | 27 ms |
+| Switched tab | 75 ms | 17 ms |
+| New Page opened | 279 ms | 43 ms |
+
+What changed, in order of effect:
+
+- **An empty page no longer starts a web process.** Since 22 October `MobilePageTranslation.install` ran a script on each page as it was made, which made WebKit start a process for every tab at launch. iOS then killed them, and each was a page to load again. `testAnEmptyPageStartsNoWebProcess` pins it.
+- **Tabs are data until they're opened.** `BrowserTab.webView` makes its page the first time it's asked for. `livePage` is the page only if there is one: use that, `savedURL` and `savedPage` to look something up, as `webView` in a loop over the tabs makes them all.
+- **Panels are made late.** `BottomBar.latePanels` are made when first opened, or one at a time in quiet moments from three seconds in; set them up in `setUpLatePanels` with `whenMade`, and check `isMade` before touching one that may not be there. Find is one of them, as its titles are SwiftUI's and loading that was part of every launch.
+- **Cards are drawn near the front.** The switcher still has a cell for each tab, but a cell's views are made, and it joins the deck (`bringIn`), as it first comes into view.
+- **Pictures** are kept in Application Support, out of backups, as iOS empties Caches: Rise then loaded every tab's page again to draw it. They're held as JPEGs, some 12 MB lighter than their bitmaps, with only the cards around the one in view decoded, away from the main thread (`readyPicture`, `restPicture`). They're drawn in eight bits a channel rather than UIKit's sixteen (`ScreenBitmap`). A page that doesn't load is tried again after 30 s, 2, 8 and 32 minutes, then hourly, and after two failures only a day later (`TabPreviewCache.noteFailure`); before, all of them were tried at every launch and every five minutes.
+- **The keyboard** is brought up once out of sight in quiet moments, New Page's first and then Summarise's, as each field's traits have a layout of their own to build (`KeyboardWarmer`). It used to give up for good if the switcher or a panel was open a second after launch. Doing it straight after the first frame, behind the launch cover, was tried and taken out: it held the launch up for 460 ms, and a New Page tapped at once was only 150 ms quicker for it. What's left of the first New Page's freeze, some 240 ms on the simulator, is UIKit's.
+- **A cold launch shows a page, not a spinner.** The launch cover (below) is now saved as Rise stops being active, not only once it's in the background: the phone's log had iOS end an app closed from the app switcher 66 ms after it got there, and no cover at the next launch. When there's still no cover for the tab, as when Rise was left in the tab switcher or ended while in use, the tab's card's picture stands in, and the spinner waits for that to have been looked for. `testALaunchShowsTheTabsPictureRatherThanASpinner` pins it. A tab with neither, such as one never seen, still shows the spinner.
+- **The ad rules' 23 MB list** is only read when WebKit hasn't got it compiled, rather than at every launch. On the simulator this made no difference to when the first page started, which waits mostly for its web process.
+- **Saving the session** waits for 0.4 s of quiet, 1.5 s at most, with comparing and encoding off the main thread. `flush` is still immediate.
+- **History** puts a visit in its place rather than sorting everything again, and has its lookups for typing ready before the first letter. This is shared with the Mac.
+
+
 ## November 2026: measured on the phone and implemented
 
 Measured on 8 November 2026 on the iPhone 14 Pro (iOS 27.2) with real data: a 6.2 MB sync cache, 2,000 history entries, 128 saved suggestion icons. Builds were Release with the Production CloudKit environment. Each figure is the median of five cold launches under Time Profiler, timed in milliseconds from process start to `UIKeyboardDidShowNotification`. That notification fires after the keyboard's slide-up animation of about 350 ms, so the keys are on screen sooner than these numbers suggest.
@@ -24,9 +53,9 @@ What changed, in order of effect:
 
 What remains on the main thread before focus, about 250 ms: dyld and UIKit startup (about 70 ms), `BottomBar` building every panel (about 50 ms), the selected `WKWebView`, and `openPanel`. From focus to the keyboard (about 540 ms including the animation), the time is mostly UIKit's own work: keyboard scene pairing, input view setup, and `_UIKBHTVerifyFrameworkDepth` calling `dladdr` (about 60 ms on system frameworks). An app can't shorten these. Stripping the app binary matters: unstripped, the same `dladdr` checks scan the app's symbol table too, which adds about 90 ms.
 
-**Launch cover.** When the app goes to the background, the selected regular tab's page and the strip above it are drawn and saved to `Caches/LaunchCover` (`LaunchCover.swift`). On a cold launch, the picture is read and decoded on another core from `didFinishLaunching`. It is shown over the page from the first frame if the tab, URL, size and appearance all match. It fades out 0.3 s after that page finishes loading behind it, which gives WebKit time to restore the scroll position. It goes at once if the page is scrolled, a load fails, another site commits, the tab changes, the switcher opens or Summarise starts, and in any case after 15 s. On the phone it appeared about 240 ms into launch and was replaced at about 1.5 s, without changing keyboard timing.
+**Launch cover.** When the app stops being active or goes to the background, the selected regular tab's page and the strip above it are drawn and saved to `Caches/LaunchCover` (`LaunchCover.swift`). On a cold launch, the picture is read and decoded on another core from `didFinishLaunching`. It is shown over the page from the first frame if the tab, URL, size and appearance all match. It fades out 0.3 s after that page finishes loading behind it, which gives WebKit time to restore the scroll position, or 1.5 s after it first paints if it's still loading. It goes at once if the page is touched once it has painted, a load fails, another site commits, the tab changes, the switcher opens or Summarise starts, and in any case after 15 s. On the phone it appeared about 240 ms into launch and was replaced at about 1.5 s, without changing keyboard timing.
 
-`LaunchSignposts` (`AppDelegate.swift`) marks *Did finish launching*, *Scene connect*, *Tab sync cache*, *Browser init*, *Focus search*, *Browser appeared*, *Search results*, *Launch cover shown*/*hidden* and *Keyboard shown* as Points of Interest. Any Time Profiler or App Launch recording shows them.
+`LaunchSignposts` (`AppDelegate.swift`) marks *Did finish launching*, *Scene connect*, *Tab sync cache*, *Browser init*, *Focus search*, *Browser appeared*, *Search results*, *Launch cover shown* and *Keyboard shown* as Points of Interest. Any Time Profiler or App Launch recording shows them.
 
 Still open from the list below: lazy panels (3), restoring tabs as data (2) for people with many tabs, and keeping download setup out of launch (7).
 

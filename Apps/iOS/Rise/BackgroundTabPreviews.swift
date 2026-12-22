@@ -7,6 +7,12 @@ import WebKit
     let host = UIView()
     let cache: TabPreviewCache
     var canRender: () -> Bool = { false }
+    /// The tabs' order in the switcher's deck, least recently used first: the cards it opens on come first.
+    var recentIDs: () -> [UUID] = { [] }
+    /// A site's icon, if one is kept, for a tab with none of its own.
+    var knownIcon: (URL) -> UIImage? = { _ in nil }
+    /// Every saved picture and icon has been read back; these tabs' icons were among them.
+    var onIconsRestored: ([BrowserTab]) -> Void = { _ in }
     private let adBlocker: MobileAdBlocker
     private let retryDelay: TimeInterval
     private var tabs: [BrowserTab] = []
@@ -31,10 +37,13 @@ import WebKit
     private struct Retry {
         let attempts: Int
         let date: Date
+        /// 30 seconds, then 2 minutes, 8, 32, and hourly from there.
         init(after previous: Retry?, delay: TimeInterval) {
             attempts = min(6, (previous?.attempts ?? 0)+1)
-            date = Date().addingTimeInterval(min(300, delay*pow(2, Double(attempts-1))))
+            date = Date().addingTimeInterval(min(3600, delay*pow(4, Double(attempts-1))))
         }
+        /// A page that didn't load in an earlier run waits a day from then.
+        init(failedAt: Date) { attempts = 6; date = failedAt.addingTimeInterval(24*60*60) }
     }
 
     init(cacheURL: URL, adBlocker: MobileAdBlocker, retryDelay: TimeInterval = 30) {
@@ -66,7 +75,8 @@ import WebKit
     private func reorderQueue() {
         let byID = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
         let preferred = Set(priorityIDs)
-        queue = priorityIDs.compactMap { byID[$0] } + tabs.reversed().filter { !preferred.contains($0.id) }
+        let recent = recentIDs().reversed().filter { !preferred.contains($0) }, placed = preferred.union(recent)
+        queue = (priorityIDs+recent).compactMap { byID[$0] } + tabs.reversed().filter { !placed.contains($0.id) }
     }
 
     func setActive(_ active: Bool) {
@@ -81,16 +91,19 @@ import WebKit
 
     func save(_ tab: BrowserTab) {
         guard !tab.isPrivateBrowsing else { return }
-        guard let url = tab.sessionTab.url, tab.snapshot != nil || tab.favicon != nil else { return }
-        cache.save(id: tab.id, url: url, picture: tab.snapshot, favicon: tab.favicon)
+        guard let url = tab.savedURL, tab.snapshot != nil || tab.favicon != nil else { return }
+        let picture = tab.pictureIsSaved ? nil : tab.snapshot
+        cache.save(id: tab.id, url: url, picture: picture, favicon: tab.favicon) { [weak tab] saved in
+            if let picture { tab?.pictureWasSaved(picture, as: saved) }
+        }
     }
 
     private func key(for tab: BrowserTab) -> Key? {
         guard !tab.isPrivateBrowsing else { return nil }
-        return tab.sessionTab.url.map { Key(id: tab.id, url: $0) }
+        return tab.savedURL.map { Key(id: tab.id, url: $0) }
     }
     private func isCurrent(_ tab: BrowserTab, key: Key) -> Bool {
-        tabs.contains { $0 === tab } && tab.sessionTab.url == key.url
+        openIDs.contains(tab.id) && tabs.contains { $0 === tab } && tab.savedURL == key.url
     }
     private func canRetry(_ retry: Retry?) -> Bool { retry.map { !(Date() < $0.date) } ?? true }
 
@@ -137,23 +150,44 @@ import WebKit
         try Task.checkCancellation()
     }
 
+    /// How the saved pictures are coming back, for the log, and whose icons were among them.
+    private var restoring: (began: CFTimeInterval, count: Int, reading: Int, icons: [BrowserTab])?
+    private func finishRestoring() {
+        guard let done = restoring, done.reading == 0, nextToRestore() == nil else { return }
+        restoring = nil
+        RiseLog.note(.previews, "restored", ["count": done.count, "took": (CACurrentMediaTime()-done.began)*1000, "tabs": tabs.count,
+                                             "pictures": tabs.count { $0.snapshot != nil }, "icons": done.icons.count])
+        if !done.icons.isEmpty { onIconsRestored(done.icons) }
+    }
+    private func nextToRestore() -> (tab: BrowserTab, key: Key)? {
+        for tab in queue where tab.snapshot == nil || tab.favicon == nil {
+            if let key = key(for: tab), !cached.contains(key) { return (tab, key) }
+        }
+        return nil
+    }
+    /// Reads back what's saved, the cards the switcher would open on first. All of the reading and
+    /// decoding is on the cache's own queue, so a launch with hundreds of tabs isn't held up by it.
     private func restoreCachedPreviews() async {
-        while !Task.isCancelled, let tab = tabs.first(where: {
-            ($0.snapshot == nil || $0.favicon == nil) && key(for: $0).map { !cached.contains($0) } == true
-        }), let key = key(for: tab) {
+        while !Task.isCancelled, let (tab, key) = nextToRestore() {
             cached.insert(key)
-            guard let entry = await cache.load(id: key.id, url: key.url), isCurrent(tab, key: key) else { continue }
-            if tab.snapshot == nil, let bytes = entry.picture, let picture = UIImage(data: bytes),
-               !TabPreviewRenderer.isBlank(picture, topInset: stripHeight) {
-                tab.snapshot = picture
-            }
+            restoring = (restoring?.began ?? CACurrentMediaTime(), (restoring?.count ?? 0)+1, (restoring?.reading ?? 0)+1, restoring?.icons ?? [])
+            let saved = await cache.restore(id: key.id, url: key.url, top: stripHeight/max(1, viewport.height),
+                                            soon: (restoring?.count ?? 0) <= Self.restoredSoon || priorityIDs.contains(key.id))
+            restoring?.reading -= 1
+            guard let saved, isCurrent(tab, key: key) else { continue }
+            if tab.snapshot == nil, let picture = saved.picture { tab.restorePicture(picture) }
+            if let failedAt = saved.failedAt { failures[key] = Retry(failedAt: failedAt); iconFailures[key] = failures[key] }
             // Old GitHub previews only saved the black icon. Keep the picture and let the
             // independent icon worker upgrade it to the site's light/dark pair.
-            if entry.darkFavicon != nil || FaviconDiscovery.darkIcon(for: key.url) == nil {
-                tab.restoreFavicon(entry.faviconImage)
+            if tab.favicon == nil, saved.hasDarkIcon || FaviconDiscovery.darkIcon(for: key.url) == nil, let icon = saved.favicon {
+                tab.restoreFavicon(icon)
+                restoring?.icons.append(tab)
             }
         }
+        finishRestoring()
     }
+    /// How many tabs' pictures are read at once at launch, rather than when there's a moment.
+    private static let restoredSoon = 12
 
     private func fetchFavicons() async {
         while active, !Task.isCancelled {
@@ -167,8 +201,10 @@ import WebKit
                 do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
                 continue
             }
+            if let known = knownIcon(key.url) { tab.restoreFavicon(known); await Task.yield(); continue }
             fetchingIcons.insert(key)
             defer { fetchingIcons.remove(key) }
+            do { try await waitUntilIdle() } catch { return }
             let candidates = declaredIcons[key]
             let icon: UIImage?
             if let candidates { icon = await BrowserTab.favicon(at: candidates) }
@@ -176,7 +212,7 @@ import WebKit
             guard !Task.isCancelled else { return }
             guard isCurrent(tab, key: key) else { continue }
             if let icon {
-                tab.restoreFavicon(icon); iconFailures[key] = nil; save(tab)
+                tab.restoreFavicon(icon, isNew: true); iconFailures[key] = nil; save(tab)
             } else if candidates == declaredIcons[key] {
                 iconFailures[key] = Retry(after: iconFailures[key], delay: retryDelay)
             }
@@ -192,6 +228,11 @@ import WebKit
             }), let key = key(for: tab) else { return }
             rendering.insert(key)
             defer { rendering.remove(key) }
+            let began = CACurrentMediaTime()
+            func note(_ outcome: String, why: String = "") {
+                RiseLog.note(.previews, outcome, ["url": RiseLog.address(key.url), "why": String(why.prefix(80)), "took": (CACurrentMediaTime()-began)*1000,
+                                                  "left": tabs.count { $0 !== selected && $0.snapshot == nil }])
+            }
             do {
                 // Stagger creation so a large sync batch cannot create WebKit pages in one frame.
                 try await Task.sleep(for: .milliseconds(rendering.count == 1 ? 300 : 600))
@@ -215,7 +256,7 @@ import WebKit
                     strip.setFill(); context.fill(CGRect(origin: .zero, size: size))
                     picture.draw(in: CGRect(x: 0, y: top, width: size.width, height: size.height-top))
                 }
-                failures[key] = nil; save(tab)
+                failures[key] = nil; save(tab); note("drawn")
                 // Prefer the declared icon when the fast first-party favicon lookup found none.
                 if tab.favicon == nil {
                     let candidates = await BrowserTab.faviconCandidates(for: page.webView)
@@ -224,7 +265,12 @@ import WebKit
                 }
             } catch is CancellationError {
                 if Task.isCancelled || !active { return }
-            } catch { failures[key] = Retry(after: failures[key], delay: retryDelay) }
+            } catch {
+                failures[key] = Retry(after: failures[key], delay: retryDelay)
+                // Failing twice isn't a passing trouble: the next launches needn't load it again.
+                if TabPreviewRenderer.isForGood(error), failures[key]?.attempts ?? 0 >= 2 { cache.noteFailure(id: key.id, url: key.url) }
+                note("not drawn", why: "\(error)")
+            }
         }
     }
 }

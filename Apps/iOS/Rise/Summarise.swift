@@ -1203,7 +1203,7 @@ final class SummariseView: UIView, UIGestureRecognizerDelegate, UIScrollViewDele
     private func pressedFollowUp() {
         // Once focused, presses on the field are the text's, for the cursor and selection.
         guard mode == .card, followUp.isUserInteractionEnabled, !followUp.isFirstResponder else { return }
-        log?.event("follow-up pressed", KeyboardWarmer.warmed ? "keyboard warmed at launch" : "keyboard not warmed")
+        log?.event("follow-up pressed", KeyboardWarmer.isWarm(.followUp) ? "keyboard warmed at launch" : "keyboard not warmed")
         keyboardCalled = (CACurrentMediaTime(), followUpTop)
         followUp.becomeFirstResponder()
     }
@@ -1247,7 +1247,7 @@ final class SummariseView: UIView, UIGestureRecognizerDelegate, UIScrollViewDele
     func textFieldDidBeginEditing(_ textField: UITextField) {
         // Focused other than by the press (the field's own tap, say): timed from here instead.
         if keyboardCalled == nil {
-            log?.event("follow-up focused", "not by the press, "+(KeyboardWarmer.warmed ? "keyboard warmed at launch" : "keyboard not warmed"))
+            log?.event("follow-up focused", "not by the press, "+(KeyboardWarmer.isWarm(.followUp) ? "keyboard warmed at launch" : "keyboard not warmed"))
             keyboardCalled = (CACurrentMediaTime(), followUpTop)
         }
         #if DEBUG
@@ -2019,10 +2019,10 @@ final class SummariseView: UIView, UIGestureRecognizerDelegate, UIScrollViewDele
     }
 
     /// Drawn once, as blurring them takes a moment: early, so the first summary doesn't wait.
-    static func prepareGlows() { _ = Backdrop.light; _ = Backdrop.dark }
+    static func prepareGlows() { Task.detached(priority: .utility) { _ = Backdrop.light; _ = Backdrop.dark } }
 
     /// The wash, the glows and the bottom's fade, for each appearance.
-    @MainActor private struct Backdrop {
+    private struct Backdrop: @unchecked Sendable {
         let wash: [Int], fade: Int
         let coolGlow: CGImage?, warmGlow: CGImage?
         // Rise.icon's cream, mint and lilac, softened towards white, with glows sampled from
@@ -2038,7 +2038,7 @@ final class SummariseView: UIView, UIGestureRecognizerDelegate, UIScrollViewDele
     }
 
     /// A soft elliptical glow, as `radial-gradient(closest-side, …)` under `blur(40px)` in the playground.
-    private static func glow(size: Double, inner: (Double, Double, Double), outer: (Double, Double, Double)) -> CGImage? {
+    nonisolated private static func glow(size: Double, inner: (Double, Double, Double), outer: (Double, Double, Double)) -> CGImage? {
         let blur = M.glowBlur, margin = 3*blur
         let canvas = CGSize(width: size+2*margin, height: size*0.85+2*margin)
         let format = UIGraphicsImageRendererFormat()
@@ -2060,7 +2060,7 @@ final class SummariseView: UIView, UIGestureRecognizerDelegate, UIScrollViewDele
         let blurred = input.clampedToExtent().applyingGaussianBlur(sigma: blur).cropped(to: input.extent)
         return glowContext.createCGImage(blurred, from: input.extent)
     }
-    private static let glowContext = CIContext()
+    nonisolated(unsafe) private static let glowContext = CIContext()
 }
 
 /// How far into the reveal the summary is, for its blocks.

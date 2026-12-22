@@ -29,6 +29,21 @@ public struct AddressSuggestionTab {
 /// One algorithm for Mac and iPhone: learned literal prefixes, popular sites, typed actions,
 /// open tabs, and frecency-ranked history. Icons and platform commands are attached by each UI.
 public enum AddressSuggestionEngine {
+    /// The open tabs by address, worked out once for all the suggestions: comparing each with every
+    /// tab, parsing its address again each time, took longer than a keystroke with hundreds open.
+    private final class OpenTabs {
+        private let tabs: [AddressSuggestionTab]
+        private lazy var byAddress: [String: AddressSuggestionTab] = Dictionary(
+            tabs.compactMap { tab in tab.url.flatMap(Self.address).map { ($0, tab) } }, uniquingKeysWith: { first, _ in first })
+        init(_ tabs: [AddressSuggestionTab]) { self.tabs = tabs }
+        /// As `openTab(for:in:)` compares them: the page and its fragment, never with credentials.
+        private static func address(_ url: URL) -> String? {
+            guard url.user == nil, url.password == nil, let key = BrowsingHistory.key(url) else { return nil }
+            return key+(url.fragment.map { "#"+$0 } ?? "")
+        }
+        func tab(for url: URL) -> AddressSuggestionTab? { Self.address(url).flatMap { byAddress[$0] } }
+    }
+
     public static func openTab(for url: URL, in tabs: [AddressSuggestionTab]) -> AddressSuggestionTab? {
         guard url.user == nil, url.password == nil, let key = BrowsingHistory.key(url) else { return nil }
         return tabs.first {
@@ -49,6 +64,7 @@ public enum AddressSuggestionEngine {
         guard limit > 0 else { return [] }
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var result: [AddressCandidate] = [], seen = Set<String>(), sites = Set<String>()
+        let open = OpenTabs(tabs)
         func appendSite(title: String, url: URL, learned: Bool = false, fetch: Bool = true, typed: Bool = false, completePath: Bool = false) {
             guard url.user == nil, url.password == nil, let key = BrowsingHistory.key(url), !seen.contains(key) else { return }
             if query.isEmpty {
@@ -56,17 +72,17 @@ public enum AddressSuggestionEngine {
             }
             seen.insert(key)
             result.append(AddressCandidate(title: title, subtitle: url.absoluteString, url: url,
-                tabID: openTab(for: url, in: tabs)?.id, completion: learned ? BrowsingHistory.completion(for: query, url: url, includePath: completePath) : nil,
+                tabID: open.tab(for: url)?.id, completion: learned ? BrowsingHistory.completion(for: query, url: url, includePath: completePath) : nil,
                 fetchFavicon: fetch, isTypedAction: typed))
         }
         func appendHistory(_ entry: HistoryEntry, typed: Bool = false, completePath: Bool = false) {
             guard let url = URL(string: entry.url) else { return }
-            appendSite(title: openTab(for: url, in: tabs)?.title ?? entry.title, url: url, learned: true, typed: typed, completePath: completePath)
+            appendSite(title: open.tab(for: url)?.title ?? entry.title, url: url, learned: true, typed: typed, completePath: completePath)
         }
         if editingCurrentAddress, let key = BrowsingHistory.key(currentURL) { seen.insert(key) }
         if query.isEmpty {
             history.startPageSuggestions(limit: min(limit, BrowsingHistory.maximumEntries)+1, at: date).forEach { appendHistory($0) }
-            for tab in tabs { if let url = tab.url { appendSite(title: tab.title, url: url) } }
+            for tab in tabs where result.count < limit { if let url = tab.url { appendSite(title: tab.title, url: url) } }
             // Starter destinations are only for an empty profile, not permanent fixtures
             // added after the person's own destinations on every opening.
             if result.isEmpty {
@@ -83,7 +99,7 @@ public enum AddressSuggestionEngine {
         if let assistantSite = PopularSites.site(forAddress: query) ?? popular?.site, assistantSite.assistant != nil,
            let key = BrowsingHistory.key(assistantSite.homeURL), seen.insert(key).inserted {
             result.append(AddressCandidate(title: assistantSite.name, subtitle: assistantSite.homeURL.absoluteString,
-                url: assistantSite.homeURL, tabID: openTab(for: assistantSite.homeURL, in: tabs)?.id,
+                url: assistantSite.homeURL, tabID: open.tab(for: assistantSite.homeURL)?.id,
                 completion: popular?.completed ?? query, isTypedAction: true, isAutofill: true))
         }
         // The site visited most across its pages, or its usual page (`BrowsingHistory.destination`).
@@ -92,14 +108,14 @@ public enum AddressSuggestionEngine {
             else {
                 let site = destination.site, saved = history.entries.first { $0.url == BrowsingHistory.key(site) }
                 let domain = PopularSites.domain(ofAddress: site.absoluteString)
-                appendSite(title: PopularSites.site(forAddress: domain)?.name ?? openTab(for: site, in: tabs)?.title ?? saved?.title ?? domain,
+                appendSite(title: PopularSites.site(forAddress: domain)?.name ?? open.tab(for: site)?.title ?? saved?.title ?? domain,
                            url: site, learned: true, typed: true)
             }
         }
         if result.first?.completion == nil, let popular = PopularSites.completion(for: query),
            let key = BrowsingHistory.key(popular.site.homeURL), seen.insert(key).inserted {
             result.append(AddressCandidate(title: popular.site.name, subtitle: popular.site.homeURL.absoluteString,
-                url: popular.site.homeURL, tabID: openTab(for: popular.site.homeURL, in: tabs)?.id,
+                url: popular.site.homeURL, tabID: open.tab(for: popular.site.homeURL)?.id,
                 completion: popular.completed, isTypedAction: true, isAutofill: true))
         }
         if !query.isEmpty, let url = AddressResolver.resolve(query, search: search.searchURL) {
@@ -109,13 +125,14 @@ public enum AddressSuggestionEngine {
             } else { appendSite(title: query, url: url, fetch: false, typed: true) }
         }
         let words = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        for tab in tabs where words.allSatisfy({ (tab.title+" "+(tab.url?.absoluteString ?? "")).localizedCaseInsensitiveContains($0) }) {
+        // Only the first `limit` are given, so no more are looked for.
+        for tab in tabs where result.count < limit && words.allSatisfy({ (tab.title+" "+(tab.url?.absoluteString ?? "")).localizedCaseInsensitiveContains($0) }) {
             if let url = tab.url { appendSite(title: tab.title, url: url) }
         }
         if !query.isEmpty { ranked.forEach { appendHistory($0) } }
         if !query.isEmpty, query == currentURL?.absoluteString {
             history.ranked(for: "", limit: limit).forEach { appendHistory($0) }
-            for tab in tabs { if let url = tab.url { appendSite(title: tab.title, url: url) } }
+            for tab in tabs where result.count < limit { if let url = tab.url { appendSite(title: tab.title, url: url) } }
         }
         return Array(result.prefix(max(0, limit)))
     }
@@ -134,6 +151,7 @@ public enum AddressSuggestionEngine {
             (BrowsingHistory.key(url) ?? url.absoluteString)+(url.fragment.map { "#"+$0 } ?? "")
         }
         var seen = Set(result.compactMap { $0.url.map(key) })
+        let open = OpenTabs(tabs)
         for term in remote {
             let searchURL = search.searchURL(term)
             let resolved = AddressResolver.resolve(term, search: search.searchURL)
@@ -143,7 +161,7 @@ public enum AddressSuggestionEngine {
             let isSearch = url == searchURL
             if seen.insert(key(url)).inserted {
                 result.append(AddressCandidate(title: term, subtitle: isSearch ? "" : url.absoluteString,
-                    symbol: isSearch ? "magnifyingglass" : "globe", url: url, tabID: openTab(for: url, in: tabs)?.id))
+                    symbol: isSearch ? "magnifyingglass" : "globe", url: url, tabID: open.tab(for: url)?.id))
             }
         }
         return Array(result.prefix(max(0, limit)))

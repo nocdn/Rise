@@ -6,10 +6,16 @@ import Foundation
     static let timeout: Duration = .seconds(5 * 60)
     private static let opensNewPageKey = "OpensNewPageAutomatically"
     /// App settings' Auto-open New Page: New Page opening by itself as Rise starts and
-    /// after five minutes away. On unless turned off; off, Rise comes back to the page as it was.
+    /// after five minutes away. Off unless turned on; off, Rise comes back to the page as it was.
     static var opensNewPage: Bool {
-        get { UserDefaults.standard.object(forKey: opensNewPageKey) as? Bool ?? true }
+        get { UserDefaults.standard.bool(forKey: opensNewPageKey) }
         set { UserDefaults.standard.set(newValue, forKey: opensNewPageKey) }
+    }
+    /// It used to be on unless turned off. Whoever has browsed with it that way, tabs of theirs
+    /// already saved, keeps it; only a new installation starts with it off.
+    static func keepEarlierDefault(session: URL = MobileBrowserSessionStore.shared.fileURL, preferences: UserDefaults = .standard) {
+        guard preferences.object(forKey: opensNewPageKey) == nil else { return }
+        preferences.set(FileManager.default.fileExists(atPath: session.path), forKey: opensNewPageKey)
     }
     private var backgroundedAt: ContinuousClock.Instant?
     private var revision = 0

@@ -488,13 +488,12 @@ final class WebKitBehaviorTests: XCTestCase {
         browser.closePanel()
 
         // More grows the bar a little, its buttons swapping for the page's address over large
-        // square buttons, with a blurred crossfade.
+        // square buttons, with a crossfade.
         try await Task.sleep(for: .milliseconds(700))
         bar.moreButton.sendActions(for: .primaryActionTriggered)
         XCTAssertTrue(browser.isPanelOpen)
         XCTAssertFalse(bar.search.field.isFirstResponder, "No keyboard for More")
-        XCTAssertTrue(bar.home.subviews.contains { $0 is UIImageView }, "A blurred copy of the buttons")
-        XCTAssertTrue(bar.menu.subviews.contains { $0 is UIImageView }, "A blurred copy of the menu")
+        XCTAssertFalse([bar.home, bar.menu].contains { $0.subviews.contains { $0 is UIImageView } }, "Surfaces this large aren't blurred")
         try await Task.sleep(for: .milliseconds(60))
         let growing = try XCTUnwrap(bar.menu.layer.presentation()?.affineTransform().a)
         XCTAssertGreaterThan(growing, BlurCrossfade.scale-0.001, "The menu grows in from a little smaller")
@@ -868,8 +867,7 @@ final class WebKitBehaviorTests: XCTestCase {
         let immediateSelection = try XCTUnwrap(bar.search.field.selectedTextRange)
         XCTAssertEqual(bar.search.field.offset(from: bar.search.field.beginningOfDocument, to: immediateSelection.start), 0)
         XCTAssertEqual(bar.search.field.offset(from: immediateSelection.start, to: immediateSelection.end), url.absoluteString.utf16.count)
-        XCTAssertTrue(bar.menu.subviews.contains { $0 is UIImageView } || UIAccessibility.isReduceMotionEnabled,
-                      "Only the removed menu contents use the blurred crossfade")
+        XCTAssertFalse(bar.menu.subviews.contains { $0 is UIImageView }, "The menu's contents fade without a blur")
         if !UIAccessibility.isReduceMotionEnabled {
             // Keyboard startup can delay the first display frame. Observe the first moving
             // frame rather than assuming it has been rendered at exactly 50 ms.

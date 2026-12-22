@@ -3,17 +3,20 @@ import WebKit
 
 extension BrowserViewController {
     func updateAdBlockingSettings() {
+        if bottomBar.isMade(.siteSettings) { show(protectionsIn: bottomBar.siteSettings) }
+    }
+    func show(protectionsIn panel: SiteSettingsPanel) {
         let url = webView.url
-        bottomBar.siteSettings.setAdBlocking(enabled: adBlocker.isEnabled(for: url),
+        panel.setAdBlocking(enabled: adBlocker.isEnabled(for: url),
             available: url?.host != nil && !MobileAdBlocker.isYouTube(url) && (!reloadingCookieBanners || adBlockingPage == nil), busy: adBlockingPage === webView && !reloadingCookieBanners,
             isYouTube: MobileAdBlocker.isYouTube(url))
-        bottomBar.siteSettings.setCookieBanners(enabled: adBlocker.cookieBanners.isEnabled(for: url),
+        panel.setCookieBanners(enabled: adBlocker.cookieBanners.isEnabled(for: url),
             available: url?.host != nil && ["http","https"].contains(url?.scheme ?? "") && (reloadingCookieBanners || adBlockingPage == nil),
             busy: adBlockingPage === webView && reloadingCookieBanners)
-        bottomBar.siteSettings.setPopups(enabled: adBlocker.popups.isEnabled(for: url),
+        panel.setPopups(enabled: adBlocker.popups.isEnabled(for: url),
             available: CookieConsentPolicy.site(url) != nil)
         let paywalls = adBlocker.paywallBypass
-        bottomBar.siteSettings.setPaywallBypass(enabled: paywalls.isEnabled(for: url),
+        panel.setPaywallBypass(enabled: paywalls.isEnabled(for: url),
             available: paywalls.isAvailable(for: url) && adBlockingPage == nil)
     }
 
@@ -134,9 +137,15 @@ extension BrowserViewController {
         guard action.targetFrame?.isMainFrame == true else { decisionHandler(.allow); return }
         // Open Here's load and its redirects stay in Rise rather than going to an app.
         let allow = allowPolicy(for: action, in: page)
-        if adBlocker.prepareIfReady(page, for: action.request.url) { decisionHandler(allow); return }
+        if adBlocker.prepareIfReady(page, for: action.request.url) { logPage(page, "allowed"); decisionHandler(allow); return }
+        // Only the first pages of a launch wait, for the rules to be read.
+        let asked = CACurrentMediaTime()
         Task {
-            do { try await adBlocker.prepare(page, for: action.request.url); decisionHandler(allow) }
+            do {
+                try await adBlocker.prepare(page, for: action.request.url)
+                logPage(page, "allowed", ["waited": (CACurrentMediaTime()-asked)*1000])
+                decisionHandler(allow)
+            }
             catch is CancellationError { decisionHandler(.cancel) }
             catch { finishAdBlockingReload(on: page); showAdBlockingError(error); decisionHandler(.cancel) }
         }
@@ -175,13 +184,13 @@ extension BrowserViewController {
 
     func webView(_ page: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         finishAdBlockingReload(on: page, navigation: navigation)
-        launchCoverPageFailed(page, error: error)
+        pageCoverPageFailed(page, error: error)
         handlePageFailure(page, navigation: navigation, error: error)
     }
 
     func webView(_ page: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         finishAdBlockingReload(on: page, navigation: navigation)
-        launchCoverPageFailed(page, error: error)
+        pageCoverPageFailed(page, error: error)
         handlePageFailure(page, navigation: navigation, error: error)
     }
 

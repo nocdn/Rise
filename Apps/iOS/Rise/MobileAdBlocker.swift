@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import QuartzCore
 import WebKit
 
 /// Native filtering plus bundled, site-scoped compatibility fixes. Policy is applied before
@@ -25,30 +26,35 @@ import WebKit
         let lists: [Asset]
         let scripts: [Asset]
     }
-    private struct Inputs: Sendable { let rules: [(String, String)]; let scripts: [String] }
+    private struct Inputs: Sendable { let rules: [Manifest.Asset]; let scripts: [String] }
     private struct Catalog { let rules: [WKContentRuleList]; let scripts: [WKUserScript] }
 
+    nonisolated private static func read(_ asset: Manifest.Asset) throws -> String {
+        guard let url = Bundle.main.url(forResource: asset.file, withExtension: nil) else { throw Failure.missingResources }
+        let data = try Data(contentsOf: url)
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        guard hash == asset.sha256, let text = String(data: data, encoding: .utf8) else { throw Failure.invalidResources }
+        return text
+    }
     private static let compilation: Task<Catalog, Error> = Task { @MainActor in
+        let started = CACurrentMediaTime()
+        defer { RiseLog.note(.launch, "Ad rules ready", ["took": (CACurrentMediaTime()-started)*1000]) }
         let input = try await Task.detached(priority: .userInitiated) {
             guard let manifestURL = Bundle.main.url(forResource: "adblock-manifest", withExtension: "json") else {
                 throw Failure.missingResources
             }
             let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifestURL))
-            func read(_ asset: Manifest.Asset) throws -> String {
-                guard let url = Bundle.main.url(forResource: asset.file, withExtension: nil) else { throw Failure.missingResources }
-                let data = try Data(contentsOf: url)
-                let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-                guard hash == asset.sha256, let text = String(data: data, encoding: .utf8) else { throw Failure.invalidResources }
-                return text
-            }
-            return Inputs(rules: try manifest.lists.map { ("Rise.iOS.Ads.\($0.sha256)", try read($0)) },
-                          scripts: try manifest.scripts.map(read))
+            return Inputs(rules: manifest.lists, scripts: try manifest.scripts.map(read))
         }.value
         guard let store = WKContentRuleListStore.default() else { throw Failure.unavailable }
         var rules: [WKContentRuleList] = []
-        for (identifier, json) in input.rules {
+        for list in input.rules {
+            // Kept compiled by WebKit under the list's own hash, so the 23 MB it was made from is
+            // only read the first time.
+            let identifier = "Rise.iOS.Ads.\(list.sha256)"
             if let cached = try? await store.contentRuleList(forIdentifier: identifier) { rules.append(cached) }
             else {
+                let json = try await Task.detached(priority: .userInitiated) { try read(list) }.value
                 guard let rule = try await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) else {
                     throw Failure.unavailable
                 }

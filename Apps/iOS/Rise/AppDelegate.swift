@@ -7,11 +7,14 @@ import os
 @MainActor enum LaunchSignposts {
     static let signposter = OSSignposter(subsystem: "dev.bartosz.Rise.iOS", category: .pointsOfInterest)
     private static var keyboardObserver: NSObjectProtocol?
-    static func event(_ name: StaticString) { signposter.emitEvent(name) }
+    static func event(_ name: StaticString) {
+        signposter.emitEvent(name)
+        RiseLog.note(.launch, "\(name)")
+    }
     static func interval<T>(_ name: StaticString, _ body: () throws -> T) rethrows -> T {
         let state = signposter.beginInterval(name)
         defer { signposter.endInterval(name, state) }
-        return try body()
+        return try RiseLog.timed(.launch, "\(name)") { try body() }
     }
     /// The first keyboard after launch is the point search is ready to type into.
     static func watchFirstKeyboard() {
@@ -27,6 +30,8 @@ import os
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        PerformanceWatch.shared.start()
+        BackgroundSearch.keepEarlierDefault()
         LaunchSignposts.event("Did finish launching")
         LaunchSignposts.watchFirstKeyboard()
         // The popup rules compile about 2,000 patterns. Starting now on another core means
@@ -35,6 +40,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         DispatchQueue.global(qos: .userInitiated).async { _ = PopupDestinationRules.bundled }
         // The page Rise was left on, decoded while the browser is built (`LaunchCover`).
         LaunchCover.prefetch()
+        MobileAddressSuggestions.preloadHistory()
         application.registerForRemoteNotifications()
         return true
     }

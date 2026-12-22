@@ -1,7 +1,7 @@
 import UIKit
 
-/// The page as it was when Rise last went to the background, shown over the same tab when Rise
-/// next opens from cold, until that page has loaded again behind it. Launch then shows the page
+/// The page as it was when Rise was last left, shown over the same tab when Rise next opens from
+/// cold, until that page has loaded again behind it. Launch then shows the page
 /// someone left rather than an empty one while it loads.
 ///
 /// Only regular tabs are kept, in Caches, on this device. The picture is read and decoded on
@@ -44,7 +44,7 @@ enum LaunchCover {
         var loaded: Loaded?
     }
     private static let slot = Slot()
-    @MainActor private static var waiting: ((Info, UIImage) -> Void)?
+    @MainActor private static var waiting: ((Info, UIImage)?) -> Void = { _ in }
 
     /// Starts reading the saved page, as early in launch as possible.
     static func prefetch() {
@@ -62,17 +62,17 @@ enum LaunchCover {
     }
 
     /// Hands over the saved page once, on the main thread: at once if it's already decoded,
-    /// otherwise as soon as it is.
-    @MainActor static func take(_ apply: @escaping @MainActor (Info, UIImage) -> Void) {
+    /// otherwise as soon as it is. Nil if there's none.
+    @MainActor static func take(_ apply: @escaping @MainActor ((Info, UIImage)?) -> Void) {
         prefetch()
         slot.lock.lock(); let done = slot.done; slot.lock.unlock()
-        if done { takeLoaded().map { apply($0.info, $0.image) } } else { waiting = apply }
+        if done { apply(takeLoaded().map { ($0.info, $0.image) }) } else { waiting = apply }
     }
 
     @MainActor private static func deliverToWaiting() {
-        guard let apply = waiting else { return }
-        waiting = nil
-        takeLoaded().map { apply($0.info, $0.image) }
+        let apply = waiting
+        waiting = { _ in }
+        apply(takeLoaded().map { ($0.info, $0.image) })
     }
 
     private static func takeLoaded() -> Loaded? {

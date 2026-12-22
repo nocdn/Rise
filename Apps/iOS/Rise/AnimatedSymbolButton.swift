@@ -54,12 +54,24 @@ final class AnimatedSymbolButton: UIButton {
         next.alpha = 0
         addSubview(next)
         setNeedsLayout(); layoutIfNeeded()
-        guard window != nil, !UIAccessibility.isReduceMotionEnabled else {
+        // More's reload button changes twice a page load, nearly always with More closed: drawing
+        // and blurring both icons held each load up for a swap nobody could see.
+        guard isSeen, !UIAccessibility.isReduceMotionEnabled else {
             BlurCrossfade.stop(in: self)
             previous.removeFromSuperview(); next.alpha = 1
             return
         }
         BlurCrossfade.swap(from: previous, to: next, style: .symbol) { previous.removeFromSuperview() }
+    }
+
+    private var isSeen: Bool {
+        guard window != nil else { return false }
+        var view: UIView? = self
+        while let next = view {
+            if next.isHidden || next.alpha < 0.01 { return false }
+            view = next.superview
+        }
+        return true
     }
 
     private final class Content: UIView {

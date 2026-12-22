@@ -86,15 +86,28 @@ import WebKit
         XCTAssertEqual((barePhone.children.last as? UIMenu)?.children.map(\.title), ["Copy Phone Number", "Encode"])
     }
 
-    func testAutoOpenNewPageIsOnUntilTurnedOff() async {
+    func testAutoOpenNewPageIsOffUntilTurnedOnExceptForWhoeverHadItOnBefore() async throws {
         let key = "OpensNewPageAutomatically", saved = UserDefaults.standard.object(forKey: key)
         defer { UserDefaults.standard.set(saved, forKey: key) }
         UserDefaults.standard.removeObject(forKey: key)
-        XCTAssertTrue(BackgroundSearch.opensNewPage)
-        let settings = AppSettingsPanel()
-        XCTAssertTrue(settings.newPageRow.toggle.isOn)
-        settings.newPageRow.sendActions(for: .primaryActionTriggered)
         XCTAssertFalse(BackgroundSearch.opensNewPage)
+        let settings = AppSettingsPanel()
+        XCTAssertFalse(settings.newPageRow.toggle.isOn)
+        settings.newPageRow.sendActions(for: .primaryActionTriggered)
+        XCTAssertTrue(BackgroundSearch.opensNewPage)
+        BackgroundSearch.opensNewPage = false
+        // Tabs saved from before it was off to start with keep it on, unless it had been turned off.
+        let name = "AutoOpen-\(UUID())", preferences = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { preferences.removePersistentDomain(forName: name) }
+        let session = URL.temporaryDirectory.appendingPathComponent(name)
+        BackgroundSearch.keepEarlierDefault(session: session, preferences: preferences)
+        XCTAssertFalse(preferences.bool(forKey: key), "A new installation has it off")
+        try Data().write(to: session); defer { try? FileManager.default.removeItem(at: session) }
+        BackgroundSearch.keepEarlierDefault(session: session, preferences: preferences)
+        XCTAssertFalse(preferences.bool(forKey: key), "Settled once")
+        preferences.removeObject(forKey: key)
+        BackgroundSearch.keepEarlierDefault(session: session, preferences: preferences)
+        XCTAssertTrue(preferences.bool(forKey: key), "Whoever had it on keeps it")
         XCTAssertNotNil(MenuIcons.openNewPage)
         // Off, five minutes away no longer opens New Page.
         let policy = BackgroundSearch(), start = ContinuousClock().now

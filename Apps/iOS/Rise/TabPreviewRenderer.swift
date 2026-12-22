@@ -1,3 +1,4 @@
+import ImageIO
 import UIKit
 import WebKit
 
@@ -10,7 +11,14 @@ import WebKit
     private var deadline: Task<Void, Never>?
     private var cancelled = false
     private var failure: Error?
-    private enum Failure: Error { case unavailable, timedOut, blank }
+    enum Failure: Error { case unavailable, timedOut, blank, processEnded }
+    /// Whether the page itself is the reason, such as a site that's gone or refuses it, so trying
+    /// again soon would only fail again.
+    static func isForGood(_ error: Error) -> Bool {
+        if case Failure.unavailable = error { return true }
+        let error = error as NSError
+        return error.domain == NSURLErrorDomain && error.code == NSURLErrorCannotFindHost
+    }
 
     init(host: UIView, size: CGSize, top: CGFloat, adBlocker: MobileAdBlocker) {
         let configuration = WKWebViewConfiguration()
@@ -75,7 +83,16 @@ import WebKit
 
     /// Check a tiny bitmap for actual visual detail; exclude the status strip on cached cards.
     static func isBlank(_ image: UIImage, topInset: CGFloat = 0) -> Bool {
-        guard let source = image.cgImage else { return true }
+        image.cgImage.map { isBlank($0, top: topInset/max(1, image.size.height)) } ?? true
+    }
+    /// A saved picture's, read small, which a JPEG can be in an eighth of the work.
+    nonisolated static func isBlank(_ data: Data, top: CGFloat) -> Bool {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let small = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                                                         kCGImageSourceThumbnailMaxPixelSize: 160] as CFDictionary) else { return true }
+        return isBlank(small, top: top)
+    }
+    nonisolated private static func isBlank(_ source: CGImage, top: CGFloat) -> Bool {
         let width = 32, height = 48
         var pixels = [UInt8](repeating: 0, count: width*height*4)
         let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
@@ -84,7 +101,7 @@ import WebKit
             context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height)); return true
         }
         guard drawn else { return true }
-        let firstRow = min(height-1, max(0, Int(ceil(topInset/max(1, image.size.height)*CGFloat(height)))))
+        let firstRow = min(height-1, max(0, Int(ceil(top*CGFloat(height)))))
         for channel in 0..<3 {
             let values = stride(from: width*4*firstRow+channel, to: width*height*4, by: 4).map { Int(pixels[$0]) }
             if (values.max() ?? 0)-(values.min() ?? 0) > 12 { return false }
@@ -141,7 +158,7 @@ import WebKit
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { fail(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { fail(error) }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { fail(Failure.unavailable) }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { fail(Failure.processEnded) }
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) { decisionHandler(.deny) }

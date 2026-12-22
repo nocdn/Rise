@@ -13,6 +13,12 @@ import WebKit
     private var saveTask: Task<Void, Never>?
     private let privatePages = NSHashTable<WKWebView>.weakObjects()
 
+    private static var preload: BrowsingHistory.Preload?
+    /// Starts reading the history as the app launches, on another thread, for the browser to find ready.
+    static func preloadHistory() {
+        preload = BrowsingHistory.Preload(storageURL: MobileBrowserSessionStore.shared.fileURL.deletingLastPathComponent().appendingPathComponent("history.json"))
+    }
+
     func register(_ page: WKWebView, privateBrowsing: Bool) {
         if privateBrowsing { privatePages.add(page) }
     }
@@ -21,7 +27,9 @@ import WebKit
     init(directory: URL, recordsBrowsing: Bool = true) {
         self.recordsBrowsing = recordsBrowsing
         let directory = recordsBrowsing ? directory : URL.temporaryDirectory.appendingPathComponent("RisePrivate-\(UUID())")
-        history = BrowsingHistory(storageURL: directory.appendingPathComponent("history.json"))
+        let saved = directory.appendingPathComponent("history.json")
+        if let preload = Self.preload, preload.storageURL == saved { history = BrowsingHistory(preloaded: preload); Self.preload = nil }
+        else { history = BrowsingHistory(storageURL: saved) }
         learner = SiteSearchLearner(storageURL: directory.appendingPathComponent("searches.json"))
         icons = MobileSuggestionFavicons(storageURL: recordsBrowsing ? directory.appendingPathComponent("suggestion-icons.json") : nil,
                                           allowsNetwork: recordsBrowsing)
@@ -72,13 +80,15 @@ import WebKit
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
-            self?.save()
+            self?.save(waiting: false)
         }
     }
-    func save() {
+    /// `waiting` for it to be on disk, as the app's left; otherwise the history, a megabyte or so,
+    /// is encoded and written in the background.
+    func save(waiting: Bool = true) {
         guard recordsBrowsing else { return }
         saveTask?.cancel(); saveTask = nil
-        do { try history.save(); try learner.searches.save() }
+        do { if waiting { try history.save() } else { history.saveInBackground() }; try learner.searches.save() }
         catch { NSLog("Rise address learning couldn't be saved: %@", error.localizedDescription) }
         icons.save()
     }

@@ -32,6 +32,34 @@ final class BrowsingHistoryTests: XCTestCase {
         XCTAssertEqual(BrowsingHistory(storageURL: file).visits(to: URL(string: "https://example.com/a")), 3)
         XCTAssertTrue(BrowsingHistory(preloaded: .init(storageURL: storage())).entries.isEmpty, "No file is no history")
     }
+    /// Each change puts one page in its place; sorting everything again must come to the same, with
+    /// visits at the same moment, pages removed, and more of them than are kept.
+    func testEntriesStayInOrderAndBoundedWithoutBeingSortedAgain() {
+        let file = URL.temporaryDirectory.appendingPathComponent("RiseHistoryOrder-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let history = BrowsingHistory(storageURL: file)
+        var random = SystemRandomNumberGenerator()
+        func page(_ number: Int) -> URL { URL(string: "https://example.com/\(number)")! }
+        for step in 0..<(BrowsingHistory.maximumEntries+400) {
+            // A page each time, often two at the same second, and now and then one visited long ago.
+            history.record(page(step), title: "Page \(step)", at: Date(timeIntervalSince1970: Double(1_000_000+step/2-(step % 50 == 0 ? 5_000 : 0))))
+            let earlier = page(Int.random(in: 0...step, using: &random))
+            switch step % 97 {
+            case 3: history.updateTitle("Renamed at \(step)", for: earlier)
+            case 11: history.remove(earlier)
+            case 40: history.record(earlier, title: "", at: Date(timeIntervalSince1970: Double(1_000_000+step)))
+            default: break
+            }
+            if step % 101 == 0 || step > BrowsingHistory.maximumEntries+380 {
+                XCTAssertEqual(history.entries, history.snapshot.entries, "after \(step)")
+            }
+        }
+        XCTAssertLessThanOrEqual(history.entries.count, BrowsingHistory.maximumEntries)
+        XCTAssertEqual(Set(history.snapshot.records.values.filter { $0.visits > 0 }.map(\.url)), Set(history.entries.map(\.url)),
+                       "Pages pushed out of the list are forgotten, not kept unseen")
+        XCTAssertEqual(history.snapshot.merging(history.snapshot), history.snapshot)
+    }
+
     func testAMistypedAddressThatNeverLoadedStopsBeingSuggested() {
         let file = storage(); defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         let history = BrowsingHistory(storageURL: file)

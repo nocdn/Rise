@@ -48,16 +48,14 @@ struct SharedHistorySnapshot: Codable, Equatable, Sendable {
     var clearedAt = initial
     var maximumClock: Int64 { records.values.reduce(clearedAt.clock) { max($0, $1.generation.clock, $1.titleVersion.clock) } }
     var entries: [HistoryEntry] {
-        records.values.filter { $0.visits > 0 }.sorted {
-            $0.lastVisited == $1.lastVisited ? $0.url < $1.url : $0.lastVisited > $1.lastVisited
-        }.prefix(BrowsingHistory.maximumEntries).map {
-            HistoryEntry(url: $0.url, title: $0.title, visits: $0.visits, lastVisited: $0.lastVisited)
-        }
+        Array(records.values.filter { $0.visits > 0 }.map(HistoryEntry.init).sorted(by: HistoryEntry.isBefore).prefix(BrowsingHistory.maximumEntries))
     }
     func merging(_ other: Self) -> Self {
         var result = self
         if SharedHistoryRecord.valid(other.clearedAt) { result.clearedAt = max(clearedAt, other.clearedAt) }
-        for (id, record) in other.records where id == record.id && record.isValid {
+        // One that's here already, the same, would only merge into itself: hashing and parsing every
+        // address to find that out held up each page visited by tens of milliseconds.
+        for (id, record) in other.records where result.records[id] != record && id == record.id && record.isValid {
             result.records[id] = result.records[id].map { $0.merging(record) } ?? record
         }
         result.records = result.records.filter { $0.value.generation >= result.clearedAt }

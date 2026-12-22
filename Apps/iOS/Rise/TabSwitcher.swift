@@ -5,11 +5,26 @@ import WebKit
 @MainActor final class BrowserTab {
     let id: UUID
     let isPrivateBrowsing: Bool
+    /// The tab's page, made as it's first asked for. A tab brought back from a saved session, or
+    /// from another device, waits without one until it's opened: with 200 tabs, making a page for
+    /// each held up every launch, for tabs that mostly go unopened. Anything that only wants to
+    /// know about a page, or to find a tab by it, asks `livePage` instead, which makes none.
     var webView: WKWebView {
-        didSet {
+        get {
+            if let livePage { return livePage }
+            guard let makePage else { preconditionFailure("A tab with neither a page nor a way to make one") }
+            self.makePage = nil
+            let page = makePage()
+            livePage = page
+            onPageMade?(page)
+            observePage(page)
+            return page
+        }
+        set {
+            livePage = newValue; makePage = nil; savedTab = nil
             pendingURL = nil; restoreNavigation = nil; activeNavigation = nil
             cancellationRetries = 0
-            navigationError = nil; wasStopped = false; hasCommittedDocument = webView.url != nil
+            navigationError = nil; wasStopped = false; hasCommittedDocument = newValue.url != nil
             openedFor = nil
             resetConnectionHint()
             rememberedURL = nil
@@ -19,25 +34,33 @@ import WebKit
             faviconTask?.cancel(); faviconTask = nil; faviconPage = nil
             favicon = nil
             summary = nil; fingerprint = nil
-            observePage()
+            observePage(newValue)
+            onPageChange?()
         }
     }
+    /// The page, if the tab has needed one yet.
+    private(set) var livePage: WKWebView?
+    private var makePage: (@MainActor () -> WKWebView)?
+    /// The browser sets a page up as its own once it's made.
+    var onPageMade: ((WKWebView) -> Void)?
+    /// Every page the tab holds, those a Peek replaced included.
+    var pages: [WKWebView] { [livePage].compactMap { $0 }+previousPages+forwardPages }
     /// The page's last summary, kept while it's still the same page: the same web view, address
     /// and history entry, with nothing committed since. Only in memory.
     private var summary: (url: URL?, item: WKBackForwardListItem?, summary: PageSummary)?
     func summary(of page: WKWebView) -> PageSummary? {
-        guard page === webView, let summary, summary.url == page.url,
+        guard page === livePage, let summary, summary.url == page.url,
               summary.item === page.backForwardList.currentItem else { return nil }
         return summary.summary
     }
     /// Kept if the page is still the one summarised, from `url` and `item` as the request began.
     func remember(_ summary: PageSummary, of page: WKWebView, url: URL?, item: WKBackForwardListItem?) {
-        guard page === webView, page.url == url, page.backForwardList.currentItem === item else { return }
+        guard page === livePage, page.url == url, page.backForwardList.currentItem === item else { return }
         self.summary = (url, item, summary)
     }
     /// Re-generate: the page's summary is asked for afresh.
     func forgetSummary(of page: WKWebView) {
-        guard page === webView else { return }
+        guard page === livePage else { return }
         summary = nil
     }
     /// The page's text, fingerprinted as it was sent to the model or once it loaded
@@ -45,12 +68,12 @@ import WebKit
     /// summary in memory is.
     private var fingerprint: (url: URL?, item: WKBackForwardListItem?, key: String)?
     func fingerprint(of page: WKWebView) -> String? {
-        guard page === webView, let fingerprint, fingerprint.url == page.url,
+        guard page === livePage, let fingerprint, fingerprint.url == page.url,
               fingerprint.item === page.backForwardList.currentItem else { return nil }
         return fingerprint.key
     }
     func fingerprint(_ key: String, of page: WKWebView, url: URL?, item: WKBackForwardListItem?) {
-        guard page === webView, page.url == url, page.backForwardList.currentItem === item else { return }
+        guard page === livePage, page.url == url, page.backForwardList.currentItem === item else { return }
         fingerprint = (url, item, key)
     }
     /// Restored tabs keep their address/title while their page waits to be selected and loaded.
@@ -75,7 +98,7 @@ import WebKit
     private var committedConnection: PageConnection?
     private var didAnnounceInsecureConnection = false
     var insecureConnectionHintID: String? {
-        hasCommittedDocument && committedConnection == .insecure && PageConnection(webView.url) == .insecure
+        hasCommittedDocument && committedConnection == .insecure && PageConnection(livePage?.url) == .insecure
             ? connectionDocumentID : nil
     }
     func takeInsecureConnectionHint() -> String? {
@@ -85,50 +108,126 @@ import WebKit
     }
     private func resetConnectionHint() {
         connectionDocumentID = UUID().uuidString
-        committedConnection = PageConnection(webView.url)
+        committedConnection = PageConnection(livePage?.url)
         didAnnounceInsecureConnection = false
     }
     private(set) var navigationError: Error?
     private(set) var wasStopped = false
     var addressURL: URL? {
         if isRestoringHistory { return rememberedURL }
-        if let url = webView.url, let entry = MobileTabHistory.entry(for: url) { return URL(string: entry.url) }
-        if let url = webView.url, MobileBrowserSession.canRestore(url) { return url }
+        if let url = livePage?.url {
+            if let entry = MobileTabHistory.entry(for: url) { return URL(string: entry.url) }
+            if MobileBrowserSession.canRestore(url) { return url }
+        }
         return rememberedURL
     }
     private var pageObservations: [NSKeyValueObservation] = []
     private var knownHistoryItems: [WKBackForwardListItem] = []
     var onPageChange: (() -> Void)?
-    var isSyncPlaceholder = false
-    func rememberSharedTitle(_ title: String?) { rememberedTitle = title }
-    var previousPages: [WKWebView] = []
-    var forwardPages: [WKWebView] = []
+    var isSyncPlaceholder = false { didSet { savedTab = nil } }
+    func rememberSharedTitle(_ title: String?) { rememberedTitle = title; savedTab = nil }
+    var previousPages: [WKWebView] = [] { didSet { savedTab = nil } }
+    var forwardPages: [WKWebView] = [] { didSet { savedTab = nil } }
     func discardForwardPages() {
         for page in forwardPages { page.stopLoading(); page.navigationDelegate = nil; page.uiDelegate = nil }
         forwardPages.removeAll()
     }
     /// The page, strip included, as it was when last left, for its card in the tab switcher.
-    var snapshot: UIImage? { didSet { onSnapshotChange?() } }
+    var snapshot: UIImage? {
+        get { picture }
+        set {
+            preparing?.cancel(); preparing = nil
+            picture = newValue; packed = nil; pictureIsSaved = false
+            onSnapshotChange?()
+        }
+    }
     var onSnapshotChange: (() -> Void)?
+    private var picture: UIImage?
+    /// The same picture as a JPEG, while `picture` is a bitmap ready for the screen. A bitmap is
+    /// some 12 MB, so only the cards near the one being looked at have theirs ready.
+    private var packed: UIImage?
+    private var preparing: Task<Void, Never>?
+    /// The picture is on disk already, so saving the tab's icon needn't write it again.
+    private(set) var pictureIsSaved = false
+    /// A picture as it was saved, not yet decoded.
+    func restorePicture(_ saved: UIImage) {
+        snapshot = saved
+        packed = saved; pictureIsSaved = true
+        if wantsReadyPicture { readyPicture() }
+    }
+    /// The picture just drawn has been saved: `saved` can stand in for its bitmap once it's far off.
+    func pictureWasSaved(_ drawn: UIImage, as saved: UIImage) {
+        guard picture === drawn else { return }
+        packed = saved; pictureIsSaved = true
+        if !wantsReadyPicture { picture = saved; onSnapshotChange?() }
+    }
+    private var wantsReadyPicture = false
+    /// The picture for a card to show: nothing for the moment it's still being decoded, as a card
+    /// given a JPEG has it decoded there and then, holding up whatever's moving.
+    var shownSnapshot: UIImage? { picture === packed ? nil : picture }
+    /// Decodes the picture away from the main thread before its card comes into view; left to the
+    /// screen's first use of it, that holds up the frame the card appears on.
+    func readyPicture() {
+        wantsReadyPicture = true
+        guard preparing == nil, let packed, picture === packed else { return }
+        preparing = Task { [weak self] in
+            let ready = await packed.byPreparingForDisplay()
+            guard let self, !Task.isCancelled else { return }
+            preparing = nil
+            guard picture === packed else { return }
+            if let ready { picture = ready } else { self.packed = nil }
+            onSnapshotChange?()
+        }
+    }
+    /// Lets the bitmap go, back to the JPEG it came from or was saved as.
+    func restPicture() {
+        wantsReadyPicture = false
+        preparing?.cancel(); preparing = nil
+        guard let packed, picture !== packed else { return }
+        picture = packed
+        onSnapshotChange?()
+    }
     /// The page's icon, or nil for the blank square.
-    private(set) var favicon: UIImage? { didSet { onFaviconChange?(); onFaviconLoad?() } }
+    private(set) var favicon: UIImage? {
+        didSet {
+            onFaviconChange?()
+            if !isRestoringIcon { onFaviconLoad?() }
+        }
+    }
+    /// An icon was found for the page, to be kept. One that was kept already only changes it.
     var onFaviconLoad: (() -> Void)?
     var onFaviconChange: (() -> Void)?
-    func restoreFavicon(_ image: UIImage?) { if favicon == nil { favicon = image } }
+    private var isRestoringIcon = false
+    func restoreFavicon(_ image: UIImage?, isNew: Bool = false) {
+        guard favicon == nil, let image else { return }
+        isRestoringIcon = !isNew
+        favicon = image
+        isRestoringIcon = false
+    }
     /// The page the icon was looked up for, so it's looked up once a page.
     private var faviconPage: URL?
     private var faviconTask: Task<Void, Never>?
     private static var icons: [URL: UIImage] = [:]
     private static let iconSession = URLSession(configuration: .ephemeral)
 
-    init(webView: WKWebView, restoring tab: MobileBrowserSession.Tab? = nil, initialURL: URL? = nil,
-         isPrivateBrowsing: Bool = false) {
+    convenience init(webView: WKWebView, restoring tab: MobileBrowserSession.Tab? = nil, initialURL: URL? = nil,
+                     isPrivateBrowsing: Bool = false) {
         precondition(!isPrivateBrowsing || !webView.configuration.websiteDataStore.isPersistent)
+        self.init(page: webView, makePage: nil, restoring: tab, initialURL: initialURL, isPrivateBrowsing: isPrivateBrowsing)
+        observePage(webView)
+    }
+    /// A tab whose page waits to be made until it's needed.
+    convenience init(restoring tab: MobileBrowserSession.Tab, isPrivateBrowsing: Bool = false, makePage: @escaping @MainActor () -> WKWebView) {
+        self.init(page: nil, makePage: makePage, restoring: tab, initialURL: nil, isPrivateBrowsing: isPrivateBrowsing)
+    }
+    private init(page: WKWebView?, makePage: (@MainActor () -> WKWebView)?, restoring tab: MobileBrowserSession.Tab?,
+                 initialURL: URL?, isPrivateBrowsing: Bool) {
         self.isPrivateBrowsing = isPrivateBrowsing
-        self.webView = webView
-        hasCommittedDocument = webView.url != nil
+        livePage = page
+        self.makePage = makePage
+        hasCommittedDocument = page?.url != nil
         openedFor = tab == nil ? initialURL : nil
-        committedConnection = PageConnection(webView.url)
+        committedConnection = PageConnection(page?.url)
         id = tab?.id ?? UUID()
         isSyncPlaceholder = tab?.isSyncPlaceholder == true
         rememberedURL = (tab?.url ?? initialURL).flatMap { MobileBrowserSession.canRestore($0) ? $0 : nil }
@@ -136,39 +235,64 @@ import WebKit
         pendingURL = tab?.url
         pendingHistory = tab?.navigationHistory?.validated(for: tab?.url?.absoluteString)
         pendingInteractionState = tab?.interactionState
-        observePage()
     }
 
+    /// The tab as it's saved, kept until something about it changes: asking WebKit for a page's
+    /// state is slow, and every page load saves all the tabs several times.
     var sessionTab: MobileBrowserSession.Tab {
+        var tab = savedPage
+        guard !tab.hasState else { return tab }
+        tab.interactionState = interactionState.flatMap { $0.count <= MobileTabHistory.maximumStateBytes ? $0 : nil }
+        tab.hasState = true
+        savedTab = tab
+        return tab
+    }
+    private var savedTab: MobileBrowserSession.Tab?
+    /// Scrolling and typing are part of a page's state but say nothing as they happen: the tab
+    /// being looked at is read again each time it's saved.
+    func stateMayHaveChanged() { savedTab = nil }
+    /// As `sessionTab`, but perhaps without WebKit's own state, for what only needs to know the page.
+    var savedPage: MobileBrowserSession.Tab {
+        if let savedTab { return savedTab }
+        let tab = pageWithoutState
+        savedTab = tab
+        return tab
+    }
+    var savedURL: URL? { savedPage.url }
+
+    private var pageWithoutState: MobileBrowserSession.Tab {
         let history = navigationHistory
         // URL notifications can precede a commit. Save the committed history and its cursor
         // together, rather than briefly replacing them with a provisional URL and no history.
         let url = history?.current.flatMap { URL(string: $0.url) } ?? rememberedURL
         return MobileBrowserSession.Tab(id: id, url: url, title: rememberedTitle, isSyncPlaceholder: isSyncPlaceholder ? true : nil,
-                                        navigationHistory: history, interactionState: interactionState)
+                                        navigationHistory: history)
     }
 
     var navigationHistory: TabNavigationHistory? {
         if isRestoringHistory || pendingURL != nil && !hasCommittedDocument { return pendingHistory }
-        guard let current = MobileTabHistory.snapshot(of: webView) else { return pendingHistory }
+        guard let livePage, let current = MobileTabHistory.snapshot(of: livePage) else { return pendingHistory }
         return TabNavigationHistory.combining(back: previousPages.compactMap { MobileTabHistory.snapshot(of: $0) },
             current: current, forward: forwardPages.reversed().compactMap { MobileTabHistory.snapshot(of: $0) })
     }
 
     private var interactionState: Data? {
         if isRestoringHistory || pendingURL != nil && !hasCommittedDocument { return pendingInteractionState }
-        let list = webView.backForwardList
+        guard let livePage else { return pendingInteractionState }
+        let list = livePage.backForwardList
         let items = list.backList + [list.currentItem].compactMap { $0 } + list.forwardList
         // A placeholder is tied to this web view's private origin. Recreate it from portable
         // history after relaunch rather than archiving that ephemeral capability.
         guard previousPages.isEmpty, forwardPages.isEmpty, !items.isEmpty,
               items.allSatisfy({ MobileBrowserSession.canRestore($0.url) }),
-              let data = webView.interactionState as? Data, data.count <= MobileTabHistory.maximumStateBytes else { return nil }
+              let data = livePage.interactionState as? Data, data.count <= MobileTabHistory.maximumStateBytes else { return nil }
         return data
     }
 
     func loadIfNeeded() {
         guard let url = pendingURL, !isRestoringHistory, restoreNavigation == nil, !webView.isLoading, navigationError == nil else { return }
+        defer { savedTab = nil }
+        RiseLog.note(.page, "asked for", ["state": pendingInteractionState?.count ?? 0, "entries": pendingHistory?.entries.count ?? 0])
         if let state = pendingInteractionState {
             isRestoringHistory = true
             webView.interactionState = state
@@ -181,6 +305,7 @@ import WebKit
         } else { restoreNavigation = webView.load(URLRequest(url: url)) }
     }
     func didStart(_ navigation: WKNavigation) {
+        savedTab = nil
         wasStopped = false
         activeNavigation = navigation
         navigationError = nil
@@ -190,6 +315,7 @@ import WebKit
         }
     }
     func didCommit(_ navigation: WKNavigation) {
+        savedTab = nil
         // A new document, or the same one reloaded, may say something else.
         summary = nil; fingerprint = nil
         if let active = activeNavigation, active !== navigation { return }
@@ -205,6 +331,7 @@ import WebKit
     func didFinish() { pageDidChange() }
     /// A cancelled startup request gets one retry; ordinary failures keep the destination for Retry.
     func didFail(_ navigation: WKNavigation?, error: Error) -> Bool {
+        savedTab = nil
         if !isRestoringHistory, let restoring = restoreNavigation, let navigation, restoring !== navigation { return false }
         if let active = activeNavigation, let navigation, active !== navigation { return false }
         let restoring = pendingURL != nil && !hasCommittedDocument
@@ -220,16 +347,20 @@ import WebKit
     }
     /// An explicit Stop must not be mistaken for a cancelled startup to recover.
     func stopLoading() {
+        savedTab = nil
         wasStopped = true
         pendingURL = nil; restoreNavigation = nil; activeNavigation = nil
         pendingHistory = nil; pendingInteractionState = nil; isRestoringHistory = false
         navigationError = nil; cancellationRetries = 1
-        MobileTabHistory.cancelRestore(in: webView)
-        webView.stopLoading()
+        if let livePage {
+            MobileTabHistory.cancelRestore(in: livePage)
+            livePage.stopLoading()
+        }
         onPageChange?()
     }
     /// Ignoring the cache, as Safari's Reload Page From Origin does, revalidates the page and everything it loads.
     func reload(ignoringCache: Bool = false) {
+        savedTab = nil
         wasStopped = false
         let failed = navigationError != nil
         navigationError = nil; cancellationRetries = 0
@@ -243,6 +374,7 @@ import WebKit
         }
     }
     func processTerminated() {
+        defer { savedTab = nil }
         pendingHistory = navigationHistory
         pendingInteractionState = interactionState
         pendingURL = addressURL
@@ -253,13 +385,16 @@ import WebKit
     func retryUncommittedPage() {
         guard !hasCommittedDocument, !webView.isLoading, restoreNavigation == nil,
               let url = pendingURL ?? addressURL else { return }
+        savedTab = nil
         pendingURL = url
         navigationError = nil
         cancellationRetries = 0
         loadIfNeeded()
     }
 
-    private func observePage() {
+    private func pageStateChanged() { savedTab = nil; onPageChange?() }
+    private func observePage(_ webView: WKWebView) {
+        savedTab = nil
         knownHistoryItems = historyItems
         MobileTabHistory.observe(webView) { [weak self] in self?.pageDidChange() }
         rememberAddress()
@@ -271,17 +406,16 @@ import WebKit
             webView.observe(\.title) { [weak self] _, _ in
                 MainActor.assumeIsolated { self?.pageDidChange() }
             },
-            webView.observe(\.canGoBack) { [weak self] _, _ in MainActor.assumeIsolated { self?.onPageChange?() } },
-            webView.observe(\.canGoForward) { [weak self] _, _ in MainActor.assumeIsolated { self?.onPageChange?() } },
+            webView.observe(\.canGoBack) { [weak self] _, _ in MainActor.assumeIsolated { self?.pageStateChanged() } },
+            webView.observe(\.canGoForward) { [weak self] _, _ in MainActor.assumeIsolated { self?.pageStateChanged() } },
             webView.observe(\.isLoading, options: [.old, .new]) { [weak self] _, change in
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     if change.oldValue == true && change.newValue == false { self.loadingStopped(); self.adoptWrittenDocumentSoon() }
-                    self.onPageChange?()
+                    self.pageStateChanged()
                 }
             },
         ]
-        onPageChange?()
     }
 
     /// A window its opener wrote into, with document.open() and write(), as print and preview
@@ -296,7 +430,7 @@ import WebKit
             hasCommittedDocument = true
             openedFor = nil
             resetConnectionHint()
-            onPageChange?()
+            pageStateChanged()
         }
     }
 
@@ -329,17 +463,17 @@ import WebKit
         knownHistoryItems = historyItems
         rememberAddress()
         if let title = webView.title, !title.isEmpty { rememberedTitle = title }
-        onPageChange?()
+        pageStateChanged()
     }
 
     private var historyItems: [WKBackForwardListItem] {
-        let list = webView.backForwardList
+        guard let list = livePage?.backForwardList else { return [] }
         return list.backList + [list.currentItem].compactMap { $0 } + list.forwardList
     }
 
     private func rememberAddress() {
         guard !isRestoringHistory else { return }
-        guard let url = webView.url else { return }
+        guard let url = livePage?.url else { return }
         if let entry = MobileTabHistory.entry(for: url) {
             rememberedURL = URL(string: entry.url); rememberedTitle = entry.title
             return
@@ -365,7 +499,7 @@ import WebKit
 
     var title: String {
         if let title = rememberedTitle, !title.isEmpty { return title }
-        if let title = webView.title, !title.isEmpty { return title }
+        if let title = livePage?.title, !title.isEmpty { return title }
         return rememberedURL?.host() ?? "New Page"
     }
 
@@ -400,8 +534,7 @@ import WebKit
 
     /// Looks up the page's icon: the first it declares that loads, else the site's favicon.ico.
     func loadFavicon(afterNavigation: Bool = false) {
-        let web = webView
-        guard let page = web.url, afterNavigation || page != faviconPage else { return }
+        guard let web = livePage, let page = web.url, afterNavigation || page != faviconPage else { return }
         faviconTask?.cancel()
         faviconPage = page
         guard ["http", "https"].contains(page.scheme?.lowercased() ?? "") else { favicon = nil; return }
@@ -624,6 +757,7 @@ final class TabCell: UIControl {
     }
 
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        _ = made
         touchOrigin = touch.location(in: window)
         setPressed(true)
         return true
@@ -649,26 +783,48 @@ final class TabCell: UIControl {
     }
     private func isTap(at point: CGPoint) -> Bool {
         guard let touchOrigin else { return false }
-        return hypot(point.x-touchOrigin.x, point.y-touchOrigin.y) <= 8
+        return hypot(point.x-touchOrigin.x, point.y-touchOrigin.y) <= TabDeckTap.slop
     }
-    private func setPressed(_ pressed: Bool) {
+    func setPressed(_ pressed: Bool) {
         guard !UIAccessibility.isReduceMotionEnabled else { return }
         UIView.animate(springDuration: pressed ? 0.2 : 0.3, bounce: pressed ? 0 : 0.3, initialSpringVelocity: 0,
                        delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.transform = pressed ? CGAffineTransform(scaleX: Self.pressedScale, y: Self.pressedScale) : .identity
         }
     }
-    let card = TabCard()
-    let cardShadow = UIView()
-    private let shade = UIView()
+    /// What the card shows, made as it's first about to be seen: the switcher opens with a cell for
+    /// every tab, and with hundreds of them, only a handful are ever on screen.
+    @MainActor private struct Contents {
+        let card = TabCard(), cardShadow = UIView(), shade = UIView()
+        let caption = UIView(), favicon = FaviconView(), title = UILabel()
+    }
+    private var contents: Contents?
+    var hasContents: Bool { contents != nil }
+    /// The tab's picture, decoded or not, for a card opened before its own was ready.
+    var picture: () -> UIImage? = { nil }
+    /// Fills in the tab's own picture, title and icon.
+    var onContents: ((TabCell) -> Void)?
+    private var made: Contents {
+        if let contents { return contents }
+        let contents = Contents()
+        self.contents = contents
+        lay(out: contents)
+        onContents?(self)
+        return contents
+    }
+    var card: TabCard { made.card }
+    var cardShadow: UIView { made.cardShadow }
+    private var shade: UIView { made.shade }
     var roundingLayers: [CALayer] { [card.layer, shade.layer] }
     var shadeAmount: CGFloat = 0 { didSet { shade.alpha = shadeAmount*card.alpha } }
     var shownShadeAmount: CGFloat { CGFloat(shade.layer.presentation()?.opacity ?? shade.layer.opacity) }
     /// The favicon remains visible in the stack; only the focused card shows title text.
-    let caption = UIView()
-    let favicon = FaviconView()
-    let title = UILabel()
+    var caption: UIView { made.caption }
+    var favicon: FaviconView { made.favicon }
+    var title: UILabel { made.title }
     var onSelect: () -> Void = {}
+    /// Whether a touch is the card's own to answer, rather than the moving deck's (`TabDeckTap`).
+    var takesTap: () -> Bool = { true }
     var onClose: () -> Void = {}
     var onGestureActivity: (Bool) -> Void = { _ in }
     /// `changed` carries the card's shown offset: negative up, or a resisted pull down.
@@ -697,8 +853,9 @@ final class TabCell: UIControl {
         view.layer.shadowOffset = CGSize(width: 0, height: 2)
     }
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    private func lay(out contents: Contents) {
+        let card = contents.card, cardShadow = contents.cardShadow, shade = contents.shade
+        let caption = contents.caption, favicon = contents.favicon, title = contents.title
         Self.styleShadow(cardShadow)
         addSubview(cardShadow)
         card.layer.cornerRadius = TabSwitcherView.cornerRadius
@@ -718,7 +875,10 @@ final class TabCell: UIControl {
         addAction(UIAction { [weak self] _ in self?.setPressed(true) }, for: [.touchDown, .touchDragEnter])
         addAction(UIAction { [weak self] _ in self?.setPressed(false) },
                   for: [.touchUpInside, .touchUpOutside, .touchDragExit, .touchCancel])
-        addAction(UIAction { [weak self] _ in self?.onSelect() }, for: .primaryActionTriggered)
+        addAction(UIAction { [weak self] _ in
+            guard let self, takesTap() else { return }
+            onSelect()
+        }, for: .primaryActionTriggered)
         title.font = SearchPanel.roundedFont(ofSize: 13, weight: .semibold, scaled: false)
         title.textColor = .label
         title.lineBreakMode = .byTruncatingTail
@@ -732,8 +892,6 @@ final class TabCell: UIControl {
         card.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Close Tab", target: self,
                                                                      selector: #selector(closeFromAccessibility))]
     }
-
-    required init?(coder: NSCoder) { fatalError() }
 
     /// Carries the visible press scale into the opening flight, even during the release spring.
     func shownCardFrame(in view: UIView) -> CGRect {
@@ -796,6 +954,7 @@ final class TabCell: UIControl {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        guard hasContents else { return }
         card.frame = CGRect(x: 0, y: TabSwitcherView.titleHeight, width: bounds.width, height: bounds.height-TabSwitcherView.titleHeight)
         cardShadow.frame = card.frame
         cardShadow.layer.shadowPath = UIBezierPath(roundedRect: cardShadow.bounds,
@@ -853,9 +1012,13 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
     /// The deck's order, least recently used first. The session saves it, so a relaunch shows it again.
     var recentIDs: [UUID] = []
     private var tabIDs: [UUID] = []
-    private var slots: [Int: Int] = [:]
+    /// Each card's place in the deck, by its index.
+    private var slots: [Int] = []
     private(set) var displayOrder: [Int] = [] {
-        didSet { slots = Dictionary(uniqueKeysWithValues: displayOrder.enumerated().map { ($0.element, $0.offset) }) }
+        didSet {
+            slots = Array(repeating: 0, count: (displayOrder.max() ?? -1)+1)
+            for (slot, index) in displayOrder.enumerated() { slots[index] = slot }
+        }
     }
     private let entrance = TabDeckEntrance()
     private var closing: TabDeckDismissal?
@@ -979,6 +1142,14 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
         addSubview(scroll)
         scroll.addSubview(grid)
         scroll.addSubview(flightContainer)
+        deckTap.addTarget(self, action: #selector(tapMovingDeck))
+        deckTap.card = { [weak self] in self?.cardMissing($0) }
+        deckTap.pressed = { [weak self] cell, pressed in
+            // One caught mid-spring is still finding its own size.
+            if pressed, self?.caughtCells[ObjectIdentifier(cell)] != nil { return }
+            cell.setPressed(pressed)
+        }
+        scroll.addGestureRecognizer(deckTap)
         addSubview(emptyLabel)
         addSubview(modeLabel)
     }
@@ -1020,7 +1191,7 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
         stop()
         load(tabs, current: current ?? 0)
         UIView.performWithoutAnimation {
-            for cell in cells {
+            for cell in cells where cell.hasContents {
                 cell.transform = .identity
                 cell.setCardOpacity(1)
                 cell.caption.layer.removeAllAnimations()
@@ -1066,7 +1237,7 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
     /// A cell's frame in the viewport. The scroll view supplies native momentum; card
     /// positions compress on the left, rather than becoming a flat row of thumbnails.
     func cellFrame(_ index: Int) -> CGRect {
-        deck.frame(at: slots[index] ?? 0)
+        deck.frame(at: slots.indices.contains(index) ? slots[index] : 0)
     }
 
     /// Where a tab's card sits on screen once settled, in this view.
@@ -1091,7 +1262,8 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
         layoutDeck()
     }
 
-    private func layoutDeck() {
+    private func layoutDeck() { WorkMeter.measure("switcher layout") { placeDeck() } }
+    private func placeDeck() {
         guard !layingOutDeck else { return }
         layingOutDeck = true
         defer { layingOutDeck = false }
@@ -1100,24 +1272,27 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
         flightContainer.bounds = bounds
         flightContainer.center = grid.center
         if let closing { closing.apply(); fadeCoveringFavicons(); return }
-        if let focusedIndex, focusedIndex != previewFocus {
+        // Closed, the pictures kept ready are those it opens on next, wherever the deck was left.
+        if !isHidden, let focusedIndex, focusedIndex != previewFocus {
             previewFocus = focusedIndex; onFocusChange?(focusedIndex)
         }
         let blend = min(1, abs(scroll.contentOffset.x-caughtOffset)/90)
+        let deck = deck, focus = deck.focus
         for (index, cell) in cells.enumerated() {
-            let slot = slots[index] ?? 0
+            let slot = slots.indices.contains(index) ? slots[index] : 0
             let distance = CGFloat(slot)-focus
             let visible = distance >= -5 && distance <= 2.2
             if cell.isHidden && !visible { continue }
+            if visible, cell.superview == nil { bringIn(cell, slot: slot) }
             cell.isHidden = !visible
             guard visible else { continue }
-            let frame = cellFrame(index)
+            let frame = deck.frame(at: slot)
             cell.bounds = CGRect(origin: .zero, size: frame.size)
             cell.center = CGPoint(x: frame.midX, y: frame.midY)
             cell.shadeAmount = deck.shadeOpacity(at: slot)
             cell.captionNudge = TabCell.captionNudge(cardMinX: frame.minX)
             cell.title.alpha = deck.titleOpacity(at: slot)
-            cell.card.layer.cornerRadius = Self.cornerRadius*frame.width/max(1, cardSize.width)
+            cell.card.layer.cornerRadius = Self.cornerRadius*frame.width/max(1, deck.cardSize.width)
             cell.canClose = cells.count > 1 || cell.isPrivateBrowsing
             cell.layoutIfNeeded()
             if entrance.isPrepared, index != current {
@@ -1136,16 +1311,24 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
         fadeCoveringFavicons()
     }
 
+    /// Puts a card in the deck as it first comes into view, over the one before it: putting every
+    /// tab's in as the switcher opens held it up, and most are never seen.
+    private func bringIn(_ cell: TabCell, slot: Int) {
+        let below = displayOrder[..<slot].last { cells[$0].superview === grid }
+        if let below { grid.insertSubview(cell, aboveSubview: cells[below]) } else { grid.insertSubview(cell, at: 0) }
+    }
+
     /// A card's favicon fades where it would sit over another card's title, so the title can be
     /// read: the next card's icon over a long title of the centred one. It fades as that title
     /// shows, and with how far the title reaches under it.
     private func fadeCoveringFavicons() {
-        let titles = cells.compactMap { cell -> (cell: TabCell, frame: CGRect, shown: CGFloat)? in
+        let visible = cells.filter { !$0.isHidden }
+        let titles = visible.compactMap { cell -> (cell: TabCell, frame: CGRect, shown: CGFloat)? in
             let shown = cell.title.alpha*cell.caption.alpha
-            guard !cell.isHidden, shown > 0.01 else { return nil }
+            guard shown > 0.01 else { return nil }
             return (cell, cell.caption.convert(cell.title.frame, to: grid), shown)
         }
-        for cell in cells where !cell.isHidden {
+        for cell in visible {
             let icon = cell.caption.convert(cell.favicon.frame, to: grid)
             var covered: CGFloat = 0
             for title in titles where title.cell !== cell && abs(title.frame.midY-icon.midY) < icon.height {
@@ -1158,12 +1341,55 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
         }
     }
 
+    private let deckTap = TabDeckTap(target: nil, action: nil)
+    /// The deck was moving as the latest touch landed: a card can then lose its touch to the drag
+    /// that catching the deck begins. Noted here, as the touch itself stops it.
+    private var touchedMoving = false
+    private var isDeckMoving: Bool {
+        scroll.isDecelerating || scroll.isDragging || reflowing || moving != nil || cells.contains { cell in
+            !cell.isHidden && (cell.layer.animationKeys() ?? []).contains(where: Self.placesCard)
+        }
+    }
+    /// A layer's animations that move a card, by their keys.
+    private static func placesCard(_ key: String) -> Bool {
+        key.hasPrefix("deck.") || key.hasPrefix("position") || key.hasPrefix("bounds") || key.hasPrefix("transform")
+    }
+    /// The card drawn under a touch that isn't going to that card: the deck was moving, so the
+    /// scroll view kept the touch, or the cards were on their way somewhere else.
+    private func cardMissing(_ touch: UITouch) -> TabCell? {
+        guard heading != .page, closing == nil, !isHidden, touch.view?.isDescendant(of: flightContainer) != true else { return nil }
+        let drawn = drawnCell(at: touch.location(in: self))
+        if !touchedMoving, let drawn, touch.view?.isDescendant(of: drawn) == true { return nil }
+        return drawn
+    }
+    /// The front card at a point as it is on screen now, mid-scroll or mid-spring.
+    func drawnCell(at point: CGPoint) -> TabCell? {
+        let screen = layer.presentation() ?? layer
+        return grid.subviews.reversed().lazy.compactMap { $0 as? TabCell }.first { cell in
+            guard !cell.isHidden, cell.isUserInteractionEnabled else { return false }
+            let shown = cell.layer.presentation() ?? cell.layer
+            return shown.contains(shown.convert(point, from: screen))
+        }
+    }
+    @objc private func tapMovingDeck() {
+        guard let cell = deckTap.cell, heading != .page, closing == nil else { return }
+        // It opens from where it is, with the deck stopped there.
+        scroll.setContentOffset(scroll.contentOffset, animated: false)
+        cell.onSelect()
+    }
+
     /// The page landing in its card takes taps where it shows, rather than where it's headed.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if event?.type == .touches { touchedMoving = isDeckMoving }
         if let card = moving, heading == .card, let shown = card.layer.presentation()?.frame, shown.contains(point) {
             return card
         }
         return super.hitTest(point, with: event)
+    }
+
+    private func orderDeck() {
+        let indices = Dictionary(tabIDs.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        displayOrder = recentIDs.compactMap { indices[$0] }
     }
 
     /// Lays out a card for each tab.
@@ -1176,23 +1402,36 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
         // The other set's order is kept for when it shows again, such as the tabs after Incognito.
         let currentID = tabIDs.indices.contains(current) ? tabIDs[current] : nil
         recentIDs.removeAll { $0 == currentID }
-        recentIDs.append(contentsOf: tabIDs.filter { !recentIDs.contains($0) && $0 != currentID })
+        let known = Set(recentIDs)
+        recentIDs.append(contentsOf: tabIDs.filter { !known.contains($0) && $0 != currentID })
         if let currentID { recentIDs.append(currentID) }
-        displayOrder = recentIDs.compactMap { tabIDs.firstIndex(of: $0) }
+        orderDeck()
         cells = tabs.map { tab in
             let cell = TabCell()
+            cell.isHidden = true
             cell.isPrivateBrowsing = tab.isPrivateBrowsing
-            cell.card.image.image = tab.snapshot
-            tab.onSnapshotChange = { [weak tab, weak cell] in cell?.card.image.image = tab?.snapshot }
-            cell.card.pageSize = pageSize
-            cell.card.stripHeight = stripHeight
-            cell.title.text = tab.title
-            cell.favicon.image = tab.favicon
-            tab.onFaviconChange = { [weak tab, weak cell] in cell?.favicon.image = tab?.favicon }
+            cell.picture = { [weak tab] in tab?.snapshot }
+            cell.onContents = { [weak self, weak tab] cell in
+                guard let self else { return }
+                cell.card.image.image = tab?.shownSnapshot
+                cell.card.pageSize = pageSize
+                cell.card.stripHeight = stripHeight
+                cell.title.text = tab?.title
+                cell.favicon.image = tab?.favicon
+            }
+            tab.onSnapshotChange = { [weak tab, weak cell] in
+                guard let cell, cell.hasContents else { return }
+                cell.card.image.image = tab?.shownSnapshot
+            }
+            tab.onFaviconChange = { [weak tab, weak cell] in
+                guard let cell, cell.hasContents else { return }
+                cell.favicon.image = tab?.favicon
+            }
             cell.onSelect = { [weak self, weak cell] in
                 guard let self, let cell, let index = cells.firstIndex(of: cell) else { return }
                 onSelect(index)
             }
+            cell.takesTap = { [weak self] in self?.touchedMoving != true }
             cell.onClose = { [weak self, weak cell] in
                 guard let self, let cell, let index = cells.firstIndex(of: cell) else { return }
                 onClose(index)
@@ -1206,11 +1445,9 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
                 guard let self, let cell, let index = cells.firstIndex(of: cell) else { return }
                 self.closeGesture(gesture, at: index)
             }
-            grid.addSubview(cell)
             return cell
         }
         self.current = current
-        for index in displayOrder { grid.bringSubviewToFront(cells[index]) }
         updateEmptyLabel(animated: false)
         setNeedsLayout()
         layoutIfNeeded()
@@ -1346,14 +1583,14 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
     /// Going back to the page, the titles go quickly.
     private func fadeCaptions() {
         UIView.animate(withDuration: 0.12, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-            self.cells.forEach { $0.caption.alpha = 0 }
+            for cell in self.cells where cell.hasContents { cell.caption.alpha = 0 }
         }
     }
 
     /// The stationary cards already have their titles, including when a closing flight is caught.
     private func showStationaryCaptions() {
         UIView.performWithoutAnimation {
-            for (index, cell) in cells.enumerated() where index != current {
+            for (index, cell) in cells.enumerated() where index != current && cell.hasContents {
                 cell.caption.layer.removeAllAnimations()
                 cell.caption.alpha = 1
                 cell.caption.transform = .identity
@@ -1379,6 +1616,7 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
     func dismiss(to index: Int, completion: @escaping () -> Void) {
         guard cells.indices.contains(index) else { hide(); completion(); return }
         caught = nil
+        scrollCatch = nil
         // Another card was chosen while the page was landing: it lands at once.
         if moving != nil, index != current { land() }
         current = index
@@ -1387,7 +1625,7 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
         if let moving {
             card = moving
         } else {
-            card = makeMovingCard(image: cell.card.image.image)
+            card = makeMovingCard(image: cell.card.image.image ?? cell.picture())
             apply(cardShape(index, asShown: true), to: card)
         }
         cell.setCardOpacity(0)
@@ -1415,7 +1653,7 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
         let cell = cells.remove(at: index)
         let id = tabIDs.remove(at: index)
         recentIDs.removeAll { $0 == id }
-        displayOrder = recentIDs.compactMap { tabIDs.firstIndex(of: $0) }
+        orderDeck()
         self.current = current
         caughtCells = [:]
         updateEmptyLabel(animated: true)
@@ -1553,7 +1791,7 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
         isHidden = true
         grid.alpha = 0
         grid.transform = .identity
-        for cell in cells { cell.setCardOpacity(1) }
+        for cell in cells where cell.hasContents { cell.setCardOpacity(1) }
     }
 
     private func makeMovingCard(image: UIImage?) -> TabCard {
@@ -1595,6 +1833,10 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
         }
     }
 
+    /// What the page that just filled the window was showing, if it was its card's picture rather
+    /// than a replica of the page, for the browser to hand over from. Only as `completion` runs.
+    private(set) var landedPicture: UIImage?
+
     /// Grows the page to fill the window, then hides the switcher: as Summarise's card grows back,
     /// or, let go short, springing back from the speed it was going.
     private func grow(_ card: TabCard, velocity: Shape? = nil, alongside: () -> Void = {}, completion: @escaping () -> Void) {
@@ -1603,8 +1845,10 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
         heading = .page
         let done = { [weak self] in
             guard let self, self.move == move else { return }
+            landedPicture = moving.flatMap { $0.replica == nil ? $0.image.image : nil }
             hide()
             completion()
+            landedPicture = nil
         }
         // Already moving, it turns round from that speed.
         if let speed = velocity ?? (flight != nil ? flightVelocity() : nil) {
@@ -1825,7 +2069,7 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
         let shown = flight.at(CACurrentMediaTime()-flight.t0)
         self.flight = nil
         guard let card = moving else { return }
-        var layers = [card.layer, card.image.layer]+cells.map(\.caption.layer)
+        var layers = [card.layer, card.image.layer]+cells.filter(\.hasContents).map(\.caption.layer)
         if let shadow = movingShadow { layers.append(shadow.layer) }
         if let replica = card.replica { layers.append(replica.layer) }
         for layer in layers {
@@ -1841,7 +2085,7 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
         holdRate(false)
         let cell = cells.indices.contains(current) ? cells[current] : nil
         if heading != .page {
-            for cell in cells {
+            for cell in cells where cell.hasContents {
                 cell.caption.alpha = 1
                 cell.caption.transform = .identity
             }
@@ -1955,9 +2199,7 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
         caughtCells = [:]; caughtOffset = scroll.contentOffset.x
         // A sideways swipe can catch either an incoming stack or a close reflow.
         // Carry the displayed size and position into the gesture, shedding offsets over 90 pt.
-        for cell in cells where (cell.layer.animationKeys() ?? []).contains(where: {
-            $0.hasPrefix("deck.") || $0.hasPrefix("position") || $0.hasPrefix("bounds") || $0.hasPrefix("transform")
-        }) {
+        for cell in cells where (cell.layer.animationKeys() ?? []).contains(where: Self.placesCard) {
             let shown = cell.layer.presentation() ?? cell.layer
             let target = cellFrame(cells.firstIndex(of: cell)!)
             let transform = CATransform3DGetAffineTransform(shown.transform).scaledBy(
@@ -1987,7 +2229,8 @@ final class TabSwitcherView: UIView, UIScrollViewDelegate {
     }
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { finishDeckScroll() }
     private func finishDeckScroll() {
-        guard closing == nil else { return }
+        // A card tapped as the deck moved is growing into its page: the deck stays as it is behind it.
+        guard closing == nil, heading != .page else { return }
         if !caughtCells.isEmpty {
             caughtCells = [:]
             UIView.animate(springDuration: 0.26, bounce: 0.08, initialSpringVelocity: 0, delay: 0,

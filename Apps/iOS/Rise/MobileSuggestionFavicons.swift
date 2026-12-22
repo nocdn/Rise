@@ -69,6 +69,19 @@ import UIKit
             images[oldest] = nil; bytes[oldest] = nil
         }
     }
+    /// Whether a site's icon is kept, without decoding it.
+    private func knows(_ origin: String) -> Bool {
+        if bytes[origin] != nil { return true }
+        guard var parts = URLComponents(string: origin), let host = parts.host else { return false }
+        parts.host = host.hasPrefix("www.") ? String(host.dropFirst(4)) : "www." + host
+        return parts.string.map { bytes[$0] != nil } == true
+    }
+    /// Takes in a restored tab's icon if the site has none and there's room, so a launch with more
+    /// sites open than are kept doesn't have them all replace each other.
+    func learn(_ image: UIImage, for url: URL?) {
+        guard bytes.count < Self.capacity, let origin = Self.origin(url), !knows(origin) else { return }
+        remember(image, for: url)
+    }
     private static func pixels(_ image: UIImage) -> Int {
         let image = MobileFavicon.variant(image, style: .light)
         return min(image.cgImage?.width ?? 0, image.cgImage?.height ?? 0)

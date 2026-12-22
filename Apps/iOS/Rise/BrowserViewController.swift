@@ -96,7 +96,9 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         bottomBar.showTranslationSuccess()
     })
     private let sessionStore: MobileBrowserSessionStore?
-    private var lastSavedSession: MobileBrowserSession?
+    /// Saves wait for a page's changes to settle (`saveSession`): when the first of them came.
+    private var saveAskedAt: CFTimeInterval?
+    private var savesScheduled = 0
     /// Waits for the launch keyboard to start iCloud sync (`startTabSyncAfterLaunch`).
     private var tabSyncLaunchObserver: NSObjectProtocol?
     let addressSuggestions: MobileAddressSuggestions
@@ -226,18 +228,27 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         self.tabSync = allowsPeek && !isPrivateBrowsing ? tabSync : nil
         tabPreviews = allowsPeek && !isPrivateBrowsing ? previewCacheURL.map { BackgroundTabPreviews(cacheURL: $0, adBlocker: blocker) } : nil
         self.allowsPeek = allowsPeek
-        let restored = self.sessionStore?.load()
+        let store = self.sessionStore
+        let restored = RiseLog.timed(.launch, "Session read", ["bytes": store.flatMap { try? $0.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize } ?? 0]) {
+            store?.load()
+        }
         self.opensSearchOnFirstAppearance = opensSearchOnFirstAppearance
         checksLaunchCover = restored != nil
+        awaitsLaunchCover = restored != nil
         if let restored {
-            tabs = restored.tabs.map { BrowserTab(webView: Self.makeWebView(dataStore: dataStore, videoPlayback: videoPlayback), restoring: $0) }
+            tabs = RiseLog.timed(.launch, "Tabs made", ["tabs": restored.tabs.count]) {
+                restored.tabs.map { BrowserTab(restoring: $0) { Self.makeWebView(dataStore: dataStore, videoPlayback: videoPlayback) } }
+            }
             tabIndex = restored.tabs.firstIndex { $0.id == restored.selectedTabID } ?? 0
         } else {
             tabs = [BrowserTab(webView: Self.makeWebView(dataStore: dataStore, videoPlayback: videoPlayback), restoring: .init(url: startURL), isPrivateBrowsing: isPrivateBrowsing)]
         }
         super.init(nibName: nil, bundle: nil)
         if let recent = restored?.recentTabIDs { tabSwitcher.recentIDs = recent }
-        for tab in tabs { track(tab) }
+        // Their icons come with their cards' pictures, off the main thread (`BackgroundTabPreviews`).
+        RiseLog.timed(.launch, "Tabs tracked") { for tab in tabs { track(tab, findingIcon: tabPreviews == nil) } }
+        tabPreviews?.knownIcon = { [weak self] in self?.addressSuggestions.icons.image(for: $0, fetch: false) }
+        tabPreviews?.onIconsRestored = { [weak self] tabs in self?.learnIcons(of: tabs) }
         addressSuggestions.onChange = { [weak self] in
             self?.tabSync?.captureSearches()
             self?.bottomBar.search.refresh()
@@ -245,16 +256,21 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         self.tabSync?.onSearchesChange = { [weak self] in self?.bottomBar.search.refresh() }
         self.tabSync?.onHistoryChange = { [weak self] in self?.bottomBar.search.refresh() }
         self.tabSync?.onTabsChange = { [weak self] in self?.applySharedTabs($0) }
-        self.tabSync?.onStatusChange = { [weak self] _ in self?.updateAppSettings() }
+        self.tabSync?.onStatusChange = { [weak self] status in
+            RiseLog.note(.sync, "\(status)")
+            self?.updateAppSettings()
+        }
         self.tabSync?.onArchiveChange = { [weak self] in
             guard let self, isPanelOpen, bottomBar.panel == .history else { return }
             bottomBar.history.reload(preservingScrollPosition: true)
         }
     }
 
-    private func track(_ tab: BrowserTab) {
-        adoptDelegates(of: tab.webView, privateBrowsing: tab.isPrivateBrowsing)
-        if !tab.isPrivateBrowsing {
+    private func track(_ tab: BrowserTab, findingIcon: Bool = true) {
+        let isPrivate = tab.isPrivateBrowsing
+        tab.onPageMade = { [weak self] page in self?.adoptDelegates(of: page, privateBrowsing: isPrivate) }
+        if let page = tab.livePage { adoptDelegates(of: page, privateBrowsing: isPrivate) }
+        if findingIcon, !tab.isPrivateBrowsing {
             tab.restoreFavicon(addressSuggestions.icons.image(for: tab.addressURL, fetch: false))
         }
         tab.onFaviconLoad = { [weak self, weak tab] in
@@ -267,8 +283,8 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         }
         tab.onPageChange = { [weak self, weak tab] in
             guard let self, let tab else { return }
-            self.addressSuggestions.changed(tab.webView)
-            if tab.webView === self.webView, self.isViewLoaded {
+            if let page = tab.livePage { self.addressSuggestions.changed(page) }
+            if tab === self.currentTab, self.isViewLoaded {
                 self.updateAddress()
                 self.updateNavigationStatus()
             }
@@ -276,63 +292,98 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         }
     }
 
+    /// Icons that came back with the tabs' pictures, for sites whose own aren't known.
+    private func learnIcons(of tabs: [BrowserTab]) {
+        let icons = addressSuggestions.icons
+        for tab in tabs {
+            if let icon = tab.favicon { icons.learn(icon, for: tab.addressURL) }
+        }
+        icons.save()
+        bottomBar.search.refresh()
+        bottomBar.history.refreshIcons()
+    }
+
     /// Save on tab/navigation changes as well as lifecycle events: an update can terminate the
     /// process without another background callback. Test and Peek browsers have no session store.
+    /// A page changes a dozen times as it loads and each save covers every tab, so they're taken
+    /// together: once it's been quiet for `saveQuiet`, or `saveLimit` after the first of them.
+    /// Leaving the app saves at once and waits for it. Sync hears of each change as it's made, so
+    /// another device's arriving meanwhile is merged with it rather than replacing it.
     func saveSession(flush: Bool = false) {
+        if flush { WorkMeter.measure("session save") { writeSession(flush: true) }; return }
+        guard sessionStore != nil else { return }
+        shareTabs()
+        let now = CACurrentMediaTime(), asked = saveAskedAt ?? now
+        saveAskedAt = asked
+        savesScheduled += 1
+        let save = savesScheduled
+        DispatchQueue.main.asyncAfter(deadline: .now()+min(Self.saveQuiet, max(0, asked+Self.saveLimit-now))) { [weak self] in
+            guard let self, saveAskedAt != nil, save == savesScheduled || CACurrentMediaTime()-asked >= Self.saveLimit else { return }
+            WorkMeter.measure("session save") { self.writeSession(flush: false) }
+        }
+    }
+    private static let saveQuiet: TimeInterval = 0.4, saveLimit: TimeInterval = 1.5
+
+    private func writeSession(flush: Bool) {
+        saveAskedAt = nil
         if flush { addressSuggestions.save() }
         guard let sessionStore else { return }
+        currentTab.stateMayHaveChanged()
         let regularTabs = tabs.filter { !$0.isPrivateBrowsing }
         let selected = regularTabs.first { $0.id == currentTab.id }
             ?? regularTabs.first { $0.id == lastRegularTabID } ?? regularTabs.first
         let saved = Set(regularTabs.map(\.id))
-        let session = MobileBrowserSession(tabs: regularTabs.map(\.sessionTab), selectedTabID: selected?.id ?? lastRegularTabID ?? UUID(),
+        let session = MobileBrowserSession(tabs: WorkMeter.measure("session snapshot") { regularTabs.map(\.sessionTab) }, selectedTabID: selected?.id ?? lastRegularTabID ?? UUID(),
                                            recentTabIDs: tabSwitcher.recentIDs.filter { saved.contains($0) })
-        if flush || session != lastSavedSession {
-            sessionStore.save(session)
-            lastSavedSession = session
-        }
-        if flush { sessionStore.flush() }
-        if !isApplyingSharedTabs { tabSync?.capture(sharedTabsSnapshot) }
-        if flush { tabSync?.flush() }
+        sessionStore.save(session, always: flush)
+        if flush { sessionStore.flush(); shareTabs(); tabSync?.flush() }
         refreshTabPreviews()
+        readyPicturesForOpening()
+    }
+
+    private func shareTabs() {
+        guard let tabSync, !isApplyingSharedTabs else { return }
+        WorkMeter.measure("sync capture") { tabSync.capture(sharedTabsSnapshot) }
     }
 
     private var sharedTabsSnapshot: [SharedBrowserTab] {
         tabs.filter { !$0.isSyncPlaceholder && !$0.isPrivateBrowsing }.map {
-            let saved = $0.sessionTab
+            let saved = $0.savedPage
             return SharedBrowserTab(id: saved.id, url: saved.url?.absoluteString, title: saved.title, navigationHistory: saved.navigationHistory)
         }
     }
 
     @objc private func aiSettingsChanged() {
         updateAIAvailability()
-        bottomBar.privacyPolicy.refresh()
+        if bottomBar.isMade(.privacyPolicy) { bottomBar.privacyPolicy.refresh() }
     }
 
     private func updateAIAvailability() {
         let enabled = MobileAISettings.shared.enabled
         bottomBar.menu.summariseTile.isEnabled = enabled
         bottomBar.menu.summariseTile.alpha = enabled ? 1 : 0.35
-        bottomBar.find.setAIEnabled(enabled)
+        if bottomBar.isMade(.find) { bottomBar.find.setAIEnabled(enabled) }
         if !enabled { summarise?.finish() }
     }
 
+    /// Settings' switches as they are now, for whichever of its panels have been made.
     private func updateAppSettings() {
-        bottomBar.aiOptions.ai.refresh()
-        bottomBar.appSettings.autofill.refresh()
         updateAIAvailability()
-        bottomBar.appSettings.showAutoplay(enabled: videoPlayback.allowsAutoplay)
-        bottomBar.appSettings.showTabArchiving(hours: tabArchiveHours) { [weak self] in self?.setTabArchiveHours($0) }
-        if isPrivateBrowsing {
-            bottomBar.appSettings.showSync(enabled: false, message: "Private tabs are never saved or synced with iCloud.")
-            bottomBar.appSettings.syncRow.isEnabled = false
-            bottomBar.appSettings.syncRow.toggle.isEnabled = false
-            return
+        if bottomBar.isMade(.aiOptions) { bottomBar.aiOptions.ai.refresh() }
+        if bottomBar.isMade(.appSettings) { show(settingsIn: bottomBar.appSettings) }
+    }
+    private func show(settingsIn panel: AppSettingsPanel) {
+        panel.autofill.refresh()
+        panel.showAutoplay(enabled: videoPlayback.allowsAutoplay)
+        panel.showTabArchiving(hours: tabArchiveHours) { [weak self] in self?.setTabArchiveHours($0) }
+        let canSync = !isPrivateBrowsing
+        if canSync {
+            panel.showSync(enabled: tabSync?.isEnabled ?? false, message: tabSync?.status.message ?? SharedTabsSync.Status.disabled.message)
+        } else {
+            panel.showSync(enabled: false, message: "Private tabs are never saved or synced with iCloud.")
         }
-        bottomBar.appSettings.showSync(enabled: tabSync?.isEnabled ?? false,
-                                      message: tabSync?.status.message ?? SharedTabsSync.Status.disabled.message)
-        bottomBar.appSettings.syncRow.isEnabled = true
-        bottomBar.appSettings.syncRow.toggle.isEnabled = true
+        panel.syncRow.isEnabled = canSync
+        panel.syncRow.toggle.isEnabled = canSync
     }
 
     private func applySharedTabs(_ incoming: [SharedBrowserTab]) {
@@ -340,19 +391,21 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
               summarise == nil, !isPanelOpen, !isVideoContextMenuOpen, !isLinkContextMenuOpen, presentedViewController == nil else {
             hasPendingSharedTabs = true; return
         }
+        let applying = CACurrentMediaTime(), had = tabs.count
+        defer { RiseLog.note(.sync, "tabs applied", ["had": had, "got": incoming.count, "now": tabs.count, "took": (CACurrentMediaTime()-applying)*1000]) }
         isApplyingSharedTabs = true
         hasPendingSharedTabs = false
         let previous = webView, selected = currentTab.id
         let existing = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
         var next = incoming.map { saved -> BrowserTab in
-            if let tab = existing[saved.id], tab.sessionTab.url?.absoluteString == saved.url,
+            if let tab = existing[saved.id], tab.savedURL?.absoluteString == saved.url,
                saved.navigationHistory.map({ tab.navigationHistory?.hasSameRoute(as: $0) == true }) ?? true {
                 tab.rememberSharedTitle(saved.title)
                 return tab
             }
-            let tab = BrowserTab(webView: Self.makeWebView(dataStore: regularWebsiteDataStore, videoPlayback: videoPlayback), restoring: .init(
-                id: saved.id, url: saved.url.flatMap(URL.init(string:)), title: saved.title, navigationHistory: saved.navigationHistory))
-            track(tab)
+            let tab = BrowserTab(restoring: .init(id: saved.id, url: saved.url.flatMap(URL.init(string:)), title: saved.title,
+                                                  navigationHistory: saved.navigationHistory), makePage: regularPageMaker)
+            track(tab, findingIcon: tabPreviews == nil)
             return tab
         } + tabs.filter(\.isPrivateBrowsing)
         if next.isEmpty {
@@ -362,7 +415,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         }
         for old in tabs where !next.contains(where: { $0 === old }) {
             old.onPageChange = nil
-            for page in [old.webView] + old.previousPages + old.forwardPages {
+            for page in old.pages {
                 pageTranslation.cancel(page)
                 page.stopLoading(); page.navigationDelegate = nil; page.uiDelegate = nil
             }
@@ -426,16 +479,23 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
 
     func refreshTabPreviews() {
         guard isViewLoaded, view.window != nil else { return }
-        tabPreviews?.update(tabs: tabs, selected: currentTab, viewport: view.bounds.size, stripHeight: stripHeight)
+        WorkMeter.measure("previews update") { tabPreviews?.update(tabs: tabs, selected: currentTab, viewport: view.bounds.size, stripHeight: stripHeight) }
     }
 
     func setTabPreviewsActive(_ active: Bool) {
         tabPreviews?.setActive(active)
         if active {
             currentTab.retryUncommittedPage()
+            readyPicturesForOpening()
             updateNavigationStatus()
             refreshTabPreviews()
         }
+    }
+
+    /// Makes an ordinary tab's page, once it's needed (`BrowserTab.webView`).
+    private var regularPageMaker: @MainActor () -> WKWebView {
+        let dataStore = regularWebsiteDataStore, videoPlayback = videoPlayback
+        return { Self.makeWebView(dataStore: dataStore, videoPlayback: videoPlayback) }
     }
 
     static func makeWebView(dataStore: WKWebsiteDataStore = .default(),
@@ -489,13 +549,15 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
     func blocker(for page: WKWebView) -> MobileAdBlocker {
         addressSuggestions.isPrivate(page) && !privateBrowsingOnly ? privateSession().adBlocker : regularAdBlocker
     }
+    private var settingsArePrivate: Bool?
     private func updatePrivacyAppearance(animated: Bool) {
         let pending = isPanelOpen && bottomBar.panel == .search
         let enabled = pending ? bottomBar.search.isPrivateBrowsing
             : isTabSwitcherOpen ? switcherMode == .private : isPrivateBrowsing
         bottomBar.setPrivateBrowsing(enabled, animated: animated)
         bottomBarUnderfill.backgroundColor = bottomBar.backgroundColor
-        updateAppSettings()
+        // Only this depends on the tab; it's asked for on every change of one.
+        if settingsArePrivate != isPrivateBrowsing { settingsArePrivate = isPrivateBrowsing; updateAppSettings() }
     }
 
     var hasVisiblePrivateContent: Bool {
@@ -607,7 +669,10 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         if checksLaunchCover {
             checksLaunchCover = false
             view.layoutIfNeeded()
-            LaunchCover.take { [weak self] info, image in self?.showLaunchCover(image, info: info) }
+            LaunchCover.take { [weak self] saved in
+                guard let self else { return }
+                if let (info, image) = saved, showLaunchCover(image, info: info) { finishLaunchCoverWait() } else { showCardAsLaunchCover() }
+            }
         }
         // Only a freshly created scene opts in. Consume it once, so returning to the app or
         // dismissing a presented controller preserves whatever the person was doing. The view
@@ -621,73 +686,62 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
     }
     private var openedSearchOnAppearance = false
 
-    // MARK: Launch cover
+    // MARK: Page covers
 
-    private var checksLaunchCover = false
-    private var launchCover: UIImageView?
-    private var launchCoverInfo: LaunchCover.Info?
-    private weak var launchCoverPage: WKWebView?
+    /// A picture of the page, over it until it has loaded, and then crossfading into it: at a
+    /// launch the page as it was left, and in a tab just chosen its card's picture.
+    private var pageCover: UIImageView?
+    private var pageCoverInfo: LaunchCover.Info?
+    private weak var pageCoverPage: WKWebView?
+    /// A touch on it while there's no page yet to answer: the page shows as soon as it paints.
+    private var pageCoverTouched = false
+    private var pageCoverShown: CFTimeInterval = 0, pageCoverHidden: CFTimeInterval = 0
+    private lazy var pageCoverTouch = TouchNotice { [weak self] in self?.touchedPageCover() }
     /// The cover waits for its page to load, a little more for WebKit to put back where it had
-    /// been scrolled to, and goes away regardless after this long.
-    private static let launchCoverSettle: TimeInterval = 0.3
-    private static let launchCoverLimit: TimeInterval = 15
+    /// been scrolled to. A page that has painted but goes on loading shows after `pageCoverPatience`,
+    /// and one that hasn't even painted after `pageCoverLimit`.
+    private static let pageCoverSettle: TimeInterval = 0.3
+    private static let pageCoverPatience: TimeInterval = 1.5
+    private static let pageCoverLimit: TimeInterval = 15
 
-    /// Draws the page as it is now for the next cold launch, when the app goes to the background.
-    /// The page and the strip above it are drawn by themselves, without a panel's dimming or the
-    /// page receding behind it. Private tabs are never drawn.
-    func saveLaunchCover() {
-        guard allowsPeek, sessionStore != nil, isViewLoaded, !currentTab.isPrivateBrowsing, let url = currentTab.sessionTab.url,
-              launchCover == nil, webView.window != nil, webView.superview === content, tabSwitcher.isHidden, summarise == nil,
-              !PagePaintWatcher.shared.isTransparent(webView), content.bounds.width > 0 else { return }
-        let bounds = content.bounds, strip = topStrip.frame, page = pageFrame
-        let image = UIGraphicsImageRenderer(bounds: bounds).image { context in
-            (content.backgroundColor ?? .systemBackground).resolvedColor(with: traitCollection).setFill()
-            context.fill(bounds)
-            topStrip.drawHierarchy(in: strip, afterScreenUpdates: false)
-            webView.drawHierarchy(in: page, afterScreenUpdates: false)
-        }
-        LaunchCover.save(image, info: .init(tab: currentTab.id, url: url, width: bounds.width, height: bounds.height,
-                                            dark: traitCollection.userInterfaceStyle == .dark))
-    }
-
-    /// Shows the page saved when Rise last went to the background, if it's of the tab that's open
-    /// and drawn at the same size and appearance, until that page has loaded again behind it.
-    private func showLaunchCover(_ image: UIImage, info: LaunchCover.Info) {
-        guard isViewLoaded, launchCover == nil, launchCoverPage == nil, !currentTab.isPrivateBrowsing,
-              currentTab.id == info.tab, currentTab.sessionTab.url == info.url, !hasLoadedPage(webView),
-              tabSwitcher.isHidden, summarise == nil,
-              abs(view.bounds.width-info.width) < 1, abs(view.bounds.height-info.height) < 1,
-              (traitCollection.userInterfaceStyle == .dark) == info.dark else { return }
-        let cover = UIImageView(image: image)
+    private func coverPage(with picture: UIImage, info: LaunchCover.Info) {
+        hidePageCover(duration: 0)
+        let cover = UIImageView(image: picture)
         cover.contentMode = .scaleToFill
         cover.frame = view.bounds
         cover.isUserInteractionEnabled = false
         cover.accessibilityElementsHidden = true
         content.insertSubview(cover, aboveSubview: topStrip)
-        launchCover = cover; launchCoverInfo = info; launchCoverPage = webView
-        LaunchSignposts.event("Launch cover shown")
-        // Scrolling the page underneath means the picture no longer matches it.
-        webView.scrollView.panGestureRecognizer.addTarget(self, action: #selector(launchCoverPagePanned(_:)))
-        DispatchQueue.main.asyncAfter(deadline: .now()+Self.launchCoverLimit) { [weak self, weak cover] in
-            if let self, let cover, launchCover === cover { hideLaunchCover() }
+        content.addGestureRecognizer(pageCoverTouch)
+        pageCover = cover; pageCoverInfo = info; pageCoverPage = webView; pageCoverTouched = false; pageCoverShown = CACurrentMediaTime()
+        hidePageCover(cover, after: Self.pageCoverLimit)
+    }
+    private func hidePageCover(_ cover: UIImageView, after delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now()+delay) { [weak self, weak cover] in
+            if let self, let cover, pageCover === cover { hidePageCover() }
         }
     }
 
-    /// A page that has finished loading a document of its own, rather than one still on its way.
-    private func hasLoadedPage(_ page: WKWebView) -> Bool {
-        page.url != nil && !page.isLoading && page.url?.scheme != MobileTabHistory.scheme
+    /// A page that's committed may have nothing on screen yet.
+    private func isPainted(_ page: WKWebView) -> Bool {
+        tabs.first { $0.livePage === page }?.hasCommittedDocument == true && PagePaintWatcher.shared.hasPainted(page)
+    }
+    @objc private func pagePainted(_ note: Notification) {
+        guard let cover = pageCover, let page = pageCoverPage, note.object as? WKWebView === page else { return }
+        hidePageCover(cover, after: pageCoverTouched ? 0.05 : Self.pageCoverPatience)
+    }
+    /// Someone's using the page, so it shows itself.
+    private func touchedPageCover() {
+        guard pageCover != nil, let page = pageCoverPage else { return }
+        if isPainted(page) { hidePageCover(duration: 0.15) } else { pageCoverTouched = true }
     }
 
-    @objc private func launchCoverPagePanned(_ pan: UIPanGestureRecognizer) {
-        if pan.state == .began { hideLaunchCover(duration: 0.12) }
-    }
-
-    /// Fades the cover out to show the page underneath.
-    private func hideLaunchCover(duration: TimeInterval = 0.25) {
-        guard let cover = launchCover else { return }
-        launchCover = nil; launchCoverInfo = nil
-        LaunchSignposts.event("Launch cover hidden")
-        launchCoverPage?.scrollView.panGestureRecognizer.removeTarget(self, action: #selector(launchCoverPagePanned(_:)))
+    /// Crossfades the cover out to show the page underneath.
+    private func hidePageCover(duration: TimeInterval = 0.25) {
+        guard let cover = pageCover else { return }
+        pageCover = nil; pageCoverInfo = nil; pageCoverHidden = CACurrentMediaTime()
+        content.removeGestureRecognizer(pageCoverTouch)
+        RiseLog.note(.page, "cover hidden", ["shown": (CACurrentMediaTime()-pageCoverShown)*1000, "fade": duration*1000])
         guard duration > 0 else { cover.removeFromSuperview(); return }
         UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             cover.alpha = 0
@@ -695,15 +749,98 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
     }
 
     /// The covered page loaded: it shows itself once WebKit has had a moment to restore its scroll.
-    private func launchCoverPageFinished(_ page: WKWebView) {
-        guard page === launchCoverPage, launchCover != nil else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now()+Self.launchCoverSettle) { [weak self] in self?.hideLaunchCover() }
+    private func pageCoverPageFinished(_ page: WKWebView) {
+        guard page === pageCoverPage, let cover = pageCover else { return }
+        hidePageCover(cover, after: Self.pageCoverSettle)
     }
 
     /// Anything other than the covered page's own load, such as an error or a different site, shows at once.
-    func launchCoverPageFailed(_ page: WKWebView, error: Error) {
-        guard page === launchCoverPage, (error as NSError).code != NSURLErrorCancelled else { return }
-        hideLaunchCover(duration: 0.15)
+    func pageCoverPageFailed(_ page: WKWebView, error: Error) {
+        guard page === pageCoverPage, (error as NSError).code != NSURLErrorCancelled else { return }
+        hidePageCover(duration: 0.15)
+    }
+
+    /// A tab's card has grown to fill the window, and what it showed gives way to the page itself:
+    /// in a crossfade if the page is there, as it may have changed since, and otherwise once it has
+    /// loaded, in place of a spinner.
+    private func landOnPage() {
+        guard isViewLoaded, tabSwitcher.isHidden, !isTabSwitcherOpen, summarise == nil, pageCover == nil else { return }
+        let tab = currentTab, isPainted = isPainted(webView)
+        guard let picture = tabSwitcher.landedPicture ?? (isPainted ? nil : tab.shownSnapshot),
+              let url = tab.addressURL, tab.navigationError == nil, !tab.wasStopped else { return }
+        coverPage(with: picture, info: .init(tab: tab.id, url: url, width: view.bounds.width, height: view.bounds.height,
+                                             dark: traitCollection.userInterfaceStyle == .dark))
+        if isPainted { hidePageCover(duration: 0.2) }
+    }
+
+    // MARK: Launch cover
+
+    private var checksLaunchCover = false
+    /// The first page of a launch shows no spinner while its picture's being read.
+    private var awaitsLaunchCover = false
+    /// The page the cover was last saved for, since Rise was last in use.
+    private var launchCoverSaved: URL?
+    /// Draws the page as it is now for the next cold launch, as Rise stops being used: on the way to
+    /// the background, but already as the app switcher opens too, as an app closed from there ends
+    /// within a tenth of a second of reaching the background. The page and the strip above it are
+    /// drawn by themselves, without a panel's dimming or the page receding behind it. Private tabs
+    /// are never drawn.
+    func saveLaunchCover() {
+        guard allowsPeek, sessionStore != nil, isViewLoaded, !currentTab.isPrivateBrowsing, let url = currentTab.savedURL,
+              launchCoverSaved != url, pageCover == nil, webView.window != nil, webView.superview === content, tabSwitcher.isHidden, summarise == nil,
+              isPainted(webView), content.bounds.width > 0 else { return }
+        let bounds = content.bounds, strip = topStrip.frame, page = pageFrame
+        let image = ScreenBitmap.draw(bounds.size, like: view) {
+            (content.backgroundColor ?? .systemBackground).resolvedColor(with: traitCollection).setFill()
+            UIRectFill(bounds)
+            topStrip.drawHierarchy(in: strip, afterScreenUpdates: false)
+            webView.drawHierarchy(in: page, afterScreenUpdates: false)
+        }
+        LaunchCover.save(image, info: .init(tab: currentTab.id, url: url, width: bounds.width, height: bounds.height,
+                                            dark: traitCollection.userInterfaceStyle == .dark))
+        launchCoverSaved = url
+    }
+    /// Back in use, so the page won't stay as it was saved.
+    func launchCoverWentStale() { launchCoverSaved = nil }
+
+    /// No cover was saved for the page a launch opens on, as when Rise was left in the tab switcher
+    /// or ended while in use: the tab's card's picture stands in for it.
+    private func showCardAsLaunchCover() {
+        let tab = currentTab
+        guard let tabPreviews, let url = tab.savedURL, !tab.isPrivateBrowsing else { return finishLaunchCoverWait() }
+        let size = view.bounds.size, dark = traitCollection.userInterfaceStyle == .dark, top = stripHeight/max(1, size.height)
+        Task { [weak self] in
+            let card = await tabPreviews.cache.restore(id: tab.id, url: url, top: top, soon: true)?.picture?.byPreparingForDisplay()
+            guard let self else { return }
+            // Drawn for this window, rather than before the phone was turned or changed.
+            if let card, tab === currentTab, abs(card.size.width*size.height-card.size.height*size.width) < 0.01*card.size.width*size.height {
+                showLaunchCover(card, info: .init(tab: tab.id, url: url, width: size.width, height: size.height, dark: dark))
+            }
+            finishLaunchCoverWait()
+        }
+    }
+    private func finishLaunchCoverWait() {
+        guard awaitsLaunchCover else { return }
+        awaitsLaunchCover = false
+        updateNavigationStatus()
+    }
+
+    /// Shows the page saved when Rise was last left, if it's of the tab that's open and drawn at the
+    /// same size and appearance, until that page has loaded again behind it.
+    @discardableResult private func showLaunchCover(_ image: UIImage, info: LaunchCover.Info) -> Bool {
+        guard isViewLoaded, pageCover == nil, pageCoverPage == nil, !currentTab.isPrivateBrowsing,
+              currentTab.id == info.tab, currentTab.savedURL == info.url, !hasLoadedPage(webView),
+              tabSwitcher.isHidden, summarise == nil,
+              abs(view.bounds.width-info.width) < 1, abs(view.bounds.height-info.height) < 1,
+              (traitCollection.userInterfaceStyle == .dark) == info.dark else { return false }
+        coverPage(with: image, info: info)
+        LaunchSignposts.event("Launch cover shown")
+        return true
+    }
+
+    /// A page that has finished loading a document of its own, rather than one still on its way.
+    private func hasLoadedPage(_ page: WKWebView) -> Bool {
+        page.url != nil && !page.isLoading && page.url?.scheme != MobileTabHistory.scheme
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -718,22 +855,30 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         applyPendingChanges()
         tabPreviews?.setActive(true)
         refreshTabPreviews()
-        if openedSearchOnAppearance { openedSearchOnAppearance = false } else { warmKeyboard() }
+        if openedSearchOnAppearance { openedSearchOnAppearance = false } else { warmKeyboards() }
+        makeLatePanelsWhenQuiet()
     }
 
-    /// A second after the browser first shows, with nothing else going on, the keyboard is
-    /// brought up once out of sight for Summarise's follow-up field, so its first one comes up
-    /// as quickly as later ones (`KeyboardWarmer`). Opening New Page at launch warms it anyway.
-    private func warmKeyboard() {
-        guard allowsPeek, !KeyboardWarmer.warmed else { return }
+    /// In quiet moments after a launch, New Page's keyboard and then Summarise's follow-up's are
+    /// each brought up once out of sight, so the first one shown comes up as quickly as later ones
+    /// (`KeyboardWarmer`). Each holds the main thread up for a few tenths of a second. Doing it
+    /// behind the launch cover instead was tried (22 December 2026): it held a launch up for 460 ms
+    /// to save 150 ms on a New Page tapped straight away.
+    private func warmKeyboards() {
+        guard allowsPeek, KeyboardWarmer.next != nil else { return }
         #if DEBUG
         // Replays warm it themselves when they mean to, so their cold runs stay cold.
         if ProcessInfo.processInfo.arguments.contains(SummariseReplay.argument) { return }
         #endif
         DispatchQueue.main.asyncAfter(deadline: .now()+1) { [weak self] in
-            guard let self, view.window != nil, !isPanelOpen, summarise == nil, presentedViewController == nil,
-                  !isTabSwitcherOpen else { return }
-            KeyboardWarmer.warm(in: view.window, like: SummariseView.followUpTraits)
+            guard let self, let next = KeyboardWarmer.next else { return }
+            if view.window?.windowScene?.activationState == .foregroundActive, !isPanelOpen, !isTabSwitcherOpen, tabSwitcher.isHidden,
+               summarise == nil, presentedViewController == nil, isQuiet {
+                RiseLog.timed(.launch, "Keyboard warmed", ["for": next.rawValue]) {
+                    KeyboardWarmer.warm(next, in: self.view.window, like: next == .newPage ? self.bottomBar.search.field : SummariseView.followUpTraits)
+                }
+            }
+            warmKeyboards()
         }
     }
 
@@ -755,8 +900,9 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
                 guard let self else { return false }
                 return view.window?.windowScene?.activationState == .foregroundActive
                     && !isSwipingToTabs && !tabSwitcher.isAnimatingOrTracking && summarise == nil
-                    && !isPanelOpen && presentedViewController == nil
+                    && !isPanelOpen && presentedViewController == nil && isQuiet
             }
+            tabPreviews.recentIDs = { [weak self] in self?.tabSwitcher.recentIDs ?? [] }
         }
         content.backgroundColor = .systemBackground
         content.clipsToBounds = true
@@ -781,6 +927,17 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         panelBackSwipe.maximumNumberOfTouches = 1
         panelBackSwipe.delegate = self
         view.addGestureRecognizer(panelBackSwipe)
+    }
+
+    /// Nobody's touching the screen and the page being read has mostly loaded, so another page can
+    /// be loaded out of sight without slowing either down. Its picture has given way to it too:
+    /// work begun as it finished loading held that crossfade up.
+    private var isQuiet: Bool {
+        guard pageCover == nil, CACurrentMediaTime()-pageCoverHidden > 0.5 else { return false }
+        guard CACurrentMediaTime()-RiseWindow.lastTouched > (isTabSwitcherOpen ? 0.3 : 1.5),
+              ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else { return false }
+        guard !isTabSwitcherOpen, let page = currentTab.livePage else { return true }
+        return !page.isLoading || page.estimatedProgress >= 0.8
     }
 
     /// Moves a page straight from wherever it is: removing it first would take it out of the
@@ -823,7 +980,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
             page.center = CGPoint(x: pageFrame.midX, y: pageFrame.midY)
         }
         pullToReload.layoutGap()
-        bottomBar.find.maximumAnswerHeight = max(80, min(300, view.bounds.height-keyboardHeight-160))
+        if bottomBar.isMade(.find) { bottomBar.find.maximumAnswerHeight = maximumAnswerHeight }
         layoutBottomBar()
         // Summarise is laid out for the window it started in.
         if let summarise, summarise.bounds.size != view.bounds.size { summarise.finish() }
@@ -1222,7 +1379,6 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         bottomBarUnderfill.isUserInteractionEnabled = false
         view.addSubview(bottomBarUnderfill)
         view.addSubview(bottomBar)
-        bottomBar.find.attachHosts(to: self)
         collapsedBarTap.delegate = self
         collapsedBarTap.cancelsTouchesInView = false
         bottomBar.addGestureRecognizer(collapsedBarTap)
@@ -1279,10 +1435,15 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
             closeTab(index)
         }
         tabSwitcher.onFocusChange = { [weak self] card in
-            guard let self, let previews = tabPreviews, let slot = tabSwitcher.displayOrder.firstIndex(of: card) else { return }
+            guard let self, let slot = tabSwitcher.displayOrder.firstIndex(of: card) else { return }
             let order = tabSwitcher.displayOrder, shown = switcherTabs
-            let nearby = (max(0, slot-3)...min(order.count-1, slot+2)).sorted { abs($0-slot) < abs($1-slot) }
-            previews.prioritize(nearby.compactMap { shown.indices.contains(order[$0]) ? shown[order[$0]].id : nil })
+            func tabs(_ before: Int, _ after: Int) -> [BrowserTab] {
+                (max(0, slot-before)...min(order.count-1, slot+after)).sorted { abs($0-slot) < abs($1-slot) }
+                    .compactMap { shown.indices.contains(order[$0]) ? shown[order[$0]] : nil }
+            }
+            // Past what shows, so a card's picture is ready before it comes in.
+            readyPictures(of: tabs(5, 4))
+            tabPreviews?.prioritize(tabs(3, 2).map(\.id))
         }
         bottomBar.tabMenu.incognitoRow.onChanged = { [weak self] enabled in self?.showPrivateTabsInSwitcher(enabled) }
         tabSwitcher.onFlight = { [weak self] in
@@ -1316,12 +1477,17 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
             openFromPanel(url)
         }
         bottomBar.search.tabIcon = { [weak self] url in
-            self?.tabs.first { MobileSuggestionFavicons.origin($0.sessionTab.url) == MobileSuggestionFavicons.origin(url) && $0.favicon != nil }?.favicon
+            guard let host = url.host() else { return nil }
+            // The host first: working out a site's whole origin, for every tab and every row, is slow.
+            return self?.tabs.first {
+                guard $0.favicon != nil, let saved = $0.savedURL, saved.host() == host else { return false }
+                return MobileSuggestionFavicons.origin(saved) == MobileSuggestionFavicons.origin(url)
+            }?.favicon
         }
         bottomBar.search.openTabs = { [weak self] in
             guard let self else { return [] }
             let privateBrowsing = isPanelOpen && bottomBar.panel == .search ? bottomBar.search.isPrivateBrowsing : isPrivateBrowsing
-            return tabs.filter { $0.isPrivateBrowsing == privateBrowsing }.map { AddressSuggestionTab(id: $0.id, title: $0.title, url: $0.sessionTab.url) }
+            return tabs.filter { $0.isPrivateBrowsing == privateBrowsing }.map { AddressSuggestionTab(id: $0.id, title: $0.title, url: $0.savedURL) }
         }
         bottomBar.search.onSwitchToTab = { [weak self] id in
             guard let self, let index = tabs.firstIndex(where: { $0.id == id }) else { return }
@@ -1330,7 +1496,6 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         bottomBar.search.onOpen = { [weak self] url in self?.openFromPanel(url) }
         bottomBar.search.onAsk = { [weak self] request in self?.openFromPanel(request.service.entryURL, assistantPrompt: request) }
         bottomBar.search.onClose = { [weak self] in self?.closePanel() }
-        bottomBar.find.onClose = { [weak self] in self?.closePanel() }
         bottomBar.search.onSiteSearchChanged = { [weak self] in
             guard let self, isPanelOpen, bottomBar.panel == .search else { return }
             settlePanelOpen()
@@ -1344,14 +1509,64 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
             guard let self, shareableURL != nil else { return false }
             copyLink(); return true
         }]
-        bottomBar.find.find = { [weak self] query, direction in
+        NotificationCenter.default.addObserver(self, selector: #selector(pagePainted), name: PagePaintWatcher.didFirstPaint, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(aiSettingsChanged),
+                                               name: MobileAISettings.changed, object: nil)
+        updateAIAvailability()
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChange),
+                                               name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        // Back and Forward leave More's panel open, to go on through the history; the rest close it.
+        let address = bottomBar.menu.address, menu = bottomBar.menu
+        address.addAction(UIAction { [weak self] _ in self?.editAddress() }, for: [.touchUpInside, .primaryActionTriggered])
+        let actions: [(UIControl, @MainActor (BrowserViewController) -> Void)] = [
+            (address.backButton, { $0.goBack() }),
+            (address.forwardButton, { $0.goForward() }),
+            (address.translateButton, { $0.pressTranslation() }),
+            // While editing the address, X clears it, or closes the dialog once it's empty.
+            (address.reloadButton, {
+                if !$0.bottomBar.menu.address.isEditingURL { $0.stopOrReloadPage() }
+                else if $0.bottomBar.search.siteSearch == nil && ($0.bottomBar.search.field.text ?? "").isEmpty { $0.closePanel() }
+                else { $0.bottomBar.search.clearAddress() }
+            }),
+            (menu.shareTile, { $0.closePanel(); $0.share() }),
+            (menu.summariseTile, { $0.summariseFromMenu() }),
+            (menu.findTile, { $0.openFind() }),
+            (menu.copyTile, { $0.copyLink() }),
+            (menu.siteSettingsButton, { $0.openSiteSettings() }),
+            (menu.downloadsButton, { $0.openDownloads() }),
+            (bottomBar.tabMenu.historyButton, { $0.openHistory() }),
+            (bottomBar.tabMenu.archivedButton, { $0.openArchivedTabs() }),
+        ]
+        for (control, action) in actions { on(control, action) }
+        installReloadMenu(on: address.reloadButton)
+        address.reloadButton.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Reload Without Cache") { [weak self] _ in
+            guard let self, !bottomBar.menu.address.isEditingURL else { return false }
+            hardReload(); return true
+        }]
+        bottomBar.showTranslationProgress = { [weak self] source in self?.showTranslationProgress(from: source) }
+        bottomBar.configureTranslationSpinner = { [weak self] source in self?.addTranslationCancelHold(to: source) }
+        addTranslationCancelHold(to: address.translateButton)
+        for button in [bottomBar.history.closeButton, bottomBar.downloads.closeButton] { on(button) { $0.returnFromPanel() } }
+        setUpLatePanels()
+        if allowsPeek { setUpDownloads() }
+    }
+    private func on(_ control: UIControl, _ action: @escaping @MainActor (BrowserViewController) -> Void) {
+        control.addAction(UIAction { [weak self] _ in if let self { action(self) } }, for: .primaryActionTriggered)
+    }
+
+    private func setUp(find panel: FindPanel) {
+        panel.attachHosts(to: self)
+        panel.setAIEnabled(MobileAISettings.shared.enabled)
+        panel.maximumAnswerHeight = maximumAnswerHeight
+        panel.onClose = { [weak self] in self?.closePanel() }
+        panel.find = { [weak self] query, direction in
             await self?.find(query, direction: direction) ?? PageFind.Matches(count: 0, index: -1)
         }
-        bottomBar.find.clear = { [weak self] in
+        panel.clear = { [weak self] in
             guard let page = self?.webView else { return }
             Task { await PageFind.clear(page, selectingCurrent: false) }
         }
-        bottomBar.find.answer = { [weak self] question, history in
+        panel.answer = { [weak self] question, history in
             let page = self?.webView
             let url = page?.url
             return PageAssistant.answer(question, history: history, page: {
@@ -1376,13 +1591,13 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
                               known: AIPrompt.ask.placeholders)
             })
         }
-        bottomBar.find.clearPassage = { [weak self] in
+        panel.clearPassage = { [weak self] in
             guard let page = self?.webView else { return }
             Task { await PageFind.clearPassage(page) }
         }
-        bottomBar.find.onHeightChanged = { [weak self] in
+        panel.onHeightChanged = { [weak self] in
             guard let self, isPanelOpen, bottomBar.panel == .find else { return }
-            bottomBar.find.maximumAnswerHeight = max(80, min(300, view.bounds.height-keyboardHeight-160))
+            bottomBar.find.maximumAnswerHeight = maximumAnswerHeight
             UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
                 self.layoutBottomBar(); self.bottomBar.layoutIfNeeded()
             }
@@ -1393,101 +1608,96 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
                 }
             }
         }
-        NotificationCenter.default.addObserver(self, selector: #selector(aiSettingsChanged),
-                                               name: MobileAISettings.changed, object: nil)
-        updateAIAvailability()
-        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChange),
-                                               name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
-        // Back and Forward leave More's panel open, to go on through the history; the rest close it.
-        let address = bottomBar.menu.address, menu = bottomBar.menu
-        address.addAction(UIAction { [weak self] _ in self?.editAddress() }, for: [.touchUpInside, .primaryActionTriggered])
-        let actions: [(UIControl, @MainActor (BrowserViewController) -> Void)] = [
-            (address.backButton, { $0.goBack() }),
-            (address.forwardButton, { $0.goForward() }),
-            (address.translateButton, { $0.pressTranslation() }),
-            // While editing the address, X clears it, or closes the dialog once it's empty.
-            (address.reloadButton, {
-                if !$0.bottomBar.menu.address.isEditingURL { $0.stopOrReloadPage() }
-                else if $0.bottomBar.search.siteSearch == nil && ($0.bottomBar.search.field.text ?? "").isEmpty { $0.closePanel() }
-                else { $0.bottomBar.search.clearAddress() }
-            }),
-            (menu.shareTile, { $0.closePanel(); $0.share() }),
-            (menu.summariseTile, { $0.summariseFromMenu() }),
-            (menu.findTile, { $0.openFind() }),
-            (menu.copyTile, { $0.copyLink() }),
-            (menu.siteSettingsButton, { $0.openSiteSettings() }),
-            (bottomBar.siteSettings.appSettingsRow, { $0.openAppSettings() }),
-            (bottomBar.appSettings.aiOptionsRow, { $0.openAIOptions() }),
-            (bottomBar.aiPrompt.saveButton, { $0.saveAIPrompt() }),
-            (bottomBar.appSettings.privacyRow, { $0.showPrivacyPolicy() }),
-            (menu.downloadsButton, { $0.openDownloads() }),
-            (bottomBar.tabMenu.historyButton, { $0.openHistory() }),
-            (bottomBar.tabMenu.archivedButton, { $0.openArchivedTabs() }),
-        ]
-        for (control, action) in actions {
-            control.addAction(UIAction { [weak self] _ in if let self { action(self) } }, for: .primaryActionTriggered)
-        }
-        installReloadMenu(on: address.reloadButton)
-        address.reloadButton.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Reload Without Cache") { [weak self] _ in
-            guard let self, !bottomBar.menu.address.isEditingURL else { return false }
-            hardReload(); return true
-        }]
-        bottomBar.showTranslationProgress = { [weak self] source in self?.showTranslationProgress(from: source) }
-        bottomBar.configureTranslationSpinner = { [weak self] source in self?.addTranslationCancelHold(to: source) }
-        addTranslationCancelHold(to: address.translateButton)
-        for button in [bottomBar.history.closeButton, bottomBar.downloads.closeButton,
-                       bottomBar.siteSettings.closeButton, bottomBar.appSettings.closeButton,
-                       bottomBar.aiOptions.closeButton, bottomBar.aiPrompt.closeButton, bottomBar.autofillInfo.closeButton,
-                       bottomBar.privacyPolicy.closeButton, bottomBar.fontInfo.closeButton,
-                       bottomBar.linkSummary.closeButton, bottomBar.encoded.closeButton] {
-            button.addAction(UIAction { [weak self] _ in self?.returnFromPanel() }, for: .primaryActionTriggered)
-        }
-        for (row, prompt) in zip(bottomBar.aiOptions.promptRows, AIPrompt.allCases) {
-            row.addAction(UIAction { [weak self] _ in self?.openAIPrompt(prompt) }, for: .primaryActionTriggered)
-        }
-        // A line more or less of prompt, and the sheet follows, up to its limit.
-        bottomBar.aiPrompt.onHeightChange = { [weak self] in
-            guard let self, isPanelOpen, bottomBar.panel == .aiPrompt, panelPan.state != .changed else { return }
-            UIView.animate(springDuration: 0.3, bounce: 0, initialSpringVelocity: 0, delay: 0,
-                           options: [.beginFromCurrentState, .allowUserInteraction]) {
-                self.setPanel(self.panelExpansion)
-            }
-        }
-        bottomBar.appSettings.autofill.onEdit = { [weak self] in self?.openAutofillInfo() }
-        // A row more or fewer, and the sheet follows, up to its limit.
-        bottomBar.autofillInfo.onHeightChange = { [weak self] in
-            guard let self, isPanelOpen, bottomBar.panel == .autofillInfo, panelPan.state != .changed else { return }
-            UIView.animate(springDuration: 0.35, bounce: 0, initialSpringVelocity: 0, delay: 0,
-                           options: [.beginFromCurrentState, .allowUserInteraction]) {
-                self.setPanel(self.panelExpansion)
-            }
-        }
-        // A line more of a link's summary, and the panel grows to keep a line's room under it.
-        bottomBar.linkSummary.onHeightChanged = { [weak self] in
-            guard let self, isPanelOpen, bottomBar.panel == .linkSummary, panelPan.state != .changed else { return }
-            guard !UIAccessibility.isReduceMotionEnabled else { setPanel(panelExpansion); return }
-            UIView.animate(springDuration: LinkSummaryPanel.growth.duration, bounce: LinkSummaryPanel.growth.bounce, initialSpringVelocity: 0, delay: 0,
-                           options: [.beginFromCurrentState, .allowUserInteraction]) {
-                self.setPanel(self.panelExpansion)
-            }
-        }
-        bottomBar.siteSettings.onAdBlockingChanged = { [weak self] enabled in self?.changeAdBlocking(enabled) }
-        bottomBar.siteSettings.onCookieBannersChanged = { [weak self] enabled in self?.changeCookieBanners(enabled) }
-        bottomBar.siteSettings.onPopupsChanged = { [weak self] enabled in self?.changePopupBlocking(enabled) }
-        bottomBar.siteSettings.onPaywallBypassChanged = { [weak self] enabled in self?.changePaywallBypass(enabled) }
-        bottomBar.appSettings.onSyncChanged = { [weak self] enabled in
-            self?.tabSync?.setEnabled(enabled)
-            self?.updateAppSettings()
-        }
-        bottomBar.appSettings.onAutoplayChanged = { [weak self] enabled in
-            self?.videoPlayback.setAllowsAutoplay(enabled)
-        }
-        bottomBar.privacyPolicy.openLink = { [weak self] url in
+    }
+    /// How tall Find's answers can grow above the keyboard.
+    private var maximumAnswerHeight: CGFloat { max(80, min(300, view.bounds.height-keyboardHeight-160)) }
+
+    /// The panels made after launch (`BottomBar.latePanels`), set up as each one is.
+    private func setUpLatePanels() {
+        bottomBar.whenMade(.find) { [weak self] (panel: FindPanel) in self?.setUp(find: panel) }
+        bottomBar.whenMade(.siteSettings) { [weak self] (panel: SiteSettingsPanel) in
             guard let self else { return }
-            if url.scheme == "https" { present(SFSafariViewController(url: url), animated: true) }
-            else if url.scheme == "mailto" { UIApplication.shared.open(url) }
+            on(panel.closeButton) { $0.returnFromPanel() }
+            on(panel.appSettingsRow) { $0.openAppSettings() }
+            panel.onAdBlockingChanged = { [weak self] enabled in self?.changeAdBlocking(enabled) }
+            panel.onCookieBannersChanged = { [weak self] enabled in self?.changeCookieBanners(enabled) }
+            panel.onPopupsChanged = { [weak self] enabled in self?.changePopupBlocking(enabled) }
+            panel.onPaywallBypassChanged = { [weak self] enabled in self?.changePaywallBypass(enabled) }
+            show(protectionsIn: panel)
         }
-        if allowsPeek { setUpDownloads() }
+        bottomBar.whenMade(.appSettings) { [weak self] (panel: AppSettingsPanel) in
+            guard let self else { return }
+            on(panel.closeButton) { $0.returnFromPanel() }
+            on(panel.aiOptionsRow) { $0.openAIOptions() }
+            on(panel.privacyRow) { $0.showPrivacyPolicy() }
+            panel.autofill.onEdit = { [weak self] in self?.openAutofillInfo() }
+            panel.onSyncChanged = { [weak self] enabled in
+                self?.tabSync?.setEnabled(enabled)
+                self?.updateAppSettings()
+            }
+            panel.onAutoplayChanged = { [weak self] enabled in self?.videoPlayback.setAllowsAutoplay(enabled) }
+            show(settingsIn: panel)
+        }
+        bottomBar.whenMade(.aiOptions) { [weak self] (panel: AIOptionsPanel) in
+            guard let self else { return }
+            on(panel.closeButton) { $0.returnFromPanel() }
+            for (row, prompt) in zip(panel.promptRows, AIPrompt.allCases) { on(row) { $0.openAIPrompt(prompt) } }
+            panel.ai.refresh()
+        }
+        bottomBar.whenMade(.aiPrompt) { [weak self] (panel: AIPromptPanel) in
+            guard let self else { return }
+            on(panel.closeButton) { $0.returnFromPanel() }
+            on(panel.saveButton) { $0.saveAIPrompt() }
+            // A line more or less of prompt, and the sheet follows, up to its limit.
+            panel.onHeightChange = { [weak self] in self?.followHeight(of: .aiPrompt, spring: (0.3, 0)) }
+        }
+        bottomBar.whenMade(.autofillInfo) { [weak self] (panel: AutofillInfoPanel) in
+            guard let self else { return }
+            on(panel.closeButton) { $0.returnFromPanel() }
+            // A row more or fewer, and the sheet follows, up to its limit.
+            panel.onHeightChange = { [weak self] in self?.followHeight(of: .autofillInfo, spring: (0.35, 0)) }
+        }
+        bottomBar.whenMade(.privacyPolicy) { [weak self] (panel: PrivacyPolicyPanel) in
+            guard let self else { return }
+            on(panel.closeButton) { $0.returnFromPanel() }
+            panel.openLink = { [weak self] url in
+                guard let self else { return }
+                if url.scheme == "https" { present(SFSafariViewController(url: url), animated: true) }
+                else if url.scheme == "mailto" { UIApplication.shared.open(url) }
+            }
+        }
+        bottomBar.whenMade(.fontInfo) { [weak self] (panel: FontInfoPanel) in self?.on(panel.closeButton) { $0.returnFromPanel() } }
+        bottomBar.whenMade(.linkSummary) { [weak self] (panel: LinkSummaryPanel) in
+            guard let self else { return }
+            on(panel.closeButton) { $0.returnFromPanel() }
+            // A line more of a link's summary, and the panel grows to keep a line's room under it.
+            panel.onHeightChanged = { [weak self] in
+                guard let self, isPanelOpen, bottomBar.panel == .linkSummary, panelPan.state != .changed else { return }
+                guard !UIAccessibility.isReduceMotionEnabled else { setPanel(panelExpansion); return }
+                followHeight(of: .linkSummary, spring: LinkSummaryPanel.growth)
+            }
+        }
+        bottomBar.whenMade(.encoded) { [weak self] (panel: EncodedPanel) in self?.on(panel.closeButton) { $0.returnFromPanel() } }
+    }
+    private func followHeight(of panel: BottomBar.Panel, spring: (duration: Double, bounce: Double)) {
+        guard isPanelOpen, bottomBar.panel == panel, panelPan.state != .changed else { return }
+        UIView.animate(springDuration: spring.duration, bounce: spring.bounce, initialSpringVelocity: 0, delay: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction]) {
+            self.setPanel(self.panelExpansion)
+        }
+    }
+    /// Once the launch is well past and nothing's going on, the rest of the panels are made, one a
+    /// moment, so the first time each is opened is as quick as the next.
+    private func makeLatePanelsWhenQuiet(after delay: TimeInterval = 3) {
+        guard allowsPeek else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now()+delay) { [weak self] in
+            guard let self else { return }
+            let isFree = view.window?.windowScene?.activationState == .foregroundActive && !isPanelOpen && !isTabSwitcherOpen
+                && tabSwitcher.isHidden && summarise == nil && presentedViewController == nil && isQuiet
+            if isFree { addressSuggestions.history.prepareForTyping() }
+            guard !isFree || bottomBar.makeNextLatePanel() else { return }
+            makeLatePanelsWhenQuiet(after: isFree ? 0.3 : 1)
+        }
     }
 
     private func layoutBottomBar() {
@@ -1634,6 +1844,8 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
     func openPanel(_ requested: BottomBar.Panel = .search, privateBrowsing: Bool? = nil, motionLater: Bool = false) {
         guard allowsPeek, !isPanelOpen, presentedViewController == nil else { return }
         let panel: BottomBar.Panel = requested == .menu && isTabSwitcherOpen ? .tabMenu : requested
+        let opening = CACurrentMediaTime()
+        defer { RiseLog.note(.panel, "opened", ["panel": "\(panel)", "took": (CACurrentMediaTime()-opening)*1000]) }
         isPanelOpen = true
         bottomBar.restoreAddress()
         bottomBar.panel = panel
@@ -1697,10 +1909,10 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
     /// Shrinks the panel back into the bar, carrying on at `velocity`, in points per second downwards.
     func closePanel(velocity: CGFloat = 0) {
         guard isPanelOpen else { return }
+        let closing = CACurrentMediaTime()
+        defer { RiseLog.note(.panel, "closed", ["panel": "\(bottomBar.panel)", "took": (CACurrentMediaTime()-closing)*1000]) }
         pendingPanelMotion = false
-        bottomBar.aiOptions.endEditing(true)
-        bottomBar.aiPrompt.endEditing(true)
-        bottomBar.autofillInfo.endEditing(true)
+        bottomBar.endEditingInPanels()
         historyReturnPanel = nil
         isPanelOpen = false
         findPageTap.isEnabled = false
@@ -1708,7 +1920,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         bottomBar.accessibilityViewIsModal = false
         guard !UIAccessibility.isReduceMotionEnabled else {
             setPanel(0); bottomBar.showContents(of: nil, animated: false); setNeedsStatusBarAppearanceUpdate()
-            bottomBar.search.end(); bottomBar.find.end(); panelMotion.stop()
+            bottomBar.search.end(); endFind(); panelMotion.stop()
             updatePrivacyAppearance(animated: false)
             applyPendingChanges(); return
         }
@@ -1735,8 +1947,8 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         onPanelCloseCommit?()
         #endif
         bottomBar.search.end()
-        bottomBar.find.end()
-        bottomBar.linkSummary.cancel()
+        endFind()
+        if bottomBar.isMade(.linkSummary) { bottomBar.linkSummary.cancel() }
         bottomBar.showContents(of: nil)
         updatePrivacyAppearance(animated: true)
         updatePageIndicators()
@@ -1951,9 +2163,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
     }
 
     private func swapMenuPanel(to panel: BottomBar.Panel) {
-        if panel != .aiOptions { bottomBar.aiOptions.endEditing(true) }
-        if panel != .aiPrompt { bottomBar.aiPrompt.endEditing(true) }
-        if panel != .autofillInfo { bottomBar.autofillInfo.endEditing(true) }
+        bottomBar.endEditingInPanels(except: panel)
         bottomBar.panel = panel
         bottomBar.showContents(of: panel)
         let change = { self.setPanel(1); self.setNeedsStatusBarAppearanceUpdate() }
@@ -1963,6 +2173,8 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         UIView.animate(springDuration: spring.duration, bounce: spring.bounce, initialSpringVelocity: 0, delay: 0,
                        options: [.beginFromCurrentState, .allowUserInteraction], animations: change)
     }
+
+    private func endFind() { if bottomBar.isMade(.find) { bottomBar.find.end() } }
 
     /// More's Find turns its panel into a find field, the panel moving to just above the keyboard
     /// as its contents swap, and the page coming forward to show its matches.
@@ -1985,6 +2197,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
               let screen = view.window?.screen else { return }
         let frame = view.convert(end, from: screen.coordinateSpace)
         keyboardHeight = frame.minY < view.bounds.maxY ? view.bounds.maxY-frame.minY : 0
+        if keyboardHeight > 0, isPanelOpen, bottomBar.panel == .search { KeyboardWarmer.noteShown(.newPage) }
         if isPanelOpen, bottomBar.panel == .aiOptions {
             bottomBar.aiOptions.keyboardInset = max(0, keyboardHeight-(view.window?.safeAreaInsets.bottom ?? 0))
             return
@@ -2000,7 +2213,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         UIView.animate(withDuration: duration, delay: 0, options: [UIView.AnimationOptions(rawValue: curve << 16),
                                                                   .beginFromCurrentState, .allowUserInteraction]) {
             if self.bottomBar.panel == .find {
-                self.bottomBar.find.maximumAnswerHeight = max(80, min(300, self.view.bounds.height-self.keyboardHeight-160))
+                self.bottomBar.find.maximumAnswerHeight = self.maximumAnswerHeight
                 self.layoutBottomBar()
                 self.bottomBar.layoutIfNeeded()
             } else {
@@ -2051,7 +2264,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         """
         guard let rect = try? await page.callAsyncJavaScript(script, arguments: [:], in: nil,
                 contentWorld: PageFind.world) as? [Double], rect.count == 2, page === webView,
-              isPanelOpen, bottomBar.find.mode == .ask else { return }
+              isPanelOpen, bottomBar.isMade(.find), bottomBar.find.mode == .ask else { return }
         let scroll = page.scrollView, zoom = scroll.zoomScale
         let visibleBottom = view.convert(CGPoint(x: 0, y: bottomBar.frame.minY), to: page).y-24
         let top = CGFloat(rect[0])*zoom, bottom = CGFloat(rect[1])*zoom
@@ -2253,7 +2466,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         tint.paused = true
         isPanelOpen = false
         bottomBar.search.end()
-        bottomBar.find.end()
+        endFind()
         dimming.isUserInteractionEnabled = false
         bottomBar.accessibilityViewIsModal = false
         // The page is back at once, as Summarise starts from a picture of it. The menu shrinks
@@ -2281,7 +2494,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         guard canSummarise else { tint.paused = false; return }
         // The page's top edge isn't sampled while Summarise covers it (`PageEdgeTint.paused`).
         tint.paused = true
-        hideLaunchCover(duration: 0)
+        hidePageCover(duration: 0)
         let page = webView
         let title = [page.title, page.url?.host()].compactMap { $0 }.first { !$0.isEmpty } ?? ""
         let size = view.bounds.size
@@ -2477,8 +2690,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
     /// newest is rightmost in Tabs; one a page opens, `besideCurrent`, goes just after its opener.
     private func openInNewTab(_ page: WKWebView, topColor: UIColor?, initialURL: URL?, privateBrowsing: Bool,
                               besideCurrent: Bool = false) {
-        if !tabSwitcher.isHidden { closeTabSwitcherAtOnce() } else { currentTab.snapshot = snapshotPage() }
-        tabPreviews?.save(currentTab)
+        if !tabSwitcher.isHidden { closeTabSwitcherAtOnce() } else { drawCurrentCard() }
         let previous = webView
         let tab = BrowserTab(webView: page, initialURL: initialURL, isPrivateBrowsing: privateBrowsing)
         track(tab)
@@ -2493,10 +2705,25 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         pageChanged(from: topColor)
     }
 
+    /// The current page's picture for its card, as another page takes its place.
+    private func drawCurrentCard() {
+        let tab = currentTab, hasPainted = hasPainted(tab)
+        guard hasPainted || tab.snapshot == nil else { return }
+        tab.snapshot = snapshotPage()
+        if hasPainted { tabPreviews?.save(tab) }
+    }
+    /// A page left before it's shown anything, as when passing through tabs, keeps the picture it
+    /// had. A blank one took its place, on disk as well, and the page was then loaded again out of
+    /// sight to draw it.
+    private func hasPainted(_ tab: BrowserTab) -> Bool {
+        guard let page = tab.livePage else { return false }
+        return tab.hasCommittedDocument && !PagePaintWatcher.shared.isTransparent(page)
+    }
+
     /// How the page looks now, strip included, for its tab's card.
     private func snapshotPage() -> UIImage {
         let bounds = content.bounds
-        return UIGraphicsImageRenderer(bounds: bounds).image { _ in content.drawHierarchy(in: bounds, afterScreenUpdates: false) }
+        return ScreenBitmap.draw(bounds.size, like: view) { content.drawHierarchy(in: bounds, afterScreenUpdates: false) }
     }
 
     /// Also while a card is still growing back into its page, which turns it around.
@@ -2507,12 +2734,14 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
     /// Moves the page into the Arc-style horizontal deck, or turns its growing card around.
     func showTabSwitcher() {
         guard canShowTabSwitcher else { return }
-        prepareTabSwitcher()
-        tabSwitcher.present()
+        RiseLog.timed(.tabs, "switcher opened", ["tabs": tabs.count, "pictures": tabs.count { $0.snapshot != nil }]) {
+            prepareTabSwitcher()
+            tabSwitcher.present()
+        }
     }
 
     private func prepareTabSwitcher() {
-        hideLaunchCover(duration: 0)
+        hidePageCover(duration: 0)
         bottomBar.cancelPageHint()
         bottomBar.cancelTranslationStatus()
         if tabSwitcher.isHidden {
@@ -2520,13 +2749,13 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
             // Drawing the page for its card holds up the main thread for a couple of frames: the
             // page shrinks as a replica, quick to take, and its card's picture is drawn once it's
             // on its way on Core Animation.
-            let replica = content.snapshotView(afterScreenUpdates: false)
+            let replica = RiseLog.timed(.tabs, "page replica") { content.snapshotView(afterScreenUpdates: false) }
             pendingCard = currentTab
             // It opens on the page's own kind of tab; a private page is already unlocked.
             switcherMode = isPrivateBrowsing ? .private : .regular
             if isPrivateBrowsing { privateTabsUnlocked = true }
-            tabSwitcher.load(switcherTabs, current: card(ofTab: tabIndex) ?? 0)
-            tabSwitcher.prepare(page: replica)
+            RiseLog.timed(.tabs, "cards made", ["cards": switcherTabs.count]) { tabSwitcher.load(switcherTabs, current: card(ofTab: tabIndex) ?? 0) }
+            RiseLog.timed(.tabs, "cards laid out") { tabSwitcher.prepare(page: replica) }
             updateSwitcherChrome(animated: true)
             updateTabsCount()
         }
@@ -2549,13 +2778,35 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         isUnlockingPrivateTabs = false
         isTabSwitcherOpen = false
         tabSwitcher.dismiss(to: card) { [weak self] in
-            self?.updateTabsPreview(); self?.applyPendingChanges()
+            self?.landOnPage(); self?.updateTabsPreview(); self?.readyPicturesForOpening(); self?.applyPendingChanges()
         }
         // The selected card is already flying on Core Animation before WebKit/tint tracking,
         // thumbnail requests and session/sync work for its live page start underneath it.
         if index != tabIndex { switchTab(to: index) }
         bottomBar.tabsButton.setShowsSwitcher(false, animated: true)
         UIView.animate(withDuration: 0.25) { self.setNeedsStatusBarAppearanceUpdate() }
+    }
+
+    /// The tabs whose cards' pictures are kept ready for the screen: those around the card being
+    /// looked at, or with the switcher closed, the ones it would open on.
+    private var readyTabs: [BrowserTab] = []
+    private func readyPictures(of tabs: [BrowserTab]) {
+        for tab in readyTabs where !tabs.contains(where: { $0 === tab }) { tab.restPicture() }
+        readyTabs = tabs
+        for tab in tabs { tab.readyPicture() }
+    }
+    private func readyPicturesForOpening() {
+        guard allowsPeek, tabSwitcher.isHidden else { return }
+        let recent = tabSwitcher.recentIDs.suffix(4)
+        readyPictures(of: recent.reversed().compactMap { id in tabs.first { $0.id == id } })
+    }
+    /// Lets them all go, when memory's short or the app's left: the less it holds, the longer iOS keeps it.
+    func restPictures() {
+        if tabSwitcher.isHidden { readyPictures(of: []) }
+    }
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        restPictures()
     }
 
     /// The tab whose card's picture is still to be drawn, as its page shrinks into it.
@@ -2566,15 +2817,19 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
     private func drawPendingCard() {
         guard let tab = pendingCard else { return }
         pendingCard = nil
-        guard let index = tabs.firstIndex(where: { $0 === tab }), tab.webView.window != nil else { return }
+        guard let index = tabs.firstIndex(where: { $0 === tab }), let page = tab.livePage, page.window != nil else { return }
+        let hasPainted = hasPainted(tab)
+        guard hasPainted || tab.snapshot == nil else { return }
         let bounds = content.bounds, strip = topStrip.backgroundColor ?? .systemBackground, frame = pageFrame
-        let image = UIGraphicsImageRenderer(bounds: bounds).image { context in
-            strip.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: bounds.width, height: stripHeight))
-            tab.webView.drawHierarchy(in: frame, afterScreenUpdates: false)
+        let image = RiseLog.timed(.tabs, "card drawn") {
+            ScreenBitmap.draw(bounds.size, like: view) {
+                strip.setFill()
+                UIRectFill(CGRect(x: 0, y: 0, width: bounds.width, height: stripHeight))
+                page.drawHierarchy(in: frame, afterScreenUpdates: false)
+            }
         }
         tab.snapshot = image
-        tabPreviews?.save(tab)
+        if hasPainted { tabPreviews?.save(tab) }
         if let card = card(ofTab: index) { tabSwitcher.setPicture(image, at: card) }
     }
 
@@ -2588,7 +2843,9 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
 
     /// Puts a tab's page in place, under the switcher.
     private func switchTab(to index: Int) {
-        hideLaunchCover(duration: 0)
+        let switching = CACurrentMediaTime()
+        defer { RiseLog.note(.tabs, "switched", ["to": index, "live": webView.url != nil, "took": (CACurrentMediaTime()-switching)*1000]) }
+        hidePageCover(duration: 0)
         drawPendingCard()
         let previous = webView
         tabIndex = index
@@ -2617,7 +2874,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         if tabs.count == 1 {
             let closing = tabs[0]
             pendingCard = nil
-            for page in [closing.webView]+closing.previousPages+closing.forwardPages {
+            for page in closing.pages {
                 pageTranslation.cancel(page)
                 page.stopLoading(); page.navigationDelegate = nil; page.uiDelegate = nil
             }
@@ -2626,7 +2883,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
             track(blank); tabs = [blank]; tabIndex = 0
             transientPrivateSession = nil
             closeTabSwitcherAtOnce()
-            install(webView); closing.webView.removeFromSuperview()
+            install(webView); closing.livePage?.removeFromSuperview()
             updateTabsCount()
             pageChanged()
             openPanel()
@@ -2637,10 +2894,10 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         let after = order.firstIndex(of: index).flatMap { order.indices.contains($0+1) ? tabs[order[$0+1]].id : nil }
         let closingCard = isTabSwitcherOpen ? card(ofTab: index) : nil
         let closing = tabs.remove(at: index)
-        for page in [closing.webView]+closing.previousPages+closing.forwardPages { pageTranslation.cancel(page) }
+        for page in closing.pages { pageTranslation.cancel(page) }
         if closing.isPrivateBrowsing || fromPage {
             closing.onPageChange = nil
-            for page in [closing.webView]+closing.previousPages+closing.forwardPages {
+            for page in closing.pages {
                 page.stopLoading(); page.navigationDelegate = nil; page.uiDelegate = nil
             }
         }
@@ -2662,7 +2919,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         }
         if closesSelected {
             install(webView)
-            closing.webView.removeFromSuperview()
+            closing.livePage?.removeFromSuperview()
             pageChanged()
         }
         updateTabsCount()
@@ -2679,14 +2936,13 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         let inSwitcher = !tabSwitcher.isHidden
         if inSwitcher && (!isTabSwitcherOpen || tabSwitcher.isAnimatingOrTracking || switcherMode != .regular) { return false }
         closedTabs.removeLast()
-        let tab = BrowserTab(webView: Self.makeWebView(dataStore: regularWebsiteDataStore, videoPlayback: videoPlayback),
-                             restoring: closed.saved)
+        let tab = BrowserTab(restoring: closed.saved, makePage: regularPageMaker)
         tab.snapshot = closed.snapshot
         tab.restoreFavicon(closed.favicon)
         track(tab)
+        tabPreviews?.save(tab)
         if !inSwitcher {
-            currentTab.snapshot = snapshotPage()
-            tabPreviews?.save(currentTab)
+            drawCurrentCard()
         }
         let index = min(closed.index, tabs.count)
         tabs.insert(tab, at: index)
@@ -2746,7 +3002,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
             bottomBar.tabsButton.setShowsSwitcher(false, animated: true)
             UIView.animate(withDuration: 0.25) { self.setNeedsStatusBarAppearanceUpdate() }
         }
-        tabSwitcher.finishSwipe(commit: commit) { [weak self] in self?.applyPendingChanges() }
+        tabSwitcher.finishSwipe(commit: commit) { [weak self] in self?.landOnPage(); self?.applyPendingChanges() }
     }
 
     // MARK: Incognito in the switcher
@@ -2853,6 +3109,9 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
 
     var shareableURL: URL? { currentTab.addressURL.flatMap { Self.canPeek($0) ? $0 : nil } }
     func updateNavigationStatus() {
+        guard !awaitsLaunchCover || currentTab.navigationError != nil else { return }
+        // Whatever it has to say about the page isn't to be said behind a picture of it.
+        if currentTab.wasStopped || currentTab.navigationError != nil { hidePageCover(duration: 0.15) }
         navigationStatus.show(address: currentTab.addressURL, committed: currentTab.hasCommittedDocument,
                               error: currentTab.navigationError, stopped: currentTab.wasStopped,
                               appStoreLink: appStoreLinks.link(for: webView, address: currentTab.addressURL) != nil)
@@ -2955,6 +3214,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        if allowsPeek, sessionStore != nil { setUpLogs() }
         if allowsPeek {
             tint.fillsOverscroll = true
             pullToReload.onGapHeld = { [weak self] held in self?.tint.gapHeld = held }
@@ -3024,7 +3284,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
     /// Half a second after a page loads, and again at three, as late text lands, its text is
     /// fingerprinted as Summarise would send it, to find a summary of it kept from before on disk.
     private func fingerprintPage(_ page: WKWebView) {
-        guard let tab = tabs.first(where: { $0.webView === page }), !tab.isPrivateBrowsing else { return }
+        guard let tab = tabs.first(where: { $0.livePage === page }), !tab.isPrivateBrowsing else { return }
         let url = page.url, item = page.backForwardList.currentItem
         Task { [weak tab, weak page] in
             for wait in [500, 2500] {
@@ -3058,7 +3318,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
     }
 
     func webViewDidClose(_ webView: WKWebView) {
-        guard let index = tabs.firstIndex(where: { $0.webView === webView }), tabs.count > 1 else { return }
+        guard let index = tabs.firstIndex(where: { $0.livePage === webView }), tabs.count > 1 else { return }
         blocker(for: webView).popups.noteNavigation("window.closed", in: webView)
         closeTab(index, fromPage: true)
     }
@@ -3073,10 +3333,11 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         fileDocuments.didCommit(webView) { [weak self, weak webView] in
             if let self, let webView, webView === self.webView { updatePageToast() }
         }
-        if let navigation { tabs.first { $0.webView === webView }?.didCommit(navigation) }
+        if let navigation { tabs.first { $0.livePage === webView }?.didCommit(navigation) }
+        logPage(webView, "committed")
         addressSuggestions.committed(webView)
         if webView === self.webView { updateNavigationStatus(); updateAddress() }
-        if webView === launchCoverPage, let info = launchCoverInfo, webView.url?.host != info.url.host { hideLaunchCover(duration: 0.15) }
+        if webView === pageCoverPage, let info = pageCoverInfo, webView.url?.host != info.url.host { hidePageCover(duration: 0.15) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -3087,14 +3348,16 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         let protections = blocker(for: webView)
         protections.popups.noteNavigation("navigation.finished", in: webView)
         protections.paywallBypass.apply(to: webView)
-        tabs.first { $0.webView === webView }?.didFinish()
+        tabs.first { $0.livePage === webView }?.didFinish()
         pageTranslation.didFinish(webView)
         finishAdBlockingReload(on: webView, navigation: navigation)
         PagePaintWatcher.shared.didFinish(webView)
         addressSuggestions.changed(webView)
-        tabs.first { $0.webView === webView }?.loadFavicon(afterNavigation: true)
+        tabs.first { $0.livePage === webView }?.loadFavicon(afterNavigation: true)
         fingerprintPage(webView)
-        launchCoverPageFinished(webView)
+        logPage(webView, "finished")
+        logTimings(of: webView)
+        pageCoverPageFinished(webView)
         guard webView === self.webView else { return }
         updateTabsPreview()
         // Images and late layout land after the load finishes.
@@ -3156,9 +3419,9 @@ extension BrowserViewController {
         let regular = tabs.filter { !$0.isPrivateBrowsing && !$0.isSyncPlaceholder }
         tabSync.beginUse(of: regular.map(\.id), at: now)
         let candidates = regular.map { tab -> TabArchiveRules.Tab in
-            let url = tab.sessionTab.url, page = tab.webView, use = tabSync.use(of: tab.id)
+            let url = tab.savedURL, page = tab.livePage, use = tabSync.use(of: tab.id)
             let isProtected = use == nil || tab === currentTab || tab.id == lastRegularTabID || tabSync.isKept(tab.id)
-                || page.isLoading || page.cameraCaptureState != .none || page.microphoneCaptureState != .none
+                || page.map { $0.isLoading || $0.cameraCaptureState != .none || $0.microphoneCaptureState != .none } == true
             return TabArchiveRules.Tab(id: tab.id, use: use ?? TabUse(lastUsed: now), url: url,
                                        visits: addressSuggestions.history.visits(to: url), isProtected: isProtected)
         }
@@ -3167,8 +3430,7 @@ extension BrowserViewController {
     }
     /// Whether a page is playing, or holds something part-filled. One not loaded does neither.
     private func isInUse(_ tab: BrowserTab) async -> Bool {
-        let page = tab.webView
-        guard page.url != nil else { return false }
+        guard let page = tab.livePage, page.url != nil else { return false }
         if await page.requestMediaPlaybackState() == .playing { return true }
         return await withCheckedContinuation { continuation in
             var answered = false
@@ -3205,12 +3467,12 @@ extension BrowserViewController {
     /// Closes tabs, listing them in Archived Tabs. A blank tab holds nothing to come back to.
     func archive(_ chosen: [BrowserTab], at now: Date = Date()) {
         guard !chosen.isEmpty else { return }
-        let listed = chosen.filter { $0.sessionTab.url != nil }
+        let listed = chosen.filter { $0.savedURL != nil }
         tabSync?.archive(listed.map(\.id), at: now)
         let current = currentTab
         for tab in chosen {
             tab.onPageChange = nil
-            for page in [tab.webView]+tab.previousPages+tab.forwardPages {
+            for page in tab.pages {
                 pageTranslation.cancel(page)
                 page.stopLoading(); page.navigationDelegate = nil; page.uiDelegate = nil
             }
@@ -3220,7 +3482,7 @@ extension BrowserViewController {
         updateTabsCount()
         saveSession()
         guard !listed.isEmpty else { return }
-        lastArchived = Set(listed.compactMap { $0.sessionTab.url?.absoluteString })
+        lastArchived = Set(listed.compactMap { $0.savedURL?.absoluteString })
         let toast = Toast(message: listed.count == 1 ? "Archived 1 unused tab" : "Archived \(listed.count) unused tabs",
                           glyph: UIImage(systemName: "archivebox.fill"), name: "archived-tabs")
         toast.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(openArchivedTabsFromToast)))
@@ -3255,10 +3517,10 @@ extension BrowserViewController {
         guard isPanelOpen, bottomBar.panel == .history, let saved = archivedTabEntries.first(where: { $0.url == url }) else { return }
         removeArchived([url])
         historyReturnPanel = nil
-        let tab = BrowserTab(webView: Self.makeWebView(dataStore: regularWebsiteDataStore, videoPlayback: videoPlayback), restoring: .init(
-            id: UUID(), url: URL(string: saved.url), title: saved.title, navigationHistory: saved.navigationHistory))
+        let tab = BrowserTab(restoring: .init(id: UUID(), url: URL(string: saved.url), title: saved.title,
+                                              navigationHistory: saved.navigationHistory), makePage: regularPageMaker)
         track(tab)
-        if !tabSwitcher.isHidden { closeTabSwitcherAtOnce() } else { currentTab.snapshot = snapshotPage(); tabPreviews?.save(currentTab) }
+        if !tabSwitcher.isHidden { closeTabSwitcherAtOnce() } else { drawCurrentCard() }
         tabs.insert(tab, at: 0)
         tabIndex += 1
         closePanel()

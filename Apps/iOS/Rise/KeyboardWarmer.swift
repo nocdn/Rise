@@ -6,21 +6,25 @@ import UIKit
 /// with nothing shown. The field copies the traits of the one it warms for, so the same keyboard
 /// (its return key, its suggestions) is the one loaded.
 @MainActor enum KeyboardWarmer {
-    private(set) static var warmed = false
+    /// Each field's own keyboard, as one with other traits is laid out afresh, in the order they're warmed.
+    enum Keyboard: String, CaseIterable { case newPage, followUp }
+    private static var warmed: Set<Keyboard> = []
+    static func isWarm(_ keyboard: Keyboard) -> Bool { warmed.contains(keyboard) }
+    static var next: Keyboard? { Keyboard.allCases.first { !warmed.contains($0) } }
+    /// It has come up by itself, so there's nothing left to warm.
+    static func noteShown(_ keyboard: Keyboard) { warmed.insert(keyboard) }
 
-    static func warm(in window: UIWindow?, like model: UITextField? = nil) {
-        guard !warmed, let window else { return }
-        warmed = true
+    static func warm(_ keyboard: Keyboard, in window: UIWindow?, like model: UITextField) {
+        guard !isWarm(keyboard), let window else { return }
+        warmed.insert(keyboard)
         let field = UITextField(frame: CGRect(x: -100, y: -100, width: 10, height: 10))
-        if let model {
-            field.keyboardType = model.keyboardType
-            field.returnKeyType = model.returnKeyType
-            field.enablesReturnKeyAutomatically = model.enablesReturnKeyAutomatically
-            field.autocorrectionType = model.autocorrectionType
-            field.spellCheckingType = model.spellCheckingType
-            field.autocapitalizationType = model.autocapitalizationType
-            field.textContentType = model.textContentType
-        }
+        field.keyboardType = model.keyboardType
+        field.returnKeyType = model.returnKeyType
+        field.enablesReturnKeyAutomatically = model.enablesReturnKeyAutomatically
+        field.autocorrectionType = model.autocorrectionType
+        field.spellCheckingType = model.spellCheckingType
+        field.autocapitalizationType = model.autocapitalizationType
+        field.textContentType = model.textContentType
         field.alpha = 0
         window.addSubview(field)
         UIView.performWithoutAnimation {

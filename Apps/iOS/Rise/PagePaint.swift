@@ -20,6 +20,8 @@ import WebKit
     static let shared = PagePaintWatcher()
     /// Posted with the page as its object when it first paints.
     static let didPaint = Notification.Name("PagePaintWatcher.didPaint")
+    /// The same for every page, `didPaint` being for those that waited to in dark mode.
+    static let didFirstPaint = Notification.Name("PagePaintWatcher.didFirstPaint")
     static let world = WKContentWorld.world(name: "Rise.PagePaint")
     /// Two frames after the document is parsed, its first frame is on screen. Hidden pages
     /// don't run frames, so they report once they're first shown.
@@ -60,9 +62,12 @@ import WebKit
     /// Whether the page is still waiting to paint, showing what's behind it.
     func isTransparent(_ webView: WKWebView) -> Bool { opaque[ObjectIdentifier(webView)] != nil }
 
+    func hasPainted(_ webView: WKWebView) -> Bool { painted.contains(webView) }
+
     func didPaint(_ webView: WKWebView) {
         guard !painted.contains(webView) else { return }
         painted.add(webView)
+        NotificationCenter.default.post(name: Self.didFirstPaint, object: webView)
         guard let backgrounds = opaque.removeValue(forKey: ObjectIdentifier(webView)) else { return }
         webView.isOpaque = true
         webView.backgroundColor = backgrounds.view

@@ -30,9 +30,14 @@ import WebKit
         let context = Context(page: page, owner: self)
         contexts.setObject(context, forKey: page)
         let controller = page.configuration.userContentController
+        // A Peek's page comes with the Peek's own, and WebKit won't have two of a name.
+        controller.removeScriptMessageHandler(forName: "risePageTranslation", contentWorld: Self.world)
         controller.add(context, contentWorld: Self.world, name: "risePageTranslation")
         controller.addUserScript(WKUserScript(source: Self.source, injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: Self.world))
-        didFinish(page)
+        // Only a page adopted with something in it, such as a Peek's, needs the script run now. Running
+        // one in an empty page has WebKit start a process for it: until 22 December 2026 this ran for
+        // every tab, so each launch started as many web processes as there were tabs.
+        if page.url != nil { didFinish(page) }
     }
     func state(for page: WKWebView) -> State { contexts.object(forKey: page)?.state ?? State() }
     func didCommit(_ page: WKWebView) { contexts.object(forKey: page)?.reset() }
@@ -79,11 +84,13 @@ import WebKit
         private var needsWork = false
         private var awaitsCompletion = false
         private var task: Task<Void, Never>?
+        /// Counts the times the frames were forgotten, so one read before then isn't added after.
+        private var frameChanges = 0
 
         init(page: WKWebView, owner: MobilePageTranslation) { self.page = page; self.owner = owner }
         func reset(notify: Bool = true) {
             revision += 1; task?.cancel(); task = nil; needsWork = false; awaitsCompletion = false
-            frames.removeAll(); mainDocument = nil; state = State(); didAnnounce = false
+            frames.removeAll(); mainDocument = nil; state = State(); didAnnounce = false; frameChanges += 1
             if notify { owner?.changed() }
         }
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -91,15 +98,21 @@ import WebKit
                   let id = body["document"] as? String, id.count <= 100,
                   ["http", "https"].contains(page.url?.scheme ?? message.frameInfo.request.url?.scheme ?? "") else { return }
             if body["kind"] as? String == "ready" {
-                let language = PageTranslationLanguage.identify(sample: body["sample"] as? String ?? "", declared: body["language"] as? String ?? "")
-                if message.frameInfo.isMainFrame {
+                let isMain = message.frameInfo.isMainFrame
+                if isMain {
                     if let mainDocument, mainDocument != id { reset() }
                     mainDocument = id
                     state.documentID = id
-                    if !state.enabled { state.language = language; owner?.changed() }
                 }
-                frames[id] = Frame(id: id, info: message.frameInfo, language: language)
-                if state.enabled { enqueue() }
+                // Reading the language of a few thousand letters holds the main thread up as the page lands.
+                let sample = body["sample"] as? String ?? "", declared = body["language"] as? String ?? "", current = frameChanges
+                Task { [weak self] in
+                    let language = await PageTranslationLanguage.identifying(sample: sample, declared: declared)
+                    guard let self, frameChanges == current else { return }
+                    if isMain, mainDocument == id, !state.enabled { state.language = language; owner?.changed() }
+                    frames[id] = Frame(id: id, info: message.frameInfo, language: language)
+                    if state.enabled { enqueue() }
+                }
             } else if body["kind"] as? String == "work", frames[id] != nil, state.enabled { enqueue() }
         }
         func setEnabled(_ enabled: Bool) {

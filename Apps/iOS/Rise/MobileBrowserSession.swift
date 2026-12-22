@@ -9,6 +9,13 @@ struct MobileBrowserSession: Codable, Equatable, Sendable {
         var isSyncPlaceholder: Bool?
         var navigationHistory: TabNavigationHistory?
         var interactionState: Data?
+        /// `interactionState` is the page's as it is, rather than yet to be asked for. Not saved.
+        var hasState = false
+
+        static func == (a: Self, b: Self) -> Bool {
+            a.id == b.id && a.url == b.url && a.title == b.title && a.isSyncPlaceholder == b.isSyncPlaceholder
+                && a.navigationHistory == b.navigationHistory && a.interactionState == b.interactionState
+        }
 
         init(id: UUID = UUID(), url: URL?, title: String? = nil, isSyncPlaceholder: Bool? = nil,
              navigationHistory: TabNavigationHistory? = nil, interactionState: Data? = nil) {
@@ -75,6 +82,10 @@ struct MobileBrowserSession: Codable, Equatable, Sendable {
     let fileURL: URL
     private let writer = DispatchQueue(label: "Rise.iOS.BrowserSession", qos: .utility)
 
+    /// What's on disk, known only to the writer's own queue.
+    private final class Written: @unchecked Sendable { var session: MobileBrowserSession? }
+    private let written = Written()
+
     init(fileURL: URL) { self.fileURL = fileURL }
 
     func load() -> MobileBrowserSession? {
@@ -82,18 +93,27 @@ struct MobileBrowserSession: Codable, Equatable, Sendable {
         return writer.sync {
             guard FileManager.default.fileExists(atPath: file.path) else { return nil }
             do { return try JSONDecoder().decode(MobileBrowserSession.self, from: Data(contentsOf: file)).validated }
-            catch { print("Rise iOS: couldn't restore tabs: \(error.localizedDescription)"); return nil }
+            catch {
+                RiseLog.note(.session, "couldn't restore", ["why": "\(error)"])
+                print("Rise iOS: couldn't restore tabs: \(error.localizedDescription)"); return nil
+            }
         }
     }
 
-    func save(_ session: MobileBrowserSession) {
-        guard let data = try? JSONEncoder().encode(session) else { return }
-        let file = fileURL
+    /// Writes the session unless it's what was written last; `always` writes it regardless. Comparing
+    /// and encoding megabytes of pages' states is the writer's work, not the main thread's.
+    func save(_ session: MobileBrowserSession, always: Bool = false) {
+        let file = fileURL, written = written
         writer.async {
+            guard always || session != written.session, let data = try? JSONEncoder().encode(session) else { return }
             do {
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            } catch { print("Rise iOS: couldn't save tabs: \(error.localizedDescription)") }
+                written.session = session
+            } catch {
+                RiseLog.note(.session, "couldn't save", ["why": "\(error)"])
+                print("Rise iOS: couldn't save tabs: \(error.localizedDescription)")
+            }
         }
     }
 

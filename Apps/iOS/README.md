@@ -17,9 +17,9 @@ no tab is created until a destination is chosen. An already-open search keeps it
 selection and private/site-search mode. Incoming links and Home Screen actions take priority,
 and presented dialogs and summaries remain intact. Brief inactive transitions such as Control
 Centre do not count as time away. The timeout uses a monotonic clock and needs no background timer.
-**More → Site settings → App settings → Auto-open New Page** (on by default, an indigo
-dashed square with a plus) turns both off: launches and long returns then come back to the
-page as it was.
+Both only happen with **More → Site settings → App settings → Auto-open New Page** on (off by
+default since December 2026, an indigo dashed square with a plus; whoever had tabs saved before
+then keeps it on): otherwise launches and long returns come back to the page as it was.
 Tabs also form one shared list with the Mac app through the user's existing iCloud
 account. Sync is enabled by default under **More → Site settings → App settings**;
 there is no app login. See [Shared tabs with iCloud](../../docs/TabSync.md) for the
@@ -82,9 +82,9 @@ the screen's own, as far in as the page has moved, so it never looks cut square 
 round the moment the panel starts opening, stay round as the page comes back, and square off
 only once it's full size again. The bar's
 buttons swap for the panel's contents, and back, as a Motion transition on the web would:
-the incoming side fades in, grows from 96% and sharpens from a 1-point blur over 0.27 s
-(`cubic-bezier(0.26, 0.08, 0.25, 1)`), while the outgoing side fades in 0.19 s as it shrinks
-and blurs. The blur is a blurred snapshot laid over each side, as iOS has no public blur for
+the incoming side fades in and grows from 96% over 0.27 s (`cubic-bezier(0.26, 0.08, 0.25, 1)`),
+while the outgoing side fades in 0.19 s as it shrinks. Only swapping icons and other small
+things blur too, by a blurred snapshot laid over each side, as iOS has no public blur for
 live layers. New Page's plus is a little softer than the other symbols. New Page, More and
 More's squares share the search field's fill; each shrinks a little while pressed and its
 fill darkens, or lightens over dark pages, the plus deepening with it. At the panel's top, an empty "Search or enter URL" field, filled
@@ -140,7 +140,7 @@ buttons a little less tall than wide, each just a symbol: Share, Summarise, Find
 panel open (Back also returns to a page a Peek or search replaced); Reload, Share and
 Copy close it; Summarise is below. A full-width Site settings button sits beneath the four
 icons, with its gear and title centred, using their fill, press effects and outline weight.
-It swaps More's contents with the same blurred crossfade as returning to the bar, while the panel
+It swaps More's contents with the same crossfade as returning to the bar, while the panel
 grows on the closing spring. Settings has an Open Runde Semibold title at the left and the address
 editor's X at the right, returning to More with the same animated swap. Beneath it, a joined group
 of two 60-point rows offers Block ads and Block cookie banners in Open Runde Medium,
@@ -180,16 +180,15 @@ The sheet always opens at its original compact height. A drag or flick snaps bet
 height and a taller detent, about 80% of the window and slightly higher than New Page.
 Dragging stops at those two limits; it cannot dismiss or stretch Downloads. Long lists scroll
 at the tall detent, and scrolling back to the top allows a downward sheet drag. X returns to
-More from either height using the existing blurred swap, keeping outgoing rows in place.
+More from either height using the existing swap, keeping outgoing rows in place.
 The native interaction follows [Apple's two-finger selection sample](https://developer.apple.com/documentation/uikit/selecting-multiple-items-with-a-two-finger-pan-gesture).
 Search and Downloads dragging hold the display's maximum refresh request, up to 120 Hz,
-through the release spring. Search closing commits its motion before keyboard resignation
-and blurred-copy preparation. The last 20 panel drag/frame records are saved after settling;
+through the release spring. Search closing commits its motion before keyboard resignation. The last 20 panel drag/frame records are saved after settling;
 `python3 scripts/panel-motion-log.py --simulator <UDID>` (or `--device <ID>`) reads them.
 See [Motion.md](../../docs/Motion.md) for measurements and the distinction between callback
 gaps and rendered animation hitches.
 Tapping the address grows More into a New Page-sized
-editor on the same spring, receding the page further while the tiles blur and fade away. The
+editor on the same spring, receding the page further while the tiles fade away. The
 address bar itself stays intact: the full URL slides from the center to the left as the sheet
 grows, the padlock and history buttons fade, and Reload swaps to a clear X with the same blur,
 scale and fade as Send/Stop. X clears the address, and on an empty field closes the dialog,
@@ -197,7 +196,7 @@ leaving the page as it was. The keyboard starts opening immediately on tapping, 
 URL selected, while the sheet and label spring into place. Input during the spring appears
 immediately and keeps its caret when the animation finishes. Editing uses the same suggestions
 as New Page; Go navigates the current tab, while
-clearing or dismissing preserves its page. Find swaps the panel's contents, with the same blurred
+clearing or dismissing preserves its page. Find swaps the panel's contents, with the same
 crossfade and spring, for a single "Find on Page" field styled like the search field, the panel
 moving to sit just above the keyboard as the page comes forward again, undimmed, to show its
 matches. It's laid out like the Mac's find bar: the current match and the count ("4/5") at the

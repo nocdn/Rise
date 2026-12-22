@@ -1,4 +1,3 @@
-import CoreImage
 import UIKit
 
 /// Swaps one view for another as a web page might with Motion: the incoming view fades in, grows
@@ -24,10 +23,13 @@ import UIKit
         let spring: Bool
         static let panel = Style(duration: BlurCrossfade.duration, exitFadeDuration: BlurCrossfade.exitFadeDuration,
                                  scale: BlurCrossfade.scale, radius: BlurCrossfade.radius, spring: false)
+        /// The bottom bar's row and its panels: as `panel`, without the blur, which at their size cost
+        /// more frames than it was worth (22 December 2026).
+        static let surface = Style(duration: BlurCrossfade.duration, exitFadeDuration: BlurCrossfade.exitFadeDuration,
+                                   scale: BlurCrossfade.scale, radius: 0, spring: false)
         // Motion's opacity + scale(.25) + blur(4), spring(duration: .3, bounce: 0).
         static let symbol = Style(duration: 0.3, exitFadeDuration: 0.3, scale: 0.25, radius: 4, spring: true)
     }
-    private static let context = CIContext()
     /// The swaps under way, by the views' superview, so swaps elsewhere don't cut them short.
     private static var running: [ObjectIdentifier: [UIViewPropertyAnimator]] = [:]
 
@@ -90,23 +92,22 @@ import UIKit
 
     /// Lays a blurred copy of the view, as it looks fully shown, over it, hidden for now.
     private static func blurredCopy(of view: UIView, radius: CGFloat) -> UIImageView? {
+        guard radius > 0 else { return nil }
         view.layoutIfNeeded()
         let size = view.bounds.size
         // Very tall views, such as a long grid of tabs, fade and grow without the blur.
         guard size.width > 0, size.height > 0, size.height < 2400 else { return nil }
         let alpha = view.alpha
         view.alpha = 1
-        let format = UIGraphicsImageRendererFormat(for: view.traitCollection)
         // Blurred, it needs no more than a pixel and a half for a point of blur: fewer pixels to
         // draw and blur keep the swap from holding up the frame it starts on.
-        format.scale = max(1, min(format.scale, 1.5/radius))
-        let image = UIGraphicsImageRenderer(size: size, format: format).image { view.layer.render(in: $0.cgContext) }
+        let scale = max(1, min(max(1, view.traitCollection.displayScale), 1.5/radius))
+        let image = ScreenBitmap.draw(size, scale: scale, isOpaque: false, like: view, blur: radius*scale) {
+            guard let context = UIGraphicsGetCurrentContext() else { return }
+            view.layer.render(in: context)
+        }
         view.alpha = alpha
-        guard let source = image.cgImage else { return nil }
-        let input = CIImage(cgImage: source)
-        let blurred = input.clampedToExtent().applyingGaussianBlur(sigma: radius*image.scale).cropped(to: input.extent)
-        guard let output = context.createCGImage(blurred, from: input.extent) else { return nil }
-        let copy = UIImageView(image: UIImage(cgImage: output, scale: image.scale, orientation: .up))
+        let copy = UIImageView(image: image)
         copy.frame = view.bounds
         copy.isUserInteractionEnabled = false
         copy.isAccessibilityElement = false

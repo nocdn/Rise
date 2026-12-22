@@ -32,7 +32,7 @@ import UIKit
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let start = CACurrentMediaTime(), duration = 0.46, samples = 56
-        for (slot, index) in order.enumerated() where index != current {
+        for (slot, index) in order.enumerated() where index != current && cells[index].hasContents {
             let cell = cells[index]
             let shown = cell.layer.presentation() ?? cell.layer
             let from = shown.position, transform = CATransform3DGetAffineTransform(shown.transform)
@@ -86,7 +86,7 @@ import UIKit
     }
     func stop(cells: [TabCell]) {
         isPrepared = false
-        cells.forEach(stop)
+        for cell in cells where cell.hasContents { stop(cell) }
     }
 
     /// A close can interrupt the incoming stack. Preserve its displayed pose before

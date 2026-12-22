@@ -3,6 +3,9 @@ import NaturalLanguage
 
 /// Prefer the actual article over an absent or incorrect HTML language tag.
 enum PageTranslationLanguage {
+    static func identifying(sample: String, declared: String) async -> String? {
+        await Task.detached(priority: .utility) { identify(sample: sample, declared: declared) }.value
+    }
     static func identify(sample: String, declared: String) -> String? {
         let text = String(sample.prefix(6000))
         if text.unicodeScalars.filter({ CharacterSet.letters.contains($0) }).count >= 30 {
