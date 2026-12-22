@@ -34,9 +34,7 @@ import RiseCore
     func archiveMenu() {
         let menu = NSMenu()
         if closedTabs.isEmpty { let item = NSMenuItem(title: "No recently closed tabs", action: nil, keyEquivalent: ""); item.isEnabled = false; menu.addItem(item) }
-        for saved in closedTabs.suffix(15).reversed() {
-            menu.addItem(menuItem(saved.title) { [weak self] in self?.reopenClosedTab(saved.id) })
-        }
+        for item in recentlyClosedItems() { menu.addItem(item) }
         menu.addItem(.separator())
         menu.addItem(menuItem("Archived Tabs…") { [weak self] in self?.showArchivedTabs() })
         menu.separatingIconSections().popUp(positioning: nil, at: NSPoint(x: 12, y: sidebar.bounds.height-42), in: sidebar)
@@ -61,8 +59,8 @@ import RiseCore
         guard let tab = tabs.first(where: { $0.id == id }) else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        // Shift-selected with others, the menu leads with grouping them, in a section of its own.
-        if sidebar.isShiftSelected(id) {
+        // Selected with others, the menu leads with grouping them, in a section of its own.
+        if sidebar.isInSelection(id) {
             menu.addItem(menuItem("Add Selected to Group") { [weak self] in self?.groupSelectedTabs() })
             menu.addItem(.separator())
         }

@@ -74,7 +74,7 @@ struct PendingPageKey {
     /// Rise's own undo, of what it last did, ahead of the page's: ⌘Z after a tab moved, say.
     func runBrowserUndo(_ event: NSEvent) -> Bool {
         timeReplacement.handleUndoKey(event) || currencyReplacement.handleUndoKey(event) || handleSelectionItemUndoKey(event)
-            || handleTabOrderUndoKey(event) || palette.handleUndoKey(event, shortcuts: keyboardShortcuts)
+            || handleUngroupUndoKey(event) || handleTabOrderUndoKey(event) || palette.handleUndoKey(event, shortcuts: keyboardShortcuts)
             || handleSplitUndoKey(event) || handlePeekUndoKey(event)
     }
     /// What ⌘Z or ⇧⌘Z would do in Rise now, in `runBrowserUndo`'s order, in words after "to".
@@ -84,6 +84,7 @@ struct PendingPageKey {
             if currencyReplacement.canUndo { return "undo Replace Prices" }
         }
         if let item = selectionItemUndoAction(redo: redo) { return item }
+        if !redo, ungroupUndo != nil { return "undo Ungroup Tabs" }
         if let order = tabOrderUndoAction(redo: redo) { return order }
         guard !redo else { return nil }
         if splitUndo != nil { return "undo Split View" }

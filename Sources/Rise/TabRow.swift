@@ -60,8 +60,9 @@ import RiseCore
     var theme = RiseTheme.neutral
     var dragFill: NSColor? { didSet { style() } }
     var onSelect: (() -> Void)?
-    /// Shift-clicked: chosen with others to group them, rather than switched to.
-    var onShiftSelect: (() -> Void)?
+    /// Command- or Shift-clicked: chosen with others to group them, rather than switched to. Shift
+    /// chooses the run of tabs up to it (`range`), as in Finder; Command, it alone.
+    var onChoose: ((_ range: Bool) -> Void)?
     var onMenu: ((NSEvent) -> Void)?
     var onRename: ((String) -> Void)?
     var onDragStart: ((NSEvent) -> Void)?
@@ -396,8 +397,8 @@ import RiseCore
     }
     override func mouseDown(with event: NSEvent) {
         onPress?()
-        // Shift-clicking a tab twice quickly takes it back out of the selection; it doesn't rename it.
-        guard event.clickCount < 2 || event.modifierFlags.contains(.shift) && onShiftSelect != nil else {
+        // Command- or Shift-clicking a tab twice quickly doesn't rename it: a Command-click takes it back out of the selection.
+        guard event.clickCount < 2 || Self.chooses(event) && onChoose != nil else {
             cancelPress(); beginRename(); return
         }
         if isRenaming { finishRename(save: true) }
@@ -412,17 +413,19 @@ import RiseCore
     }
     override func mouseUp(with event: NSEvent) {
         guard let pressEvent else { return }
-        let wasDragging = dragging, shift = pressEvent.modifierFlags.contains(.shift)
+        let wasDragging = dragging, chooses = Self.chooses(pressEvent)
         cancelPress()
         if wasDragging { onDragEnd?(event) }
         else if bounds.contains(convert(event.locationInWindow, from: nil)) {
-            if shift, let onShiftSelect { onShiftSelect() } else { onSelect?() }
+            if chooses, let onChoose { onChoose(pressEvent.modifierFlags.contains(.shift)) } else { onSelect?() }
         }
         refreshHover(at: event.locationInWindow)
     }
     func cancelPress() {
         pressEvent = nil; dragging = false
     }
+    /// Whether a click chooses its tab, with Command or Shift, rather than switching to it.
+    static func chooses(_ event: NSEvent) -> Bool { !event.modifierFlags.isDisjoint(with: [.command, .shift]) }
     func beginRename() {
         guard !isRenaming else { return }
         onPress?()

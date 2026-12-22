@@ -1,7 +1,7 @@
-// Shift-selecting tabs in a real Rise window, with real clicks: Shift-clicking tabs selects them
-// without switching to them, each run of them in a card that grows out round them as they narrow
-// into it, and Add Selected to Group, leading their menu, gathers them into a group whose header
-// waits, empty, for its name. The rows' steps and the card's fade are measured frame by frame.
+// Selecting tabs in a real Rise window, with real clicks: Command-clicking a tab selects it alone,
+// and Shift-clicking selects the run from it, without switching to them, each run of them in a card
+// that grows out round them as they narrow into it, and Add Selected to Group, leading their menu,
+// gathers them into a group whose header waits, empty, for its name. The rows' steps and the card's fade are measured frame by frame.
 // Where RISE_GROUP_SHOTS names a folder, each step is photographed, Light and Dark, and the
 // sidebar is recorded through it all (selection.mov).
 // Needs the network, for the sites' titles and icons. Run:
@@ -43,12 +43,12 @@ import RiseCore
             exit(failures == 0 ? 0 : 1)
         }
     }
-    /// A real click on a tab's row, through the window, Shift held or not.
-    func click(_ tab: BrowserTab, in browser: BrowserController, shift: Bool) {
+    /// A real click on a tab's row, through the window, with these keys held.
+    func click(_ tab: BrowserTab, in browser: BrowserController, holding keys: NSEvent.ModifierFlags) {
         guard let window = browser.window, let row = browser.sidebar.rows[tab.id] else { return check(false, "\(tab.title)'s row is there to click") }
         let point = row.convert(NSPoint(x: 70, y: row.bounds.midY), to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: shift ? .shift : [], timestamp: ProcessInfo.processInfo.systemUptime,
+            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: keys, timestamp: ProcessInfo.processInfo.systemUptime,
                                            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
             window.sendEvent(event)
         }
@@ -82,10 +82,10 @@ import RiseCore
         let recording = shots.flatMap { record(browser, to: $0.appendingPathComponent("selection.mov"), seconds: 7) }
         await pause(0.8)
 
-        // Shift-clicking a tab apart from the current one: neither switches, each gets a card.
+        // Command-clicking a tab apart from the current one: it doesn't switch, and gets a card.
         guard let row = sidebar.rows[opened[7].id] else { return check(false, "Time Out's row") }
         let fullWidth = row.frame.width
-        click(opened[7], in: browser, shift: true)
+        click(opened[7], in: browser, holding: .command)
         let start = CACurrentMediaTime()
         var samples: [(t: Double, width: CGFloat, opacity: Float)] = []
         while CACurrentMediaTime()-start < 0.4 {
@@ -93,19 +93,21 @@ import RiseCore
             samples.append((CACurrentMediaTime()-start, row.frame.width, card?.layer?.presentation()?.opacity ?? -1))
             try? await Task.sleep(for: .milliseconds(8))
         }
-        print("Shift-click, ms / row width / card opacity: \(samples.map { "\(Int($0.t*1000))/\(String(format: "%.1f", $0.width))/\(String(format: "%.2f", $0.opacity))" })")
+        print("Command-click, ms / row width / card opacity: \(samples.map { "\(Int($0.t*1000))/\(String(format: "%.1f", $0.width))/\(String(format: "%.2f", $0.opacity))" })")
         let narrowed = fullWidth-2*TabSelectionLayout.indent
-        check(browser.selectedTab === opened[5], "Shift-clicking a tab doesn't switch to it")
-        check(sidebar.shiftSelectedIDs == [opened[5].id, opened[7].id], "It's selected with the current tab")
-        check(sidebar.selectionCards.count == 2, "Apart, each has its own card")
+        check(browser.selectedTab === opened[5], "Command-clicking a tab doesn't switch to it")
+        check(sidebar.selectionIDs == [opened[7].id], "It's selected alone, not with the current tab")
+        check(sidebar.selectionCards.count == 1, "It has a card")
         check(samples.filter { $0.width < fullWidth-0.5 && $0.width > narrowed+0.5 }.count >= 3, "The row narrows into its card over several frames")
         check(samples.contains { $0.opacity > 0.05 && $0.opacity < 0.95 }, "The card fades in")
         let landed = samples.first { abs($0.width-narrowed) < 0.01 }?.t ?? .infinity
         check(landed < 0.3, "And it's all in place quickly (\(Int(landed*1000)) ms)")
         await pause(0.7)
-        click(opened[6], in: browser, shift: true)
+        click(opened[5], in: browser, holding: .shift)
         await pause(0.9)
-        check(sidebar.selectionCards.count == 1 && sidebar.selectionCards.first?.rowIDs.count == 3, "The tab between them joins them in one card")
+        check(browser.selectedTab === opened[5], "Shift-clicking doesn't switch either")
+        check(sidebar.selectionIDs == Set(opened[5...7].map(\.id)) && sidebar.selectionCards.count == 1,
+              "Shift-clicking the current tab selects the run from the one Command-clicked to it, in one card")
 
         // Their menu leads with grouping them, which gathers them under an empty header to name.
         let menu = browser.makeTabMenu(opened[6].id)
@@ -142,9 +144,9 @@ import RiseCore
             browser.select(opened[5].id)
             await pause(0.8)
             let name = theme == .neutral ? "light" : "dark"
-            click(opened[7], in: browser, shift: true); await pause(0.7)
+            click(opened[7], in: browser, holding: .command); await pause(0.7)
             photograph(browser, window, as: "selection-\(name)-1-apart", in: shots)
-            click(opened[6], in: browser, shift: true); await pause(0.7)
+            click(opened[5], in: browser, holding: .shift); await pause(0.7)
             photograph(browser, window, as: "selection-\(name)-2-together", in: shots)
             browser.makeTabMenu(opened[6].id)?.performActionForItem(at: 0); await pause(0.7)
             photograph(browser, window, as: "selection-\(name)-3-naming", in: shots)

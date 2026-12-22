@@ -129,6 +129,8 @@ import RiseCore
     var extensionWarmer: (id: String, page: ChromiumPage, ends: DispatchWorkItem?)?
     var selectedTab: BrowserTab? { tabs.first { $0.id == selectedID } }
     var closedTabs: [SavedTab] = []
+    /// Groups closed whole, their tabs among `closedTabs`, which ⌘⇧T brings back together (`TabGroups.swift`).
+    var closedTabGroups: [ClosedTabGroup] = []
     /// Tabs archived for going unused, which stay until reopened, removed or too old to keep.
     lazy var archivedTabs = ArchivedTabs(storageURL: sessionURL.deletingLastPathComponent().appendingPathComponent("archived-tabs.json"))
     let archivedTabsPopover = NSPopover()
@@ -273,6 +275,8 @@ import RiseCore
     var peekUndo: PeekUndo?
     /// ⌘Z takes back a split just made, for as long as a Peek's (`SplitUndo`).
     var splitUndo: SplitUndo?
+    /// ⌘Z puts a group just let go back together, while the bar offers to (`TabGroups.swift`).
+    var ungroupUndo: UngroupUndo?
     /// The divider can restore its original Peek even after the keyboard undo window expires.
     var splitPeekReturns: [UUID: PeekUndo] = [:]
     /// Waiting for the Peek's snapshot before it grows into the page.
@@ -530,7 +534,7 @@ import RiseCore
             if self.groupIconPicker != nil { swallowingEscape = true; self.closeGroupIconPicker(); return true }
             if self.annotations.activeID != nil && self.annotations.bar.superview != nil { self.annotations.collapse(); return true }
             if self.findBar.isPresented { swallowingEscape = true; self.findBar.handleEscape(); return true }
-            if self.sidebar.hasShiftSelection { swallowingEscape = true; self.sidebar.clearShiftSelection(); return true }
+            if self.sidebar.hasSelection { swallowingEscape = true; self.sidebar.clearSelection(); return true }
             // Escape closes a Peek before its page can keep it, as most pages do, so it never comes back
             // to `escapeAction`; but a page full screen leaves that first, and text being composed ends it.
             guard let peek = self.peekTab, !peek.isInNativeFullscreen, !self.pageFullscreen.isActive(in: peek.page.view),
@@ -608,7 +612,7 @@ import RiseCore
         sidebar.minimalNewTab = minimalNewTab
         sidebar.hidesScrollbar = hidesSidebarScrollbar
         // Choosing a tab, from a search too, shows them all again with it selected.
-        sidebar.onSelect = { [weak self] id in self?.sidebar.endTabSearch(); self?.sidebar.clearShiftSelection(); self?.select(id) }
+        sidebar.onSelect = { [weak self] id in self?.sidebar.endTabSearch(); self?.sidebar.clearSelection(); self?.select(id) }
         sidebar.onTabSearchEnded = { [weak self] in self?.window?.makeFirstResponder(self?.selectedTab?.page.view) }
         sidebar.onClose = { [weak self] id in self?.closeTab(id) }
         sidebar.onTabMenu = { [weak self] id, event in self?.tabMenu(id, event: event) }
@@ -1241,13 +1245,15 @@ import RiseCore
     /// Whether ⌘⇧T switches to the tab it brings back; off unless set in rise://settings.
     var showsReopenedTabs: Bool { preferences.bool(forKey: Self.showsReopenedTabsKey) }
     func setShowsReopenedTabs(_ on: Bool) { preferences.set(on, forKey: Self.showsReopenedTabsKey) }
-    /// ⌘⇧T brings the last closed tab back at the top, behind the current one unless set otherwise.
+    /// ⌘⇧T brings the last closed tab back at the top, behind the current one unless set otherwise;
+    /// or, the last closed with its group, the whole group, where it was (`reopenClosedGroup`).
     @objc func reopenTab() {
         guard let id = closedTabs.last?.id else { return }
         reopenClosedTab(id, shows: showsReopenedTabs)
     }
     /// A tab picked from the recently closed list is shown. With no other tab open, it always is.
     func reopenClosedTab(_ id: UUID, shows: Bool = true) {
+        if let closed = closedTabGroups.last(where: { $0.group.contains(id) }) { reopenClosedGroup(closed.group.id, shows: shows); return }
         guard let index = closedTabs.firstIndex(where: { $0.id == id }) else { return }
         let tab = reopened(closedTabs.remove(at: index)); tabs.insert(tab, at: 0)
         if shows || selectedTab == nil { select(tab.id) } else { update() }

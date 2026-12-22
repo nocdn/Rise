@@ -25,11 +25,12 @@ final class TabGroupTests: XCTestCase {
             context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
         browser.window!.sendEvent(event)
     }
-    /// A click on a tab's row, with Shift held or not.
-    @MainActor private func click(_ tab: BrowserTab, _ browser: BrowserController, shift: Bool = false) {
+    /// A click on a tab's row, with Shift or Command held or neither.
+    @MainActor private func click(_ tab: BrowserTab, _ browser: BrowserController, shift: Bool = false, command: Bool = false) {
         guard let row = browser.sidebar.rows[tab.id] else { return XCTFail("No row") }
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            send(type, NSPoint(x: 60, y: row.bounds.midY), in: row, browser: browser, flags: shift ? .shift : [])
+            send(type, NSPoint(x: 60, y: row.bounds.midY), in: row, browser: browser,
+                 flags: NSEvent.ModifierFlags().union(shift ? .shift : []).union(command ? .command : []))
         }
     }
     /// Lands every row narrowing or widening, as the end of its steps would.
@@ -146,15 +147,17 @@ final class TabGroupTests: XCTestCase {
         XCTAssertNotNil(browser.sidebar.foldedRows[tabs[1].id], "Its tabs fold away under it again")
     }
 
-    @MainActor func testShiftClickingTabsSelectsThemWithoutSwitchingEachRunInACardOfItsGroupsColour() throws {
+    @MainActor func testCommandClickingTabsSelectsThemWithoutSwitchingEachRunInACardOfItsGroupsColour() throws {
         let (browser, tabs) = browser(tabs: 5); defer { clean(browser) }
         browser.select(tabs[1].id)
         let sidebar: SidebarView = browser.sidebar
         let plain = frame(sidebar.rows[tabs[0].id], browser)
-        click(tabs[3], browser, shift: true)
-        XCTAssertTrue(browser.selectedTab === tabs[1], "Shift-clicking doesn't switch tabs")
-        XCTAssertEqual(sidebar.shiftSelectedIDs, [tabs[1].id, tabs[3].id], "The current tab is selected with it")
-        XCTAssertFalse(sidebar.rowReshapes.isEmpty, "Its rows narrow into their cards frame by frame")
+        click(tabs[3], browser, command: true)
+        XCTAssertTrue(browser.selectedTab === tabs[1], "Command-clicking doesn't switch tabs")
+        XCTAssertEqual(sidebar.selectionIDs, [tabs[3].id], "It's selected alone, not with the current tab")
+        XCTAssertFalse(sidebar.rowReshapes.isEmpty, "Its row narrows into its card frame by frame")
+        click(tabs[1], browser, command: true)
+        XCTAssertEqual(sidebar.selectionIDs, [tabs[1].id, tabs[3].id], "The current tab can be Command-clicked in too")
         settle(browser)
         XCTAssertTrue(sidebar.rowReshapes.isEmpty); XCTAssertNil(sidebar.reshapeLink)
         XCTAssertEqual(sidebar.selectionCards.count, 2, "Apart, each has a card")
@@ -170,31 +173,77 @@ final class TabGroupTests: XCTestCase {
         XCTAssertGreaterThan(frame(sidebar.rows[tabs[1].id], browser).minY-frame(sidebar.rows[tabs[0].id], browser).maxY,
                              TabAppearance.spacing+TabSelectionLayout.padding, "The tabs move down to make room for the card")
         // Joined by the tab between them, one card holds all three.
-        click(tabs[2], browser, shift: true); settle(browser)
+        click(tabs[2], browser, command: true); settle(browser)
         XCTAssertEqual(sidebar.selectionCards.count, 1)
         XCTAssertEqual(sidebar.selectionCards.first?.rowIDs, Set([tabs[1], tabs[2], tabs[3]].map(\.id)))
-        // Shift-clicked again, a tab leaves it.
-        click(tabs[3], browser, shift: true); settle(browser)
-        XCTAssertEqual(sidebar.shiftSelectedIDs, [tabs[1].id, tabs[2].id])
+        // Command-clicked again, a tab leaves it.
+        click(tabs[3], browser, command: true); settle(browser)
+        XCTAssertEqual(sidebar.selectionIDs, [tabs[1].id, tabs[2].id])
         XCTAssertEqual(frame(sidebar.rows[tabs[3].id], browser).width, plain.width)
         // Escape lets them all go, leaving the current tab as it was.
         let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                     windowNumber: browser.window!.windowNumber, context: nil, characters: "\u{1b}",
                                                     charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
         browser.window!.sendEvent(escape)
-        XCTAssertTrue(sidebar.shiftSelectedIDs.isEmpty); XCTAssertTrue(browser.selectedTab === tabs[1])
+        XCTAssertTrue(sidebar.selectionIDs.isEmpty); XCTAssertTrue(browser.selectedTab === tabs[1])
         settle(browser)
         XCTAssertEqual(frame(sidebar.rows[tabs[1].id], browser).width, plain.width)
         // A plain click lets them go too, and switches.
-        click(tabs[4], browser, shift: true)
+        click(tabs[4], browser, command: true)
         click(tabs[3], browser)
-        XCTAssertTrue(sidebar.shiftSelectedIDs.isEmpty); XCTAssertTrue(browser.selectedTab === tabs[3])
+        XCTAssertTrue(sidebar.selectionIDs.isEmpty); XCTAssertTrue(browser.selectedTab === tabs[3])
+    }
+    @MainActor func testShiftClickingSelectsTheRunFromTheLastCommandClickedOrTheCurrentTabAsInFinder() throws {
+        let (browser, tabs) = browser(tabs: 7); defer { clean(browser) }
+        browser.select(tabs[1].id)
+        let sidebar: SidebarView = browser.sidebar
+        func selected(_ indices: [Int]) -> Set<UUID> { Set(indices.map { tabs[$0].id }) }
+        click(tabs[4], browser, shift: true)
+        XCTAssertTrue(browser.selectedTab === tabs[1], "Shift-clicking doesn't switch tabs")
+        XCTAssertEqual(sidebar.selectionIDs, selected([1, 2, 3, 4]), "From the current tab to it, both included")
+        settle(browser)
+        XCTAssertEqual(sidebar.selectionCards.count, 1, "Next to each other, they share a card")
+        click(tabs[2], browser, shift: true)
+        XCTAssertEqual(sidebar.selectionIDs, selected([1, 2]), "Another Shift-click redraws the run from the same tab")
+        click(tabs[0], browser, shift: true)
+        XCTAssertEqual(sidebar.selectionIDs, selected([0, 1]), "Upwards too")
+        sidebar.clearSelection()
+        // Command-clicks, then a Shift-click: the run from the last one Command-clicked, with the others.
+        click(tabs[0], browser, command: true); click(tabs[3], browser, command: true)
+        click(tabs[5], browser, shift: true)
+        XCTAssertEqual(sidebar.selectionIDs, selected([0, 3, 4, 5]))
+        click(tabs[6], browser, shift: true)
+        XCTAssertEqual(sidebar.selectionIDs, selected([0, 3, 4, 5, 6]))
+        click(tabs[4], browser, shift: true)
+        XCTAssertEqual(sidebar.selectionIDs, selected([0, 3, 4]), "Drawn back, the run lets go of the rest of it, keeping the first")
+        click(tabs[6], browser, command: true); click(tabs[5], browser, shift: true)
+        XCTAssertEqual(sidebar.selectionIDs, selected([0, 3, 4, 5, 6]), "A Command-click starts the next run")
+        XCTAssertTrue(browser.selectedTab === tabs[1])
+        settle(browser)
+        XCTAssertEqual(sidebar.selectionCards.count, 2)
+        // A run over a folded group passes its hidden tabs by.
+        sidebar.clearSelection()
+        let group = try XCTUnwrap(browser.groupTabs([tabs[2].id, tabs[3].id], title: "Folded", collapsed: true, rename: false))
+        browser.select(tabs[0].id)
+        click(tabs[5], browser, shift: true)
+        XCTAssertEqual(sidebar.selectionIDs, selected([0, 1, 4, 5]))
+        XCTAssertNotNil(browser.tabGroups.first { $0.id == group })
+        // Shift or Command, a quick second click doesn't start renaming the tab.
+        let row = try XCTUnwrap(sidebar.rows[tabs[5].id])
+        for flags in [NSEvent.ModifierFlags.shift, .command] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: row.convert(NSPoint(x: 60, y: row.bounds.midY), to: nil),
+                modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: browser.window!.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 2, pressure: 1))
+            browser.window!.sendEvent(event)
+            send(.leftMouseUp, NSPoint(x: 60, y: row.bounds.midY), in: row, browser: browser, flags: flags)
+            XCTAssertFalse(row.isRenaming)
+        }
     }
     @MainActor func testAddSelectedToGroupLeadsTheirMenuAndGroupsThemUnderAnEmptyHeaderToName() throws {
         let (browser, tabs) = browser(tabs: 5); defer { clean(browser) }
         browser.select(tabs[0].id)
         let sidebar: SidebarView = browser.sidebar
-        click(tabs[2], browser, shift: true); click(tabs[4], browser, shift: true); settle(browser)
+        click(tabs[2], browser, command: true); click(tabs[4], browser, command: true); click(tabs[0], browser, command: true); settle(browser)
         let color = sidebar.selectionColor
         let firstCard = try XCTUnwrap(sidebar.selectionCards.first { $0.rowIDs.contains(tabs[0].id) })
         XCTAssertEqual(browser.makeTabMenu(tabs[1].id)?.items.first?.title, "Copy Link", "Not selected, its menu is as it was")
@@ -206,7 +255,7 @@ final class TabGroupTests: XCTestCase {
         XCTAssertEqual(group.tabIDs, [tabs[0], tabs[2], tabs[4]].map(\.id)); XCTAssertEqual(group.title, ""); XCTAssertEqual(group.color, color)
         XCTAssertEqual(browser.tabs.map(\.id), [tabs[0], tabs[2], tabs[4], tabs[1], tabs[3]].map(\.id), "They come together where the first was")
         XCTAssertTrue(browser.selectedTab === tabs[0])
-        XCTAssertTrue(sidebar.shiftSelectedIDs.isEmpty); XCTAssertTrue(sidebar.selectionCards.isEmpty)
+        XCTAssertTrue(sidebar.selectionIDs.isEmpty); XCTAssertTrue(sidebar.selectionCards.isEmpty)
         XCTAssertTrue(sidebar.groupBackgrounds[group.id] === firstCard, "The selection's card becomes the group's")
         let header = try XCTUnwrap(sidebar.groupHeaders[group.id])
         XCTAssertTrue(header.isRenaming, "Its header is ready to type its name")
@@ -220,7 +269,7 @@ final class TabGroupTests: XCTestCase {
         let (browser, tabs) = browser(tabs: 4); defer { clean(browser) }
         let id = try XCTUnwrap(browser.groupTabs([tabs[1].id, tabs[2].id, tabs[3].id], rename: false))
         browser.select(tabs[0].id)
-        click(tabs[2], browser, shift: true); settle(browser)
+        click(tabs[2], browser, command: true); settle(browser)
         let sidebar: SidebarView = browser.sidebar
         let group = frame(sidebar.groupBackgrounds[id], browser)
         let nested = try XCTUnwrap(sidebar.selectionCards.first { $0.rowIDs == [tabs[2].id] }).frame
@@ -278,7 +327,7 @@ final class TabGroupTests: XCTestCase {
         XCTAssertEqual(card.layer?.backgroundColor, TabGroupColor.fill(color, theme).cgColor, "In the same colour")
         XCTAssertEqual(card.layer?.borderColor, TabGroupColor.edge(color, theme).cgColor)
         for hovered in [true, false] { header.setHovered(hovered); XCTAssertEqual(card.alphaValue, 1, "Under the pointer or not") }
-        click(tabs[0], browser, shift: true); settle(browser)
+        click(tabs[0], browser, command: true); settle(browser)
         XCTAssertEqual(browser.sidebar.selectionCards.first?.radius, TabAppearance.radius)
         XCTAssertEqual(browser.sidebar.rows[tabs[0].id]?.layer?.cornerRadius, TabAppearance.radius-TabSelectionLayout.indent,
                        "A selection's tabs follow its card too")
@@ -767,5 +816,76 @@ final class TabGroupTests: XCTestCase {
         // Its group gone, they go.
         browser.ungroup(id)
         XCTAssertNil(browser.groupIconPicker)
+    }
+
+    @MainActor func testAGroupsMenuEndsWithReloadTabsAboveUngroupAndClose() throws {
+        let (browser, tabs) = browser(tabs: 3); defer { clean(browser) }
+        let id = try XCTUnwrap(browser.groupTabs([tabs[0].id, tabs[1].id], title: "Work", rename: false))
+        let menu = try XCTUnwrap(browser.makeGroupMenu(id))
+        XCTAssertEqual(menu.items.suffix(4).map { $0.isSeparatorItem ? "-" : $0.title }, ["-", "Reload Tabs", "Ungroup Tabs", "Close Group"])
+    }
+    @MainActor func testReopeningAfterClosingAGroupBringsTheWholeGroupBackAsItWasWhereItWas() throws {
+        let (browser, tabs) = browser(tabs: 5); defer { clean(browser) }
+        let id = try XCTUnwrap(browser.groupTabs([tabs[1].id, tabs[2].id, tabs[3].id], title: "Trip", color: 3, rename: false))
+        browser.setGroupIcon(id, "plane"); browser.toggleGroup(id)
+        browser.select(tabs[2].id)
+        let order = browser.tabs.map(\.id), group = try XCTUnwrap(browser.tabGroups.first)
+        browser.closeGroup(id)
+        XCTAssertEqual(browser.tabs.map(\.id), [tabs[0].id, tabs[4].id])
+        XCTAssertTrue(browser.tabGroups.isEmpty)
+        XCTAssertFalse(group.contains(try XCTUnwrap(browser.selectedID)), "The tab shown next is one outside it")
+        XCTAssertEqual(browser.recentlyClosedItems().map(\.title), ["Trip (3 Tabs)"], "Recently Closed lists it as one")
+        browser.reopenTab()
+        XCTAssertEqual(browser.tabs.map(\.id), order, "Its tabs come back where they were")
+        XCTAssertEqual(browser.tabGroups, [group], "In the group, with its title, colour, icon and folding")
+        XCTAssertTrue(browser.closedTabs.isEmpty); XCTAssertTrue(browser.closedTabGroups.isEmpty)
+        // A tab closed since comes back first, then the group.
+        browser.closeGroup(id); browser.closeTab(tabs[0].id)
+        XCTAssertEqual(browser.recentlyClosedItems().count, 2)
+        browser.reopenTab()
+        XCTAssertEqual(Set(browser.tabs.map(\.id)), [tabs[0].id, tabs[4].id]); XCTAssertTrue(browser.tabGroups.isEmpty)
+        browser.reopenTab()
+        XCTAssertEqual(browser.tabGroups.first?.tabIDs, group.tabIDs)
+        // Picked from Recently Closed, it comes back whole, and is shown.
+        browser.closeGroup(id)
+        let menu = NSMenu(); browser.recentlyClosedItems().forEach(menu.addItem)
+        menu.performActionForItem(at: 0)
+        XCTAssertEqual(browser.tabGroups.first?.tabIDs, group.tabIDs)
+        XCTAssertEqual(browser.selectedID, tabs[1].id)
+    }
+    @MainActor func testUngroupingSaysSoInTheBarAndCommandZOrUndoPutsTheGroupBackForAWhile() throws {
+        let (browser, tabs) = browser(tabs: 4); defer { clean(browser) }
+        let id = try XCTUnwrap(browser.groupTabs([tabs[1].id, tabs[2].id], title: "Work", color: 2, rename: false))
+        browser.setGroupIcon(id, "briefcase")
+        let group = try XCTUnwrap(browser.tabGroups.first)
+        browser.window?.makeFirstResponder(nil)
+        let undoKey = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+            windowNumber: browser.window!.windowNumber, context: nil, characters: "z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6))
+        browser.ungroup(id)
+        XCTAssertTrue(browser.tabGroups.isEmpty)
+        XCTAssertEqual(browser.tabs.map(\.id), tabs.map(\.id), "Its tabs stay where they are")
+        XCTAssertEqual(browser.selectedBar.notice?.text, "Ungrouped 2 Tabs")
+        XCTAssertEqual(browser.selectedBar.notice?.actionLabel?.stringValue, "Undo")
+        XCTAssertTrue(browser.window!.performKeyEquivalent(with: undoKey))
+        XCTAssertEqual(browser.tabGroups, [group], "⌘Z puts it back as it was")
+        XCTAssertNil(browser.selectedBar.notice, "And the bar stops offering to")
+        // The bar's Undo does the same.
+        browser.ungroup(id)
+        XCTAssertEqual(browser.selectedBar.notice?.actionLabel?.accessibilityPerformPress(), true)
+        XCTAssertEqual(browser.tabGroups, [group])
+        // Once its time is up, ⌘Z has nothing of it to undo.
+        browser.ungroup(id)
+        browser.ungroupUndo?.expiry.perform()
+        XCTAssertFalse(browser.handleUngroupUndoKey(undoKey))
+        XCTAssertTrue(browser.tabGroups.isEmpty)
+        // A tab moved since is what ⌘Z takes back.
+        let groupID = try XCTUnwrap(browser.groupTabs([tabs[1].id, tabs[2].id], rename: false))
+        browser.ungroup(groupID)
+        browser.select(tabs[3].id); browser.moveCurrentTabToTop()
+        XCTAssertNil(browser.ungroupUndo)
+        // One tab: "Tab".
+        let single = try XCTUnwrap(browser.groupTabs([tabs[0].id], rename: false))
+        browser.ungroup(single)
+        XCTAssertEqual(browser.selectedBar.notice?.text, "Ungrouped 1 Tab")
     }
 }

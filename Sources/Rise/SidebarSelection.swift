@@ -1,7 +1,7 @@
 import AppKit
 import RiseCore
 
-/// Shift-selected tabs' card: room round them as a group's card has, with no header yet.
+/// Selected tabs' card: room round them as a group's card has, with no header yet.
 @MainActor enum TabSelectionLayout {
     /// Room in the card over its first tab and under its last, as under a group's last.
     static let padding = TabGroupLayout.bottomPadding
@@ -19,9 +19,9 @@ struct RowReshape {
     let pace: TabListMotion.Pace
 }
 
-/// Shift-clicking tabs selects them, without switching to them, to group them at once: each run of
-/// them in the list sits in a card as a group's does, set in from its edges as a group's tabs are.
-/// "Add Selected to Group", in their menu, groups them under a header to name.
+/// Command- and Shift-clicking tabs selects them, without switching to them, to group them at once:
+/// each run of them in the list sits in a card as a group's does, set in from its edges as a group's
+/// tabs are. "Add Selected to Group", in their menu, groups them under a header to name.
 @MainActor extension SidebarView {
     /// A tab's row's id in the list: a split's, for either of its tabs.
     func listID(for tabID: UUID) -> UUID? {
@@ -30,47 +30,55 @@ struct RowReshape {
               orderedIDs.contains(pair.left.tabID) else { return nil }
         return pair.left.tabID
     }
-    /// Shift-clicking a tab selects it along with the current tab, or, selected, lets it go; it
-    /// doesn't switch to it. Searching tabs, it's a click.
-    func toggleShiftSelection(_ tabID: UUID) {
+    /// Command-clicking a tab selects it alone, or, selected, lets it go. Shift-clicking one selects
+    /// every tab from the one last Command-clicked, or else the current tab, to it, as in Finder:
+    /// another Shift-click redraws that run from the same tab, keeping those selected apart from it.
+    /// Neither switches to the tab. Searching tabs, either is a click.
+    func choose(_ tabID: UUID, range: Bool) {
         guard !isSearchingTabs, drag == nil, let id = listID(for: tabID) else { onSelect?(tabID); return }
-        if shiftSelectedIDs.isEmpty {
-            shiftSelectedIDs = [id]
-            if let current = selectedTabID.flatMap(listID(for:)) { shiftSelectedIDs.insert(current) }
-        } else if shiftSelectedIDs.remove(id) == nil {
-            shiftSelectedIDs.insert(id)
+        if selectionIDs.isEmpty { selectionAnchor = nil; selectionBase = [] }
+        // Tabs' rows, as shown: not a folded group's header.
+        let list = orderedIDs.filter { rows[$0] != nil }
+        let start = selectionAnchor ?? (selectionIDs.isEmpty ? selectedTabID.flatMap(listID(for:)) : nil)
+        if range, let start, let from = list.firstIndex(of: start), let to = list.firstIndex(of: id) {
+            selectionAnchor = start
+            selectionIDs = selectionBase.union(list[min(from, to)...max(from, to)])
+        } else {
+            if !range, selectionIDs.contains(id) { selectionIDs.remove(id) } else { selectionIDs.insert(id) }
+            selectionAnchor = id; selectionBase = selectionIDs
         }
         relayout(animated: true)
     }
-    var hasShiftSelection: Bool { !shiftSelectedIDs.isEmpty }
-    func isShiftSelected(_ tabID: UUID) -> Bool { listID(for: tabID).map(shiftSelectedIDs.contains) ?? false }
+    var hasSelection: Bool { !selectionIDs.isEmpty }
+    func isInSelection(_ tabID: UUID) -> Bool { listID(for: tabID).map(selectionIDs.contains) ?? false }
     /// The selected tabs in the list's order, a split's two together.
-    var shiftSelectedTabIDs: [UUID] {
-        orderedIDs.filter(shiftSelectedIDs.contains).flatMap { id in
+    var selectionTabIDs: [UUID] {
+        orderedIDs.filter(selectionIDs.contains).flatMap { id in
             splitRows.values.first { $0.left.tabID == id }.map { [$0.left.tabID, $0.right.tabID] } ?? [id]
         }
     }
     /// The colour the selected tabs' group will take.
     var selectionColor: Int { TabGroupColor.next(after: tabGroups) }
-    func clearShiftSelection() {
-        guard !shiftSelectedIDs.isEmpty else { return }
-        shiftSelectedIDs = []
+    func clearSelection() {
+        guard !selectionIDs.isEmpty else { return }
+        selectionIDs = []
         relayout(animated: true)
     }
     /// Only rows in the list stay selected; searching, none do.
-    func pruneShiftSelection() {
-        if isSearchingTabs { shiftSelectedIDs = [] } else if !shiftSelectedIDs.isEmpty { shiftSelectedIDs.formIntersection(orderedIDs) }
+    func pruneSelection() {
+        if isSearchingTabs { selectionIDs = [] } else if !selectionIDs.isEmpty { selectionIDs.formIntersection(orderedIDs) }
+        selectionBase.formIntersection(selectionIDs)
     }
     /// The selected tabs became a group: the card round the first of them becomes the group's,
     /// growing to take its header as they come together in it; any other fades as its tabs leave it.
     func handSelection(to groupID: UUID) {
-        if groupBackgrounds[groupID] == nil, let first = orderedIDs.first(where: shiftSelectedIDs.contains),
+        if groupBackgrounds[groupID] == nil, let first = orderedIDs.first(where: selectionIDs.contains),
            let card = selectionCards.first(where: { $0.rowIDs.contains(first) }) {
             selectionCards.removeAll { $0 === card }
             card.groupID = groupID; card.rowIDs = []
             groupBackgrounds[groupID] = card
         }
-        shiftSelectedIDs = []
+        selectionIDs = []
     }
 
     /// A card round each run of selected rows, as a group's. A card stays

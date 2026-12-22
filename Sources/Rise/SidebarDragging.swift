@@ -12,7 +12,7 @@ import AppKit
         guard drag == nil, !isSearchingTabs, let row = displayedRow(for: id), let canonical = canonicalID(for: row) else { return }
         finishReturningTab()
         // A drag moves the one tab: the selection goes, and the row stops narrowing or widening where it is.
-        shiftSelectedIDs = []
+        selectionIDs = []
         rowReshapes[ObjectIdentifier(row)] = nil
         // Continue from a row's visible position if it was still settling.
         if let layer = row.layer, let position = layer.presentation()?.position {

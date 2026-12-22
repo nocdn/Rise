@@ -330,12 +330,12 @@ import RiseCore
     }
 }
 
-/// A group's card, behind its header and tabs; or, with no group yet, Shift-selected tabs' card,
+/// A group's card, behind its header and tabs; or, with no group yet, selected tabs' card,
 /// which becomes their group's when they're grouped. It's drawn under every row, those fading
 /// in or out of a group as it opens or folds included.
 @MainActor final class TabGroupBackground: FlippedView {
     var groupID: UUID
-    /// The Shift-selected rows a selection's card is round.
+    /// The selected rows a selection's card is round.
     var rowIDs = Set<UUID>()
     init(groupID: UUID) {
         self.groupID = groupID

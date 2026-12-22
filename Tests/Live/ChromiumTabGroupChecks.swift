@@ -1,6 +1,7 @@
 // Tab groups in a real Rise window: three groups, one folded. Folding closes a group's card over its
 // rows where they are and opening uncovers them, dragging a header moves its whole group, the chevron springs round as the iPhone's history chevron does, and
 // clicks on a header as quick as you like each fold or open it, everything turning round smoothly.
+// Reload Tabs reloads a group's pages alone, and Close Group's tabs come back together with ⌘⇧T.
 // Where RISE_GROUP_SHOTS names a folder, the sidebar is photographed, Light and Dark, plain and
 // with the headers hovered, folding and opening moment by moment, and a group held in a drag; and, on
 // the real screen (RISE_ONSCREEN=1), the quick clicks are recorded (quick-clicks.mov).
@@ -330,6 +331,39 @@ import RiseCore
                     try? await Task.sleep(for: .milliseconds(300))
                 }
             }
+        }
+
+        // Reload Tabs, from a group's menu, reloads each of its pages, and no other.
+        if let work, let menu = browser.makeGroupMenu(work), let index = menu.items.firstIndex(where: { $0.title == "Reload Tabs" }) {
+            let members = Array(opened[2...4]), other = opened[0]
+            func marked(_ tab: BrowserTab) async -> Bool {
+                (try? await tab.page.evaluate("return window.riseReloadMarker === 1", arguments: [:], in: nil, world: .page)) as? Bool == true
+            }
+            for tab in members+[other] { _ = try? await tab.page.evaluate("window.riseReloadMarker = 1; return 1", arguments: [:], in: nil, world: .page) }
+            var wereMarked = true
+            for tab in members+[other] where await !marked(tab) { wereMarked = false }
+            check(wereMarked, "Each page is marked before")
+            menu.performActionForItem(at: index)
+            var reloaded = false
+            let deadline = Date().addingTimeInterval(30)
+            while !reloaded, Date() < deadline {
+                try? await Task.sleep(for: .milliseconds(300))
+                reloaded = members.allSatisfy { !$0.page.isLoading && $0.page.url != nil }
+                for tab in members where await marked(tab) { reloaded = false }
+            }
+            check(reloaded, "Reload Tabs reloads each of the group's pages")
+            check(await marked(other), "And no other")
+        } else { check(false, "A group's menu has Reload Tabs") }
+        // Close Group closes its tabs, and ⌘⇧T brings them all back, in the group, where they were.
+        if let trip, let group = browser.tabGroups.first(where: { $0.id == trip }) {
+            let order = browser.tabs.map(\.id), titles = opened[5...7].map(\.title)
+            browser.closeGroup(trip)
+            check(!browser.tabs.contains { group.contains($0.id) } && !browser.tabGroups.contains { $0.id == trip }, "Close Group closes its tabs")
+            browser.reopenTab()
+            let back = browser.tabs.filter { group.contains($0.id) }
+            check(browser.tabs.map(\.id) == order && browser.tabGroups.first { $0.id == trip } == group, "⌘⇧T brings the whole group back where it was")
+            check(back.map(\.title) == titles, "Its tabs as they were (\(back.map { $0.title.prefix(24) }))")
+            try? await Task.sleep(for: .milliseconds(500))
         }
 
         guard let shots, let window = browser.window else { return }

@@ -101,9 +101,13 @@ import RiseCore
     var onRenameGroup: ((UUID, String) -> Void)?
     /// The pointer onto a group's header or off it, for its card of tabs while it's folded.
     var onGroupHover: ((UUID, Bool) -> Void)?
-    /// Tabs Shift-clicked to group together (`SidebarSelection.swift`): their rows' ids in the list,
-    /// and the card behind each run of them.
-    var shiftSelectedIDs = Set<UUID>()
+    /// Tabs Command- or Shift-clicked to group together (`SidebarSelection.swift`): their rows' ids
+    /// in the list, and the card behind each run of them.
+    var selectionIDs = Set<UUID>()
+    /// Where a Shift-click's run starts: the tab last Command- or Shift-clicked alone, or the current
+    /// tab; and what was chosen apart from the run, which another Shift-click from there redraws.
+    var selectionAnchor: UUID?
+    var selectionBase = Set<UUID>()
     var selectionCards: [TabGroupBackground] = []
     /// Rows narrowing into a card or widening out of one, stepped each frame; and the list's width
     /// when it was last laid out, as only a steady width steps them.
@@ -222,7 +226,7 @@ import RiseCore
                 let id = tab.id
                 row = TabRow(tab: tab) { [weak self] in self?.onClose?(id) }
                 row.onSelect = { [weak self] in self?.onSelect?(id) }
-                row.onShiftSelect = { [weak self] in self?.toggleShiftSelection(id) }
+                row.onChoose = { [weak self] range in self?.choose(id, range: range) }
                 row.onMenu = { [weak self] event in self?.onTabMenu?(id, event) }
                 row.onRename = { [weak self] title in self?.onRename?(id, title) }
                 row.onDragStart = { [weak self] event in self?.beginTabDrag(id, event: event) }

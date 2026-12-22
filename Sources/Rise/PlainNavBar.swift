@@ -904,14 +904,16 @@ import RiseCore
     static let bookmarkImage = TablerIcon.image(TablerIcon.bookmark, size: 14, description: nil)
     static let commandImage = symbol("command")
     static let unpinImage = symbol("pin.slash"), resetImage = symbol("arrow.counterclockwise")
+    /// A point smaller, its badge kept within the 12 pt the others' ink is across.
+    static let ungroupImage = symbol("folder.badge.minus", size: 10)
     static let warningImage = TablerIcon.image(TablerIcon.alertTriangle, size: 14, description: nil)
     static let photoImage = symbol("photo"), documentImage = symbol("doc.richtext")
     static let calendarImage = symbol("calendar.badge.checkmark"), reminderImage = symbol("checklist.checked")
     /// macOS's small spinner in the glyph's place, in the bar's ink, for something under way.
     static let spinnerImage = NSImage(size: NSSize(width: 16, height: 16))
-    private static func symbol(_ name: String) -> NSImage {
+    private static func symbol(_ name: String, size: CGFloat = 11) -> NSImage {
         NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)) ?? linkImage
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size, weight: .medium)) ?? linkImage
     }
     /// Where the glyph's ink starts in its 16 pt frame.
     static let inkStart: CGFloat = 3

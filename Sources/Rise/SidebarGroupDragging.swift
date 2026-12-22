@@ -78,7 +78,7 @@ import RiseCore
         finishReturningTab()
         onTabPress?()
         guard let header = groupHeaders[id], let card = groupBackgrounds[id], header.superview === rowsHost else { return }
-        shiftSelectedIDs = []
+        selectionIDs = []
         // Picked up while it folds or opens, it's as it will be.
         finishFolding(); finishRowReshapes()
         let block = TabGroupBlock(header: header, card: card, fill: (appliedTheme ?? .neutral).background)

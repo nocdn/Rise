@@ -195,6 +195,8 @@ import RiseCore
     /// closed ones are skipped.
     func registerTabOrderUndo(_ order: [UUID], name: String) {
         guard order != tabs.map(\.id), let undoManager = window?.undoManager else { return }
+        // Moved since a group was let go, the move is what ⌘Z takes back now.
+        discardUngroupUndo()
         let ownGroup = undoManager.groupingLevel == 0
         if ownGroup { undoManager.beginUndoGrouping() }
         undoManager.registerUndo(withTarget: self) { browser in

@@ -216,10 +216,6 @@ import AppKit
             let empty = NSMenuItem(title: "No Recently Closed Tabs", action: nil, keyEquivalent: "")
             empty.isEnabled = false; menu.addItem(empty); return
         }
-        for saved in browser.closedTabs.suffix(15).reversed() {
-            let entry = browser.menuItem(saved.title) { [weak browser] in browser?.reopenClosedTab(saved.id) }
-            entry.toolTip = saved.url
-            menu.addItem(entry)
-        }
+        for entry in browser.recentlyClosedItems() { menu.addItem(entry) }
     }
 }

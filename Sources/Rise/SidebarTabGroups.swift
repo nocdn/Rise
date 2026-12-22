@@ -6,7 +6,7 @@ import RiseCore
 struct SidebarListPlan {
     /// `folded`: its header is a row in the list.
     struct Group { var header: NSRect; var background: NSRect; var folded: Bool }
-    /// A run of Shift-selected rows together in the list, and its card.
+    /// A run of selected rows together in the list, and its card.
     struct Selection { var ids: [UUID]; var frame: NSRect }
     var rows: [NSRect] = []
     var groups: [UUID: Group] = [:]
@@ -75,7 +75,7 @@ struct SidebarListPlan {
             if animated, entry.row.frame.width > 0, orderedIDs.contains(id) { turningRows.insert(id) } else { settleFoldedRow(id, entry.row) }
         }
         for id in turningRows { if let group = rowGroups[id] { passingRows[group] = foldedKept[group] ?? wasKept[group] } }
-        pruneShiftSelection()
+        pruneSelection()
     }
     private func makeGroupHeader(_ group: TabGroup) -> TabGroupHeader {
         let id = group.id
@@ -105,7 +105,7 @@ struct SidebarListPlan {
     }
 
     /// Each row's frame, and each group's: its header, then its rows set in from the card's edges,
-    /// with room round the card apart from the tabs beside it. Shift-selected rows sit in a card of
+    /// with room round the card apart from the tabs beside it. Selected rows sit in a card of
     /// their own the same way, with no header, inside their group's when they're in one.
     func planList(width w: CGFloat) -> SidebarListPlan {
         let inset = TabAppearance.inset, spacing = TabAppearance.spacing
@@ -164,7 +164,7 @@ struct SidebarListPlan {
             }
             let id = orderedIDs[index]
             let groupID = isSearchingTabs ? nil : rowGroups[id]
-            let chosen = !isSearchingTabs && shiftSelectedIDs.contains(id)
+            let chosen = !isSearchingTabs && selectionIDs.contains(id)
             if groupID != open?.id {
                 close()
                 if let groupID { begin(groupID, folded: false, holdsRows: true) }
