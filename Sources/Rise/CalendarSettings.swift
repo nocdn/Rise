@@ -74,6 +74,13 @@ struct CalendarCountdownHiding: Equatable {
                                       onAnswer: { [weak self] in self?.calendarAgenda.respond($0, to: event) },
                                       onHide: { [weak self] in self?.setCountdownHiding($0, for: event) })
     }
+    static let everyAllDayKey = "Rise.CalendarShowsEveryAllDay"
+    /// Whether the calendar cards, a tab's and someone else's, show every all-day event of a day from
+    /// the start, rather than the first and how many more there are.
+    func keepEveryAllDay(on card: CalendarTooltip) {
+        card.alwaysShowsAllDay = preferences.bool(forKey: Self.everyAllDayKey)
+        card.onAlwaysShowsAllDay = { [weak self] in self?.preferences.set($0, forKey: Self.everyAllDayKey) }
+    }
     static let calendarBadgeKey = "Rise.CalendarUpcomingBadge"
     /// Whether a Calendar tab shows when its next event starts, such as "in 17m", after its title.
     var showsCalendarBadge: Bool { preferences.object(forKey: Self.calendarBadgeKey) as? Bool ?? true }

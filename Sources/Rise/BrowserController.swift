@@ -395,6 +395,7 @@ import RiseCore
     var tabsAskedToSleep: Set<UUID> = []
     var pendingMiddleTabID: UUID?
 
+    static var everydaySession: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Rise/session.json") }
     init(sessionURL: URL? = nil, restore: Bool = true, preferences: UserDefaults = .standard, searchSuggestions: GoogleSearchSuggestions? = nil,
          isPrivate: Bool = false) {
         // A private window keeps what Rise keeps for it in a folder of its own, gone when it closes,
@@ -413,7 +414,7 @@ import RiseCore
         openTabLinks = OpenTabLinks(preferences: preferences)
         pageFullscreen = PageFullscreen(preferences: preferences)
         youTubeAutoplay = YouTubeAutoplay(preferences: preferences)
-        let sessionURL = requestedSession ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Rise/session.json")
+        let sessionURL = requestedSession ?? Self.everydaySession
         self.sessionURL = sessionURL
         historyPreload = BrowsingHistory.Preload(storageURL: sessionURL.deletingLastPathComponent().appendingPathComponent("history.json"))
         paletteCommandUsage = PaletteCommandUsage(storageURL: sessionURL.deletingLastPathComponent().appendingPathComponent("command-usage.json"))

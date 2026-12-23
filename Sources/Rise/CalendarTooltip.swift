@@ -81,6 +81,42 @@ final class CalendarEventChip: NSButton {
     @objc private func open() { onOpen?() }
 }
 
+/// "3 more all-day events", under the one that shows: a click shows them all.
+final class CalendarMoreButton: NSButton {
+    private let name = NSTextField(labelWithString: "")
+    var onOpen: (() -> Void)?
+    /// A right click's menu.
+    var onMenu: (() -> NSMenu?)?
+    var isHovered = false { didSet { if isHovered != oldValue { applyTheme(theme) } } }
+    private var theme = RiseTheme.neutral
+    /// How many more there are; none, and it isn't there.
+    var count = 0 {
+        didSet {
+            name.stringValue = "\(count) more all-day event\(count == 1 ? "" : "s")"; isHidden = count == 0
+            setAccessibilityLabel("Show \(name.stringValue)")
+        }
+    }
+    var text: String { count == 0 ? "" : name.stringValue }
+    override var isFlipped: Bool { true }
+    init() {
+        super.init(frame: .zero)
+        title = ""; isBordered = false; target = self; action = #selector(open); isHidden = true
+        name.font = .systemFont(ofSize: 11, weight: .medium); addSubview(name)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func applyTheme(_ theme: RiseTheme) { self.theme = theme; name.textColor = isHovered ? theme.text : theme.muted; needsDisplay = true }
+    override func menu(for event: NSEvent) -> NSMenu? { onMenu?() }
+    override func layout() { super.layout(); name.frame = NSRect(x: 6, y: 3, width: max(0, bounds.width-12), height: 16) }
+    override func draw(_ dirtyRect: NSRect) {
+        guard isHovered, let context = NSGraphicsContext.current?.cgContext else { return }
+        context.addPath(PageOutline.path(in: bounds, radius: Corner.small(5), continuous: true))
+        context.setFillColor(theme.text.withAlphaComponent(theme.isDark ? 0.1 : 0.06).cgColor); context.fillPath()
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { !isHidden && bounds.contains(convert(point, from: superview)) ? self : nil }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    @objc private func open() { onOpen?() }
+}
+
 /// The selected day, hour by hour from midnight: lines, hour labels and the time now.
 final class CalendarTimeline: FlippedView {
     static let hourHeight: CGFloat = 42, labelWidth: CGFloat = 54, trailing: CGFloat = 6
@@ -139,7 +175,10 @@ final class CalendarTimeline: FlippedView {
     let scroll = CardScrollView()
     let timeline = CalendarTimeline(frame: .zero)
     private let panel = CardPanel(darkShadow: 0.12)
-    private let clip = FlippedView(), allDay = FlippedView(), divider = Surface()
+    private let clip = FlippedView(), divider = Surface()
+    /// The all-day events, over the timeline. They scroll where there are too many for the page.
+    let allDay = CardScrollView()
+    private let allDayList = FlippedView()
     private let dayClip = FlippedView(), dayBody = Surface()
     private let navigation = Surface()
     let dayLabel = NSTextField(labelWithString: "")
@@ -153,7 +192,18 @@ final class CalendarTimeline: FlippedView {
     private weak var agenda: CalendarAgenda?
     private(set) var chips: [CalendarEventChip] = []
     private(set) var allDayChips: [CalendarEventChip] = []
-    private let moreAllDay = NSTextField(labelWithString: "")
+    let moreAllDay = CalendarMoreButton()
+    /// Whether every all-day event shows: always, as its menu has it, or since a click on "3 more
+    /// all-day events" until the card goes. Otherwise, more than two are one and that line.
+    var alwaysShowsAllDay = false
+    /// It's been picked in the menu, to be kept.
+    var onAlwaysShowsAllDay: ((Bool) -> Void)?
+    private(set) var expandsAllDay = false
+    var showsEveryAllDay: Bool { alwaysShowsAllDay || expandsAllDay }
+    /// As the chips were last made.
+    private var builtEveryAllDay = false
+    /// The room the all-day events have, which grows with the card as they open out.
+    private var allDaySpace = MotionSpring(0), growsAllDay = false
     let message = NSTextField(labelWithString: "")
     let shimmer = InputShimmer()
     private let retry = NSButton(title: "Try Again", target: nil, action: nil)
@@ -195,7 +245,11 @@ final class CalendarTimeline: FlippedView {
         shimmer.configureForSmartRename(field: message)
         retry.isBordered = false; retry.font = .systemFont(ofSize: 12, weight: .medium)
         retry.target = self; retry.action = #selector(retryLoading)
-        moreAllDay.font = .systemFont(ofSize: 11, weight: .medium)
+        allDay.useCardScroller(); allDay.documentView = allDayList; allDay.contentView.postsBoundsChangedNotifications = true
+        allDay.interceptScroll = { [weak self] in self?.handleDayScroll($0) ?? false }
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: allDay.contentView)
+        moreAllDay.onOpen = { [weak self] in self?.showEveryAllDay() }
+        moreAllDay.onMenu = { [weak self] in self?.cardMenu(overAllDay: true) }
         dayLabel.font = .systemFont(ofSize: 12, weight: .medium)
         dayLabel.lineBreakMode = .byTruncatingTail
         todayButton.title = "Today"; todayButton.imagePosition = .imageLeading; todayButton.imageHugsTitle = true
@@ -207,10 +261,11 @@ final class CalendarTimeline: FlippedView {
         dayBody.addSubview(message); dayBody.addSubview(retry)
         dayClip.addSubview(dayBody); clip.addSubview(dayClip)
         clip.addSubview(navigation)
-        allDay.addSubview(moreAllDay)
+        allDayList.addSubview(moreAllDay)
         panel.addSubview(clip); addSubview(panel)
         height.configure(response: FindMotion.swapResponse, bounce: 0)
         top.configure(response: FindMotion.swapResponse, bounce: 0)
+        allDaySpace.configure(response: FindMotion.swapResponse, bounce: 0)
         ChromeSlideMotion.configure(&daySlide, showing: true)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -274,18 +329,56 @@ final class CalendarTimeline: FlippedView {
     /// it, and only on a card whose events open.
     func updateHover() {
         let inside = !isHidden && window.map { bounds.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } == true
-        let hit = inside && onOpen != nil ? window.flatMap { window in hitTest(superview?.convert(window.mouseLocationOutsideOfEventStream, from: nil) ?? .zero) } : nil
-        for chip in chips + allDayChips { chip.isHovered = menuEvent.map { chip.event.id == $0 } ?? (chip === hit) }
+        let hit = inside ? window.flatMap { window in hitTest(superview?.convert(window.mouseLocationOutsideOfEventStream, from: nil) ?? .zero) } : nil
+        for chip in chips + allDayChips { chip.isHovered = menuEvent.map { chip.event.id == $0 } ?? (onOpen != nil && chip === hit) }
+        moreAllDay.isHovered = !menuOpen && hit === moreAllDay
     }
     /// Right-clicking the card anywhere but on an event: Refresh reads the day shown again, so
     /// it's up to date now rather than at its next read.
     override func menu(for event: NSEvent) -> NSMenu? {
+        cardMenu(overAllDay: !allDay.isHidden && allDay.bounds.contains(allDay.convert(event.locationInWindow, from: nil)))
+    }
+    private func cardMenu(overAllDay: Bool) -> NSMenu? {
         guard key != nil, agenda != nil else { return nil }
         let menu = NSMenu(); menu.autoenablesItems = false
         let refresh = NSMenuItem(title: "Refresh", action: #selector(refreshDay), keyEquivalent: "")
         refresh.target = self; menu.addItem(refresh)
+        if overAllDay { addAllDayItem(to: menu) }
         menu.delegate = self
         return menu
+    }
+    /// On the all-day events' menus, and on that of the line saying there are more.
+    private func addAllDayItem(to menu: NSMenu) {
+        let item = NSMenuItem(title: "Always show all all-day events", action: #selector(toggleAlwaysShowsAllDay), keyEquivalent: "")
+        item.target = self; item.state = alwaysShowsAllDay ? .on : .off
+        menu.addItem(.separator()); menu.addItem(item)
+    }
+    /// Every all-day event, on this day and any other looked at, until the card goes.
+    func showEveryAllDay() {
+        guard !showsEveryAllDay else { return }
+        expandsAllDay = true; resizeAllDay()
+    }
+    @objc func toggleAlwaysShowsAllDay() {
+        alwaysShowsAllDay.toggle()
+        // Turned off, they fold back to one there and then.
+        if !alwaysShowsAllDay { expandsAllDay = false }
+        onAlwaysShowsAllDay?(alwaysShowsAllDay)
+        resizeAllDay()
+    }
+    /// The card grows down as the events open out, those that weren't there fading in, or back up.
+    private func resizeAllDay() {
+        guard key != nil else { return }
+        let known = Set(allDayChips.map(\.event.id))
+        growsAllDay = true
+        rebuild(); layoutCard()
+        growsAllDay = false
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            for chip in allDayChips where !known.contains(chip.event.id) {
+                let fade = CABasicAnimation(keyPath: "opacity"); fade.fromValue = 0; fade.duration = 0.2
+                fade.timingFunction = CAMediaTimingFunction(name: .easeOut); chip.layer?.add(fade, forKey: "appear")
+            }
+        }
+        updateHover(); animate()
     }
     @objc func refreshDay() {
         guard let agenda else { return }
@@ -324,9 +417,10 @@ final class CalendarTimeline: FlippedView {
         panel.applyTheme(theme)
         timeline.theme = theme
         divider.fill = theme.text.withAlphaComponent(theme.isDark ? 0.14 : 0.1)
+        if appearing || switching { expandsAllDay = false; allDay.contentView.scroll(to: .zero) }
         if switching { events = []; (chips+allDayChips).forEach { $0.removeFromSuperview() }; chips = []; allDayChips = [] }
         update(agenda)
-        if appearing { height.settle(); navigationSlide.settle(); if !glides { top.settle() }; render() }
+        if appearing { height.settle(); allDaySpace.settle(); navigationSlide.settle(); if !glides { top.settle() }; render() }
         if appearing && !glides { CardMotionAnimator.animateIn(self, CardMotion.selected, tab: tabOrigin) }
         if appearing { watchPinches() }
         // Opens at the hour now, a little of the hour before showing above it.
@@ -348,10 +442,8 @@ final class CalendarTimeline: FlippedView {
         timeline.midnight = midnight
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: midnight) ?? midnight
         let shown = agenda.displayedEvents.filter { $0.end > midnight && $0.start < tomorrow }
-        if shown != events || dayChanged {
-            events = shown
-            rebuild(timed: shown.filter { !$0.allDay }, allDay: shown.filter(\.allDay))
-        }
+        if dayChanged { allDay.contentView.scroll(to: .zero) }
+        if shown != events || dayChanged || builtEveryAllDay != showsEveryAllDay { events = shown; rebuild() }
         let browsing = agenda.browsingDay != nil
         if navigationSlide.target != (browsing ? 1 : 0) {
             ChromeSlideMotion.configure(&navigationSlide, showing: browsing)
@@ -410,9 +502,9 @@ final class CalendarTimeline: FlippedView {
         let wasShown = key != nil
         key = nil; link?.invalidate(); link = nil; clock?.invalidate(); clock = nil; shimmer.cancel()
         if let pinchMonitor { NSEvent.removeMonitor(pinchMonitor); self.pinchMonitor = nil }
-        pinchedHeight = 0
+        pinchedHeight = 0; expandsAllDay = false
         slidesDays = false; finishDaySlide(); agenda?.endBrowsing()
-        height.settle(); top.settle(); navigationSlide.target = 0; navigationSlide.settle(); daySwipe = CalendarDaySwipe(); ownsScroll = false; lastScroll = nil; lastDayScroll = nil
+        height.settle(); allDaySpace.settle(); top.settle(); navigationSlide.target = 0; navigationSlide.settle(); daySwipe = CalendarDaySwipe(); ownsScroll = false; lastScroll = nil; lastDayScroll = nil
         if wasShown { agenda?.selectDay(nil) }
         guard animated, wasShown else { isHidden = true; return }
         CardMotionAnimator.animateOut(self, CardMotion.selected, tab: tabOrigin) { [weak self] in
@@ -423,13 +515,15 @@ final class CalendarTimeline: FlippedView {
         let formatter = DateIntervalFormatter(); formatter.dateStyle = .none; formatter.timeStyle = .short
         return formatter.string(from: event.start, to: event.end)
     }
-    private func rebuild(timed: [CalendarEvent], allDay: [CalendarEvent]) {
+    private func rebuild() {
+        let timed = events.filter { !$0.allDay }, allDay = events.filter(\.allDay)
         (chips+allDayChips).forEach { $0.removeFromSuperview() }
         func chip(_ event: CalendarEvent, time: String?) -> CalendarEventChip {
             let chip = CalendarEventChip(event, time: time)
             chip.onOpen = { [weak self] in self?.onOpen?(event) }
             chip.onMenu = { [weak self] in
-                guard let self, let menu = menuFor?(event) else { return nil }
+                guard let self, let menu = menuFor?(event) ?? (event.allDay ? cardMenu(overAllDay: false) : nil) else { return nil }
+                if event.allDay { addAllDayItem(to: menu) }
                 menu.delegate = self; menuEvent = event.id; updateHover(); return menu
             }
             chip.applyTheme(theme, panel: background); return chip
@@ -437,9 +531,11 @@ final class CalendarTimeline: FlippedView {
         chips = timed.map { chip($0, time: timeText($0)) }
         chips.forEach(timeline.addSubview)
         timeline.raiseNow()
-        allDayChips = allDay.prefix(allDay.count > 2 ? 1 : 2).map { chip($0, time: nil) }
-        allDayChips.forEach(self.allDay.addSubview)
-        moreAllDay.stringValue = allDay.count > 2 ? "\(allDay.count-1) more all-day events" : ""
+        builtEveryAllDay = showsEveryAllDay
+        let folds = allDay.count > 2 && !showsEveryAllDay
+        allDayChips = allDay.prefix(folds ? 1 : allDay.count).map { chip($0, time: nil) }
+        allDayChips.forEach(allDayList.addSubview)
+        moreAllDay.count = folds ? allDay.count-1 : 0
         tick()
     }
     private func tick() {
@@ -447,9 +543,17 @@ final class CalendarTimeline: FlippedView {
         for chip in chips + allDayChips { chip.isPast = chip.event.end <= now }
         timeline.layoutNow()
     }
-    private var allDayRows: Int { allDayChips.count + (moreAllDay.stringValue.isEmpty ? 0 : 1) }
-    private var allDayHeaderHeight: CGFloat { allDayRows == 0 ? 0 : CGFloat(allDayRows)*(Self.allDayHeight+Self.allDayGap)+Self.allDayGap+4 }
+    private var allDayRows: Int { allDayChips.count + (moreAllDay.count == 0 ? 0 : 1) }
+    private static func allDayHeight(rows: Int) -> CGFloat { rows == 0 ? 0 : CGFloat(rows)*(allDayHeight+allDayGap)+allDayGap+4 }
+    /// The timeline always keeps this much of the card, however many all-day events are over it.
+    static let leastTimeline: CGFloat = 140
+    private var allDayHeaderHeight: CGFloat {
+        let room = maxBottom-highestTop-Self.navigationHeight*navigationSlide.target-Self.leastTimeline
+        return min(Self.allDayHeight(rows: allDayRows), max(Self.allDayHeight(rows: 2), room))
+    }
     private func layoutCard() {
+        let header = allDayHeaderHeight
+        if allDaySpace.target != header { allDaySpace.target = header; if !growsAllDay { allDaySpace.settle() } }
         height.target = min(Self.preferredHeight+allDayHeaderHeight+pinchedHeight, max(120, maxBottom-8))
         // Its top moves a quarter as far as its foot as a pinch resizes it.
         top.target = max(highestTop, min(anchorTop-pinchedHeight/5, maxBottom-height.target))
@@ -474,8 +578,10 @@ final class CalendarTimeline: FlippedView {
             chip.frame = NSRect(x: CalendarTimeline.trailing, y: y, width: Self.width-2*CalendarTimeline.trailing, height: Self.allDayHeight)
             y += Self.allDayHeight+Self.allDayGap
         }
-        moreAllDay.textColor = theme.muted
-        moreAllDay.frame = NSRect(x: 14, y: y+3, width: Self.width-28, height: 16)
+        moreAllDay.applyTheme(theme)
+        moreAllDay.frame = NSRect(x: CalendarTimeline.trailing+2, y: y, width: Self.width-2*CalendarTimeline.trailing-4, height: Self.allDayHeight)
+        let list = Self.allDayHeight(rows: allDayRows)
+        allDayList.setFrameSize(NSSize(width: Self.width, height: list)); allDay.verticalScrollElasticity = list > header ? .automatic : .none
         timeline.layoutNow()
         render()
     }
@@ -489,14 +595,15 @@ final class CalendarTimeline: FlippedView {
     private func render() {
         let origin = scroll.contentView.bounds.origin
         let navigationHeight = Self.navigationHeight*navigationSlide.value
-        let overlap = allDayHeaderHeight > 0 ? Self.allDayGap+2 : 0
+        let allDayHeight = allDaySpace.value
+        let overlap = allDayHeight > 0 ? Self.allDayGap+2 : 0
         // Its spring can travel above the clipping edge on the way out, but
         // that mustn't take space away from the all-day rows or timeline.
         let navigationSpace = max(0, (Self.navigationHeight-overlap)*navigationSlide.value)
         let shownHeight = max(0, min(height.value+navigationSpace, maxBottom-highestTop))
         frame = NSRect(x: frame.minX, y: max(highestTop, min(top.value, maxBottom-shownHeight)), width: Self.width, height: shownHeight)
         panel.frame = bounds; clip.frame = bounds
-        let header = allDayHeaderHeight+navigationSpace
+        let header = allDayHeight+navigationSpace
         navigation.frame = NSRect(x: 0, y: navigationHeight-Self.navigationHeight, width: Self.width, height: Self.navigationHeight)
         navigation.isHidden = navigationSlide.value == 0 && navigationSlide.target == 0
         // The button's right edge lines up with the all-day events'.
@@ -505,14 +612,14 @@ final class CalendarTimeline: FlippedView {
         dayClip.frame = NSRect(x: 0, y: navigationSpace, width: Self.width, height: max(0, bounds.height-navigationSpace))
         dayBody.frame = dayClip.bounds.offsetBy(dx: dayDirection*Self.width*daySlide.value, dy: 0)
         if let outgoingDay { outgoingDay.frame.origin.x = dayDirection*Self.width*(daySlide.value-1) }
-        allDay.frame = NSRect(x: 0, y: 0, width: Self.width, height: allDayHeaderHeight); allDay.isHidden = allDayHeaderHeight == 0
-        divider.frame = NSRect(x: 0, y: allDayHeaderHeight-0.5, width: Self.width, height: 0.5); divider.isHidden = header == 0
-        scroll.frame = NSRect(x: 0, y: allDayHeaderHeight, width: Self.width, height: max(0, bounds.height-header))
+        allDay.frame = NSRect(x: 0, y: 0, width: Self.width, height: allDayHeight); allDay.isHidden = allDayHeight == 0
+        divider.frame = NSRect(x: 0, y: allDayHeight-0.5, width: Self.width, height: 0.5); divider.isHidden = header == 0
+        scroll.frame = NSRect(x: 0, y: allDayHeight, width: Self.width, height: max(0, bounds.height-header))
         scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, min(origin.y, CalendarTimeline.contentHeight-scroll.contentView.bounds.height))))
         scroll.reflectScrolledClipView(scroll.contentView)
         let textWidth = Self.width-48
         let size = message.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: textWidth, height: 100)) ?? .zero
-        let middle = allDayHeaderHeight+(bounds.height-header)/2
+        let middle = allDayHeight+(bounds.height-header)/2
         message.frame = NSRect(x: 24, y: middle-ceil(size.height)/2-(retry.isHidden ? 0 : 12), width: textWidth, height: ceil(size.height))
         shimmer.frame = message.bounds
         retry.frame = NSRect(x: (Self.width-100)/2, y: message.frame.maxY+6, width: 100, height: 22)
@@ -535,10 +642,12 @@ final class CalendarTimeline: FlippedView {
         guard key != nil, magnification.isFinite else { return }
         let usual = Self.preferredHeight+allDayHeaderHeight
         let header = Self.navigationHeight*navigationSlide.target
-        let tallest = max(Self.minimumPinchedHeight, min(Self.maximumPinchedHeight, maxBottom-pinchTopLimit)-header)
-        pinchedHeight = max(Self.minimumPinchedHeight, min(tallest, usual+pinchedHeight+magnification*(usual+pinchedHeight)))-usual
+        // Opened out, the all-day events don't take the last of the timeline either.
+        let shortest = max(Self.minimumPinchedHeight, allDayHeaderHeight+100)
+        let tallest = max(shortest, min(Self.maximumPinchedHeight, maxBottom-pinchTopLimit)-header)
+        pinchedHeight = max(shortest, min(tallest, usual+pinchedHeight+magnification*(usual+pinchedHeight)))-usual
         let before = frame.minY
-        layoutCard(); height.settle(); top.settle(); render()
+        layoutCard(); height.settle(); top.settle(); allDaySpace.settle(); render()
         let moved = frame.minY-before, clip = scroll.contentView
         guard moved != 0 else { return }
         let most = max(0, CalendarTimeline.contentHeight-clip.bounds.height)
@@ -547,7 +656,7 @@ final class CalendarTimeline: FlippedView {
     }
     @objc private func retryLoading() { onRetry?() }
     private func animate() {
-        guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { height.settle(); top.settle(); navigationSlide.settle(); finishDaySlide(); render(); return }
+        guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { height.settle(); top.settle(); allDaySpace.settle(); navigationSlide.settle(); finishDaySlide(); render(); return }
         guard link == nil else { return }
         lastTick = CACurrentMediaTime()
         let link = displayLink(target: self, selector: #selector(step(_:)))
@@ -555,10 +664,10 @@ final class CalendarTimeline: FlippedView {
     }
     @objc private func step(_ link: CADisplayLink) {
         let now = CACurrentMediaTime(), dt = min(0.05, now-(lastTick ?? now)); lastTick = now
-        height.step(dt); top.step(dt); navigationSlide.step(dt); daySlide.step(dt)
+        height.step(dt); top.step(dt); allDaySpace.step(dt); navigationSlide.step(dt); daySlide.step(dt)
         if daySlide.isResting(within: 0.001) { finishDaySlide() }
-        if height.isResting(within: 0.05), top.isResting(within: 0.05), navigationSlide.isResting(within: 0.001), outgoingDay == nil {
-            link.invalidate(); self.link = nil; height.settle(); top.settle(); navigationSlide.settle()
+        if height.isResting(within: 0.05), top.isResting(within: 0.05), allDaySpace.isResting(within: 0.05), navigationSlide.isResting(within: 0.001), outgoingDay == nil {
+            link.invalidate(); self.link = nil; height.settle(); top.settle(); allDaySpace.settle(); navigationSlide.settle()
         }
         render()
     }

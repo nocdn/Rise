@@ -38,13 +38,15 @@ import AppKit
     /// URL delivery can precede didFinishLaunching. Restore once, before matching incoming links.
     private func prepareBrowser() {
         guard browser == nil else { return }
-        browser = BrowserController(sessionURL: RiseProfile.directory?.appendingPathComponent("session.json")); buildMenu()
+        let session = RiseProfile.directory?.appendingPathComponent("session.json")
+        let isNew = Onboarding.isDue(session: session ?? BrowserController.everydaySession, preferences: .standard)
+        browser = BrowserController(sessionURL: session); buildMenu()
+        if isNew { browser.showOnboarding() }
     }
     @objc func showBrowser() { browser.showWindow(nil); browser.newTab() }
     @objc func toggleTabSync() {
-        guard let sync = browser?.tabSync else { return }
-        sync.setEnabled(!sync.isEnabled)
-        browser.applyPendingSharedTabs()
+        guard let browser, browser.tabSync != nil else { return }
+        browser.setTabSync(!browser.isTabSyncOn); browser.refreshOnboarding()
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard item.action == #selector(toggleTabSync) else { return true }

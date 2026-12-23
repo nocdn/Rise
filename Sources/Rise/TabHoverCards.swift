@@ -665,6 +665,7 @@ import AppKit
             hover.calendarCard.onOpen = { [weak self] event in self?.openCalendarEvent(event) }
             hover.calendarCard.menuFor = { [weak self] event in self?.calendarEventMenu(for: event) }
         }
+        keepEveryAllDay(on: hover.calendarCard)
         raiseHoverCard(hover.calendarCard)
         trackPointer(true)
         calendarAgenda.prepare(account: account, source: tab.page, host: root)

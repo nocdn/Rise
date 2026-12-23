@@ -19,6 +19,28 @@ final class BrowsingHistoryTests: XCTestCase {
         try restored.clear()
         XCTAssertTrue(BrowsingHistory(storageURL: file).entries.isEmpty)
     }
+    func testAnotherBrowsersHistoryJoinsItsOwnOnceHoweverOftenItsBroughtIn() throws {
+        let file = storage(); defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let history = BrowsingHistory(storageURL: file), now = Date(), mine = URL(string: "https://example.com/mine")!, gone = URL(string: "https://example.com/gone")!
+        history.record(mine, title: "Mine", at: now.addingTimeInterval(-100)); history.record(gone, title: "Gone"); history.remove(gone)
+        var changes = 0; history.onChange = { changes += 1 }
+        let pages: [BrowsingHistory.ImportedPage] = [
+            .init(url: mine, title: "Theirs", visits: 4, lastVisited: now.addingTimeInterval(-500)), .init(url: gone, title: "Gone", visits: 9, lastVisited: now),
+            .init(url: URL(string: "https://example.org/a#one")!, title: "A", visits: 2, typed: 3, lastVisited: now.addingTimeInterval(-50)),
+            .init(url: URL(string: "https://example.org/a#two")!, title: "A", visits: 3, lastVisited: now.addingTimeInterval(-20)),
+            .init(url: URL(string: "about:blank")!, title: "Blank", visits: 1, lastVisited: now),
+        ]
+        XCTAssertEqual(history.bringIn(pages, from: "chrome/Default"), 1, "The one that was here already isn't new")
+        XCTAssertEqual(history.bringIn(pages, from: "chrome/Default"), 0, "Nor is anything the second time")
+        XCTAssertEqual(changes, 2, "One change each time, however many pages")
+        XCTAssertEqual(history.entries.map(\.url), ["https://example.org/a", mine.absoluteString], "By when they were visited; one taken out here stays out")
+        XCTAssertEqual(history.entries.map(\.visits), [5, 5]); XCTAssertEqual(history.entries[1].title, "Mine")
+        try history.save(); XCTAssertEqual(BrowsingHistory(storageURL: file).entries, history.entries)
+        // Far more than it keeps: the latest stay.
+        let many = (0..<3000).map { BrowsingHistory.ImportedPage(url: URL(string: "https://many.example.com/\($0)")!, title: "", visits: 1, typed: 1, lastVisited: now.addingTimeInterval(-1000-Double($0))) }
+        XCTAssertEqual(history.bringIn(many, from: "arc/Default"), BrowsingHistory.maximumEntries-2)
+        XCTAssertEqual(history.entries.count, BrowsingHistory.maximumEntries); XCTAssertEqual(history.entries.first?.url, "https://example.org/a")
+    }
     func testHistoryReadAheadOnAnotherThreadIsTheSameAndKeepsCounting() throws {
         let file = storage(); defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         let history = BrowsingHistory(storageURL: file)

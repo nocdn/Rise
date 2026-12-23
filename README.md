@@ -136,7 +136,7 @@ A tab with a Peek shows the Peek's icon at the end of its row. Hover over that i
 
 - ⭐ **Gmail and Proton Mail**: your newest emails. Click one to open it. Choose the Gmail category in Settings → Tabs.
 - ⭐ **Google Chat**: your direct messages, newest first. Unread ones have a blue dot. To also see spaces, such as team and announcement spaces, set Google Chat preview to Everything in Settings → Tabs.
-- ⭐ **Google Calendar**: your day as a timeline. Swipe sideways to go to other days. Right-click empty space and choose Refresh to get the newest events. Pinch to make the card taller or shorter while it's open. Calendar tabs also show a countdown, such as "in 17m", before an event starts.
+- ⭐ **Google Calendar**: your day as a timeline. Swipe sideways to go to other days. Right-click empty space and choose Refresh to get the newest events. Pinch to make the card taller or shorter while it's open. When a day has more than two all-day events, click the line that says how many more there are to see them all, or right-click it, or an all-day event, and choose Always show all all-day events. Calendar tabs also show a countdown, such as "in 17m", before an event starts.
 - **Other people's calendars**: in a Google profile card, such as the one that opens when you hover over a person in Google Chat, hover over Schedule 1:1 to see that person's day. It is the same timeline as your own calendar card. If the person only shares when they are busy, their events show as Busy, but meetings that you are both in show their titles.
 - ⭐ **GitHub pull requests and GitLab merge requests**: the title, status, checks and changed files, kept up to date in the background as commits are pushed. These cards also open from links to pull requests in pages.
 
@@ -180,6 +180,7 @@ A tab with a Peek shows the Peek's icon at the end of its row. Hover over that i
 - **Settings**: press ⌘, to open `rise://settings`. It has appearance, tabs, AI, system and keyboard shortcut settings. Search finds Rise's settings and Chrome's.
 - **Keyboard shortcuts**: change any shortcut in Settings → Keyboard shortcuts.
 - **Flags**: open `rise://flags` for Chromium's experimental features.
+- **Welcome to Rise**: the first time you open Rise, it takes you through setting it up: the default browser, bookmarks and history from your other browser, iCloud sync, the look, and the main features to try. Open it again with Help → Welcome to Rise, or at `rise://onboarding`.
 - **Themes**: Light, Dark or Automatic. Change it with the paint roller button at the bottom of the sidebar, or in Settings.
 - **iCloud sync**: your tabs and history sync with the iPhone app through iCloud. Turn this on or off with Rise → Sync Tabs with iCloud.
 

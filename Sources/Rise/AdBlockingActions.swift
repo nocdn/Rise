@@ -26,7 +26,7 @@ import AppKit
                 try await change.value
                 guard self.blockingChangeGeneration == generation else { return }
                 let visible = Set(self.visibleTabIDs)
-                for tab in self.tabs where tab.page.url != nil {
+                for tab in self.tabs where tab.page.url != nil && !(tab.page is NativePage) {
                     if visible.contains(tab.id) { tab.needsBlockingReload = false; tab.page.reloadIgnoringCache() }
                     else { tab.needsBlockingReload = true }
                 }

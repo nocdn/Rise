@@ -77,7 +77,7 @@ import AppKit
     }
 
     func testViewPageIsOfferedAndAsksForATabOrAnAddress() async throws {
-        let tools = AIChatBrowserTools(browser: BrowserController())
+        let tools = AIChatBrowserTools(browser: BrowserController.forTests())
         XCTAssertTrue(tools.tools.contains { $0.name == "view_page" })
         let tool = tools.viewPage
         do { _ = try await tool.run([:], tool.step([:])); XCTFail("Nothing to look at") }

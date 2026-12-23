@@ -260,11 +260,103 @@ final class CalendarTooltipTests: XCTestCase {
         XCTAssertTrue(card.message.isHidden)
         XCTAssertEqual(card.chips.map(\.event.title), ["Design review"])
         XCTAssertEqual(card.allDayChips.map(\.event.title), ["Holiday"])
+        // Late in the evening the event is at the timeline's foot, in sight once the card is its full height.
+        try await settled(card)
         let visible = card.scroll.contentView.bounds
         XCTAssertTrue(visible.intersects(card.chips[0].frame), "The card opens at the hour now")
         var opened: CalendarEvent?
         card.onOpen = { opened = $0 }
         card.chips[0].performClick(nil)
         XCTAssertEqual(opened?.id, "a")
+    }
+
+    /// A card over today with this many all-day events, in a window of its own.
+    @MainActor private func allDayCard(_ count: Int, _ body: (CalendarTooltip, @escaping () -> Void) async throws -> Void) async throws {
+        _ = NSApplication.shared
+        let agenda = CalendarAgenda(), card = CalendarTooltip(), now = Date()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 700), styleMask: .borderless, backing: .buffered, defer: false)
+        let content = FlippedView(frame: NSRect(x: 0, y: 0, width: 420, height: 700)); window.contentView = content
+        content.addSubview(card); window.orderFront(nil)
+        defer { card.dismiss(animated: false); agenda.tearDown(); window.orderOut(nil) }
+        agenda.load = { _ in
+            let day = Calendar.current.dateComponents([.year, .month, .day], from: now)
+            return [CalendarDay(key: CalendarDay.key(day), height: 1440, chips: (0..<count).map {
+                CalendarDay.Chip(id: "\($0)", title: "All day \($0)", label: "", allDay: true, top: 0, height: 0) }
+                + [CalendarDay.Chip(id: "timed", title: "Design review", label: "", allDay: false, top: 600, height: 58)])]
+        }
+        agenda.onChange = { card.update(agenda) }
+        agenda.show(CalendarAccount(url: URL(string: "https://calendar.google.com/calendar/u/0/r"))!)
+        let deadline = Date().addingTimeInterval(5)
+        while !agenda.hasLoaded, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        let present = { card.present(key: "test", agenda: agenda, left: 10, anchorTop: 20, maxBottom: 680, theme: .neutral) }
+        present()
+        try await body(card, present)
+    }
+    @MainActor private func settled(_ card: CalendarTooltip) async throws {
+        var last = -1.0
+        for _ in 0..<60 where last != card.frame.height { last = card.frame.height; try await Task.sleep(for: .milliseconds(60)) }
+    }
+    @MainActor private func rightClick(_ view: NSView) throws -> NSMenu? {
+        let window = try XCTUnwrap(view.window), point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        return view.menu(for: try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                                                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+    }
+
+    @MainActor func testClickingHowManyMoreShowsEveryAllDayEventUntilTheCardGoes() async throws {
+        try await allDayCard(5) { card, present in
+            try await settled(card)
+            XCTAssertEqual(card.allDayChips.count, 1); XCTAssertEqual(card.moreAllDay.text, "4 more all-day events")
+            let before = card.frame, timeline = card.scroll.frame.height
+            card.moreAllDay.performClick(nil)
+            XCTAssertEqual(card.allDayChips.map(\.event.title), (0..<5).map { "All day \($0)" }); XCTAssertTrue(card.moreAllDay.isHidden)
+            try await settled(card)
+            XCTAssertEqual(card.frame.minY, before.minY, accuracy: 0.5, "Its top stays where it is")
+            XCTAssertEqual(card.frame.height, before.height+3*(CalendarTooltip.allDayHeight+CalendarTooltip.allDayGap), accuracy: 0.5, "And it grows down by the rows it gained")
+            XCTAssertEqual(card.scroll.frame.height, timeline, accuracy: 0.5, "The timeline keeps its height")
+            card.browseDay(by: 1); card.goToToday()
+            XCTAssertEqual(card.allDayChips.count, 5, "Still open after looking at another day")
+            card.dismiss(animated: false); present()
+            XCTAssertEqual(card.allDayChips.count, 1, "Next time it's folded again"); XCTAssertEqual(card.moreAllDay.count, 4)
+            XCTAssertEqual(card.frame.height, before.height, accuracy: 0.5)
+        }
+    }
+
+    @MainActor func testAlwaysShowingThemIsKeptFromEitherMenu() async throws {
+        try await allDayCard(4) { card, present in
+            var kept: Bool?
+            card.onAlwaysShowsAllDay = { kept = $0 }
+            func item(_ menu: NSMenu?) throws -> NSMenuItem { try XCTUnwrap(menu?.items.first { $0.title == "Always show all all-day events" }) }
+            func choose(_ item: NSMenuItem) { _ = (item.target as? NSObject)?.perform(item.action, with: item) }
+            let more = try item(rightClick(card.moreAllDay)); XCTAssertEqual(more.state, .off)
+            choose(more)
+            XCTAssertEqual(kept, true); XCTAssertEqual(card.allDayChips.count, 4)
+            card.dismiss(animated: false); present()
+            XCTAssertEqual(card.allDayChips.count, 4, "From the start, every time")
+            // With no menu of its own, as on someone else's card, and with one, as on yours.
+            XCTAssertEqual(try item(rightClick(card.allDayChips[2])).state, .on)
+            card.menuFor = { _ in let menu = NSMenu(); menu.addItem(withTitle: "Respond", action: nil, keyEquivalent: ""); return menu }
+            let own = try XCTUnwrap(rightClick(card.allDayChips[2])); XCTAssertEqual(own.items.first?.title, "Respond")
+            XCTAssertNil(try rightClick(card.chips[0])?.items.first { $0.title.hasPrefix("Always") }, "Only on all-day events")
+            choose(try item(own))
+            XCTAssertEqual(kept, false); XCTAssertEqual(card.allDayChips.count, 1, "Unticked, they fold back")
+        }
+    }
+
+    @MainActor func testTooManyAllDayEventsForThePageScroll() async throws {
+        try await allDayCard(40) { card, _ in
+            card.showEveryAllDay(); try await settled(card)
+            XCTAssertEqual(card.allDayChips.count, 40)
+            XCTAssertLessThanOrEqual(card.frame.maxY, 680.5, "It stays on the page")
+            XCTAssertGreaterThanOrEqual(card.scroll.frame.height, CalendarTooltip.leastTimeline-1, "With the timeline still there")
+            XCTAssertGreaterThan(card.allDay.documentView!.frame.height, card.allDay.frame.height, "And the rest to scroll to")
+        }
+    }
+
+    @MainActor func testOneOrTwoAllDayEventsAreAsTheyWere() async throws {
+        for count in [1, 2] {
+            try await allDayCard(count) { card, _ in
+                XCTAssertEqual(card.allDayChips.count, count); XCTAssertTrue(card.moreAllDay.isHidden)
+            }
+        }
     }
 }

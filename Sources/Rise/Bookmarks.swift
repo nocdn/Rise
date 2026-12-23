@@ -67,6 +67,18 @@ struct Bookmark: Codable, Equatable, Identifiable {
         insert(bookmark, at: index ?? items.count)
         return bookmark
     }
+    /// Many at once, in their order at the end, leaving out pages already kept: saved and shown as
+    /// one change. Returns how many were new.
+    @discardableResult func add(_ new: [(url: URL, title: String, icon: Data?)]) -> Int {
+        var known = Set(items.compactMap { Bookmark.key($0.url) })
+        let added = new.compactMap { page -> Bookmark? in
+            guard let key = Bookmark.key(page.url), known.insert(key).inserted else { return nil }
+            return Bookmark(id: UUID(), url: page.url, title: page.title, icon: page.icon, darkIcon: nil)
+        }
+        guard !added.isEmpty else { return 0 }
+        items += added; changed()
+        return added.count
+    }
     func insert(_ bookmark: Bookmark, at index: Int) {
         guard self.index(of: bookmark.id) == nil else { return }
         items.insert(bookmark, at: min(max(0, index), items.count)); changed()

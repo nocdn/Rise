@@ -339,6 +339,7 @@ enum PersonCalendarScript {
                 self.personCalendars.agendas[shown]?.retry()
             }
         }
+        keepEveryAllDay(on: card)
         raiseHoverCard(card)
         if cards.shown != person || cards.shownPage !== page { quietPersonCalendarButton(false) }
         cards.shown = person; cards.shownPage = page; cards.shownFrame = frame

@@ -20,9 +20,25 @@ enum RisePages {
     static let settings = URL(string: "rise://settings")!
     /// Every piece of Rise's interface on one page, which Rise draws itself: the app's own views.
     static let components = URL(string: "rise://components")!
+    /// Setting Rise up, in the first tab a new Rise opens, which Rise draws itself too.
+    static let onboarding = URL(string: "rise://onboarding")!
     /// The page Rise draws for an address, rather than its engine; nil for any other.
-    @MainActor static func nativePage(for url: URL) -> WebPage? { isNative(url) ? ComponentsPage() : nil }
-    static func isNative(_ url: URL) -> Bool { url.scheme?.lowercased() == "rise" && url.host?.lowercased() == components.host }
+    @MainActor static func nativePage(for url: URL) -> NativePage? {
+        isSame(url, components) ? ComponentsPage() : isSame(url, onboarding) ? OnboardingPage() : nil
+    }
+    /// The icon those have in the sidebar.
+    @MainActor static let icon: NSImage = {
+        let image = NSApp.applicationIconImage ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
+        // The app's icon has room round it for its shadow, which a tab's hasn't.
+        return NSImage(size: NSSize(width: 32, height: 32), flipped: false) { bounds in
+            image.draw(in: bounds.insetBy(dx: -3.6, dy: -3.6), from: .zero, operation: .sourceOver, fraction: 1); return true
+        }
+    }()
+    static func isNative(_ url: URL) -> Bool { isSame(url, components) || isSame(url, onboarding) }
+    /// The same one of Rise's pages, whatever's after its name.
+    static func isSame(_ a: URL, _ b: URL) -> Bool {
+        a.scheme?.lowercased() == "rise" && b.scheme?.lowercased() == "rise" && a.host?.lowercased() == b.host?.lowercased()
+    }
     /// The Chrome page to load for a Rise address. Settings open on their first section Rise shows,
     /// as Chrome's first, You and Google, isn't one.
     static func page(for url: URL) -> URL {

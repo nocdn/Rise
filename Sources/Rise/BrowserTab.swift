@@ -106,6 +106,7 @@ import RiseCore
                 darkFavicon = darkImage; darkFaviconData = darkData
             }
         }
+        if let requestedURL, RisePages.isNative(requestedURL) { favicon = RisePages.icon }
         observePage()
     }
     private func observePage() {
@@ -212,9 +213,11 @@ import RiseCore
         onWake?()
     }
     func load(_ url: URL) {
-        // Rise draws some of its own pages itself, with no engine page (`ComponentsPage`).
-        if RisePages.isNative(url) { if !(page is ComponentsPage), let native = RisePages.nativePage(for: url) { replacePage(with: native) } }
-        else if page is ComponentsPage { replacePage(with: Self.makePage(isPrivate: isPrivate)) }
+        // Rise draws some of its own pages itself, with no engine page (`NativePage`).
+        if RisePages.isNative(url) {
+            if (page as? NativePage).map({ RisePages.isSame($0.address, url) }) != true, let native = RisePages.nativePage(for: url) { replacePage(with: native) }
+        }
+        else if page is NativePage { replacePage(with: Self.makePage(isPrivate: isPrivate)) }
         else { wake() }
         hasAttemptedNavigation = true
         requestedURL = url
@@ -302,6 +305,13 @@ import RiseCore
         return scaled.map { NSImage(cgImage: $0, size: size) }
     }
     func updateIcon() {
+        // Rise's own pages have Rise's icon, which isn't a site's to keep.
+        if let url, RisePages.isNative(url) {
+            guard favicon !== RisePages.icon else { return }
+            iconTask?.cancel(); iconTask = nil; iconOrigin = nil; favicon = RisePages.icon; darkFavicon = nil
+            return
+        }
+        if favicon === RisePages.icon { favicon = nil }
         let origin = SitePermissions.origin(url)
         guard origin != iconOrigin else { return }
         iconTask?.cancel(); iconTask = nil; iconOrigin = origin; favicon = nil; darkFavicon = nil

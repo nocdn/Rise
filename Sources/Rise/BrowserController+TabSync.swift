@@ -26,6 +26,7 @@ import RiseCore
             self.palette.refresh()
         }
         sync.onArchiveChange = { [weak self] in self?.reconcileArchivedTabs() }
+        sync.onStatusChange = { [weak self] _ in self?.refreshOnboarding() }
         sync.start(tabs: sharedTabsSnapshot, learnedSearches: siteSearchLearner.searches, browsingHistory: browsingHistory)
         reconcileArchivedTabs()
     }

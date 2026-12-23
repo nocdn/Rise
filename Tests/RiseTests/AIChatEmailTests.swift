@@ -38,7 +38,7 @@ import WebKit
     }
 
     func testTheToolShowsTheDraftAndTheModelSeesItAsEditedLater() async throws {
-        let tools = AIChatBrowserTools(browser: BrowserController())
+        let tools = AIChatBrowserTools(browser: BrowserController.forTests())
         let tool = tools.composeEmail
         let result = try await tool.run(["to": " sam@example.com ", "subject": "Hi", "body": "Hello."], tool.step([:]))
         XCTAssertEqual(result.step?.draft, .email(AIChatEmailDraft(to: "sam@example.com", subject: "Hi", body: "Hello.")))

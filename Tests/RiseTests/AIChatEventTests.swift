@@ -48,7 +48,7 @@ import RiseCore
     }
 
     func testTheToolShowsTheEventAndTheModelSeesItAsEditedLater() async throws {
-        let tools = AIChatBrowserTools(browser: BrowserController())
+        let tools = AIChatBrowserTools(browser: BrowserController.forTests())
         let tool = tools.createEvent
         XCTAssertTrue(tools.tools.contains { $0.name == "create_event" })
         let result = try await tool.run(["title": "Dinner with Sam", "start": "2026-11-21T19:00", "location": "Dishoom"], tool.step([:]))
@@ -176,7 +176,7 @@ import RiseCore
     }
 
     func testGoogleCalendarOpensFilledInInATab() throws {
-        let browser = BrowserController()
+        let browser = BrowserController.forTests()
         let count = browser.tabs.count
         var added = 0
         browser.addAIChatEvent(dinner, to: .google, from: NSView(), added: { added += 1 })

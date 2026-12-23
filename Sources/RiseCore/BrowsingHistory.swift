@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public struct HistoryEntry: Codable, Equatable {
@@ -450,6 +451,57 @@ public final class BrowsingHistory {
         // One letter matches the site's name, not the "h" in HTTPS or "w" in www.
         if query.count == 1 { return [withoutWWW] }
         return [full, withoutScheme, withoutWWW]
+    }
+
+    /// A page as another browser's history has it.
+    public struct ImportedPage: Equatable, Sendable {
+        public var url: URL, title: String, visits: Int, typed: Int, lastVisited: Date
+        public init(url: URL, title: String, visits: Int, typed: Int = 0, lastVisited: Date) {
+            self.url = url; self.title = title; self.visits = visits; self.typed = typed; self.lastVisited = lastVisited
+        }
+    }
+    /// Another browser's history, among this one's: the latest visited of both, up to
+    /// `maximumEntries`. `source` names the browser and profile. Its visits are counted as those of a
+    /// device of its own, always the same one, so bringing the same history in again, here or on
+    /// another Mac, doesn't count them twice. Returns how many of its pages are new among the entries.
+    @discardableResult public func bringIn(_ pages: [ImportedPage], from source: String) -> Int {
+        let device = Self.device(for: source)
+        var added = SharedHistorySnapshot(clearedAt: storage.snapshot.clearedAt), typed = storage.typed ?? [:]
+        for page in pages {
+            guard page.visits > 0, let key = Self.key(page.url), key.utf8.count <= 16_384, page.lastVisited.timeIntervalSince1970.isFinite else { continue }
+            let id = SharedHistoryRecord.id(for: key), title = String(page.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(512))
+            let known = storage.snapshot.records[id]
+            // Taken out of the history here, which an import doesn't undo.
+            if let known, known.visits == 0 { continue }
+            // A title from here is the newer one.
+            var record = added.records[id] ?? SharedHistoryRecord(url: key, title: known?.title ?? (title.isEmpty ? page.url.host ?? key : title),
+                titleVersion: known?.titleVersion ?? SharedHistorySnapshot.initial, generation: known?.generation ?? storage.snapshot.clearedAt,
+                counts: [:], lastVisited: page.lastVisited)
+            // Addresses that differ only after the # are one page here.
+            record.counts[device] = min(1_000_000, (record.counts[device] ?? 0)+min(1_000_000, page.visits))
+            record.lastVisited = max(record.lastVisited, page.lastVisited)
+            added.records[id] = record
+            if page.typed > 0 {
+                let old = typed[key]
+                typed[key] = Typed(count: max(old?.count ?? 0, min(1_000_000, page.typed)), last: max(old?.last ?? page.lastVisited, page.lastVisited))
+            }
+        }
+        guard !added.records.isEmpty else { return 0 }
+        if typed.count > Self.maximumEntries {
+            typed = Dictionary(uniqueKeysWithValues: typed.sorted { $0.value.last > $1.value.last }.prefix(Self.maximumEntries).map { ($0.key, $0.value) })
+        }
+        let before = Set(entries.map(\.url))
+        storage.snapshot = storage.snapshot.merging(added); storage.typed = typed
+        entries = storage.snapshot.entries
+        dirty = true; onChange?()
+        return entries.count { !before.contains($0.url) }
+    }
+    static func device(for source: String) -> UUID {
+        var bytes = Array(SHA256.hash(data: Data("rise-import:\(source)".utf8)).prefix(16))
+        // A name-based UUID (version 8, as its hash is Rise's own choice).
+        bytes[6] = bytes[6] & 0x0F | 0x80; bytes[8] = bytes[8] & 0x3F | 0x80
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
     }
 
     /// `url` was typed or picked in the address field, to go to.

@@ -180,6 +180,7 @@ import AppKit
         item(window, "Bring All to Front", #selector(NSApplication.arrangeInFront(_:)), target: NSApp)
 
         let help = addMenu("Help"); NSApp.helpMenu = help
+        item(help, "Welcome to Rise", #selector(BrowserController.showOnboarding), target: frontTarget)
         item(help, "Rise on GitHub", #selector(BrowserController.showProject), target: frontTarget)
         item(help, "Report an Issue…", #selector(BrowserController.reportIssue), target: frontTarget)
         browser.keyboardShortcuts.applyToMenus()
