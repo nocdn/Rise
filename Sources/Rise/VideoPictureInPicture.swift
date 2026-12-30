@@ -161,7 +161,10 @@ import os
                 prepare(session)
             }
         }
-        let candidates = browser.tabs.filter { leaving.contains($0.id) && !dismissed.contains($0.id) && !floats($0) && allowed($0) }
+        // A call that opens a window of its own as its tab is left, as Meet does, has that one.
+        let candidates = browser.tabs.filter {
+            leaving.contains($0.id) && !dismissed.contains($0.id) && !floats($0) && allowed($0) && ($0.page as? ChromiumPage)?.opensOwnFloatingWindow != true
+        }
         float(candidates, shown: false)
     }
 

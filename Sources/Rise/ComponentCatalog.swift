@@ -330,13 +330,21 @@ import RiseCore
             let bar = FindBar(); bar.applyTheme(kit.theme); bar.frame.size = NSSize(width: 500, height: 200)
             return [ComponentCatalog.panel(bar.panel, in: bar, kit) { bar.present() }]
         },
-        Component("Permission request", "PermissionPanel") { kit in
-            [true, false].map { light in
-                let panel = PermissionPanel(); panel.applyTheme(kit.theme); panel.frame.size = NSSize(width: 520, height: 200)
-                panel.ask(PermissionQuestion(host: "meet.example.com", capabilities: light ? [.camera] : [.notifications]))
-                panel.developer = !light
-                return ComponentCatalog.panel(panel.panel, in: panel, kit, label: light ? "Camera" : "On a developer mode page") { panel.present() }
+        Component("Permission request", "PermissionCard") { kit in
+            let asks: [(String, [SiteCapability], Bool)] = [("Camera and microphone", [.camera, .microphone], false), ("Camera", [.camera], false), ("Microphone", [.microphone], false),
+                                                            ("Location", [.location], false), ("Notifications", [.notifications], false), ("Several downloads", [.downloads], false), ("Clipboard", [.clipboard], false), ("Devices on the network", [.localNetwork], false), ("Apps on this Mac", [.thisMac], false), ("On a developer mode page", [.camera, .microphone], true)]
+            return asks.map { name, capabilities, developer in
+                let card = PermissionCard(); card.applyTheme(kit.theme); card.frame.size = NSSize(width: 520, height: 320)
+                card.ask(PermissionQuestion(host: "meet.example.com", capabilities: capabilities), offersThisTime: true) { _ in kit.icon(0) }
+                card.developer = developer
+                return ComponentCatalog.panel(card.panel, in: card, kit, label: name) { card.present() }
             }
+        },
+        Component("Page notice", "PermissionPanel") { kit in
+            let panel = PermissionPanel(); panel.applyTheme(kit.theme); panel.frame.size = NSSize(width: 520, height: 200)
+            panel.tell(PermissionPanel.Notice(image: TablerIcon.coinsImage(size: PermissionPanel.iconSize), accent: { $0.text },
+                                              text: { NSAttributedString(string: "Prices are in GBP", attributes: [.font: $1, .foregroundColor: $0.text]) }, message: "Prices are in GBP"))
+            return [ComponentCatalog.panel(panel.panel, in: panel, kit) { panel.present() }]
         },
     ])
     /// A panel that slides out inside a view over the whole page: the view is its room.

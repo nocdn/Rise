@@ -43,10 +43,20 @@ RC_EXPORT @interface RCEngine : NSObject
 /// Whether sites without a choice may ask to show notifications (YES) or are refused (NO).
 + (void)setNotificationsAsk:(BOOL)ask;
 /// What `origin` may do with `permissions`, as Rise's site settings say: allowed (1), blocked
-/// (-1), or to ask (0). Chrome keeps a site's allowed camera, microphone and location, so a page
-/// that checks before asking sees them allowed, and needs Rise's changes to them.
+/// (-1), or to ask (0). Chrome keeps what a site is allowed, so a page that checks before asking
+/// sees it allowed, and needs Rise's changes to it.
 /// `permissions` are `RCPermission` flags, declared below.
 + (void)setPermissions:(NSUInteger)permissions state:(NSInteger)state forOrigin:(NSString *)origin;
+/// Lets the sites refused several downloads download again. Until Rise asked for them, each site
+/// that sent a second file was refused it and kept as blocked: one file each time a page opens, and
+/// none after it, even clicked for.
++ (void)forgetBlockedDownloads;
+/// Whether `origin`'s call or video may open its own floating window as its tab is left, as Meet's
+/// does: allowed (1), so without Chrome's question over the window, blocked (-1), or to ask (0).
+/// `unlessChosen` leaves a site alone that Chrome's question or settings have an answer for.
++ (void)setAutomaticPictureInPicture:(NSInteger)state forOrigin:(NSString *)origin unlessChosen:(BOOL)unlessChosen;
+/// What Chrome has for that, from its question, its settings or Rise; 0 too before it has started.
++ (NSInteger)automaticPictureInPictureForOrigin:(NSString *)origin;
 /// Stops Chromium; call as the app terminates.
 + (void)shutdown;
 @end
@@ -113,6 +123,14 @@ typedef NS_OPTIONS(NSUInteger, RCPermission) {
   /// Showing notifications, which once allowed Chrome keeps for the site, as it must to show
   /// them later, from the site's service worker too.
   RCPermissionNotifications = 1 << 3,
+  /// Downloading more files after the first, without a click for each. Refused, the page may
+  /// download again once it's clicked, unless the site is blocked.
+  RCPermissionDownloads = 1 << 4,
+  /// Reading what's been copied.
+  RCPermissionClipboard = 1 << 5,
+  /// Connecting to devices on the local network, and to apps on this Mac.
+  RCPermissionLocalNetwork = 1 << 6,
+  RCPermissionThisMac = 1 << 7,
 };
 
 /// A dialog a page asks for: `alert()`, `confirm()`, `prompt()`, or, leaving or reloading a page
@@ -406,6 +424,9 @@ RC_EXPORT @interface RCBrowserView : NSView
 /// hasn't crashed, no dialog of its own (print preview, say) is over it, and it doesn't forbid it,
 /// as a PDF without the right to print does.
 @property (nonatomic, readonly) BOOL canPrint;
+/// Whether the page is in a call it opens a floating window of its own for as its tab is left, as
+/// Meet does: it uses the camera or microphone, has asked for the window, and isn't refused it.
+@property (nonatomic, readonly) BOOL opensOwnFloatingWindow;
 /// Prints the page as Chrome's File > Print does, in Chrome's print preview over the page: the
 /// frame with focus, or the PDF a PDF viewer shows rather than the viewer.
 - (void)printPage;

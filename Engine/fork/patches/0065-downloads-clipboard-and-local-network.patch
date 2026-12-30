@@ -1,0 +1,160 @@
+diff --git a/chrome/browser/rise/RiseChromium.h b/chrome/browser/rise/RiseChromium.h
+--- a/chrome/browser/rise/RiseChromium.h
++++ b/chrome/browser/rise/RiseChromium.h
+@@ -43,10 +43,14 @@
+ /// Whether sites without a choice may ask to show notifications (YES) or are refused (NO).
+ + (void)setNotificationsAsk:(BOOL)ask;
+ /// What `origin` may do with `permissions`, as Rise's site settings say: allowed (1), blocked
+-/// (-1), or to ask (0). Chrome keeps a site's allowed camera, microphone and location, so a page
+-/// that checks before asking sees them allowed, and needs Rise's changes to them.
++/// (-1), or to ask (0). Chrome keeps what a site is allowed, so a page that checks before asking
++/// sees it allowed, and needs Rise's changes to it.
+ /// `permissions` are `RCPermission` flags, declared below.
+ + (void)setPermissions:(NSUInteger)permissions state:(NSInteger)state forOrigin:(NSString *)origin;
++/// Lets the sites refused several downloads download again. Until Rise asked for them, each site
++/// that sent a second file was refused it and kept as blocked: one file each time a page opens, and
++/// none after it, even clicked for.
+++ (void)forgetBlockedDownloads;
+ /// Whether `origin`'s call or video may open its own floating window as its tab is left, as Meet's
+ /// does: allowed (1), so without Chrome's question over the window, blocked (-1), or to ask (0).
+ /// `unlessChosen` leaves a site alone that Chrome's question or settings have an answer for.
+@@ -119,6 +123,14 @@
+   /// Showing notifications, which once allowed Chrome keeps for the site, as it must to show
+   /// them later, from the site's service worker too.
+   RCPermissionNotifications = 1 << 3,
++  /// Downloading more files after the first, without a click for each. Refused, the page may
++  /// download again once it's clicked, unless the site is blocked.
++  RCPermissionDownloads = 1 << 4,
++  /// Reading what's been copied.
++  RCPermissionClipboard = 1 << 5,
++  /// Connecting to devices on the local network, and to apps on this Mac.
++  RCPermissionLocalNetwork = 1 << 6,
++  RCPermissionThisMac = 1 << 7,
+ };
+ 
+ /// A dialog a page asks for: `alert()`, `confirm()`, `prompt()`, or, leaving or reloading a page
+diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
+--- a/chrome/browser/rise/rise_bridge.mm
++++ b/chrome/browser/rise/rise_bridge.mm
+@@ -1339,9 +1339,10 @@
+   RiseDialogs dialogs_;
+ };
+ 
+-// A page's request for camera, microphone or location, asked in Rise's own
+-// prompt, which keeps its decisions itself: Chrome grants for the page only,
+-// and keeps no denial, so it asks again next time and Rise answers.
++// A page's request to use something, asked in Rise's own prompt, which keeps
++// its decisions itself: Chrome grants for the page only, and keeps no denial,
++// so it asks again next time and Rise answers. What Rise doesn't ask about is
++// refused.
+ //
+ // A request from a page's own element (<usermedia>, <geolocation>) comes back
+ // for its later steps once allowed, as Chrome's element prompt does: macOS's
+@@ -1382,6 +1383,18 @@
+         case permissions::RequestType::kNotifications:
+           asked |= RCPermissionNotifications;
+           break;
++        case permissions::RequestType::kMultipleDownloads:
++          asked |= RCPermissionDownloads;
++          break;
++        case permissions::RequestType::kClipboard:
++          asked |= RCPermissionClipboard;
++          break;
++        case permissions::RequestType::kLocalNetwork:
++          asked |= RCPermissionLocalNetwork;
++          break;
++        case permissions::RequestType::kLoopbackNetwork:
++          asked |= RCPermissionThisMac;
++          break;
+         default:
+           others = true;
+       }
+@@ -1543,6 +1556,14 @@
+       if (!element) {
+         AskSystemForLocation(allowed_types);
+       }
++      return;
++    }
++    if (delegate->Requests()[0]->request_type() ==
++        permissions::RequestType::kMultipleDownloads) {
++      // Denied, Chrome keeps the site blocked: a file each time a page opens,
++      // and none after it, even clicked for, with no word of it. Dismissed, it
++      // refuses these.
++      delegate->Dismiss(prompt_options);
+       return;
+     }
+     GURL origin = delegate->GetRequestingOrigin();
+@@ -2064,6 +2085,18 @@
+   if (permissions & RCPermissionNotifications) {
+     types.push_back(ContentSettingsType::NOTIFICATIONS);
+   }
++  if (permissions & RCPermissionDownloads) {
++    types.push_back(ContentSettingsType::AUTOMATIC_DOWNLOADS);
++  }
++  if (permissions & RCPermissionClipboard) {
++    types.push_back(ContentSettingsType::CLIPBOARD_READ_WRITE);
++  }
++  if (permissions & RCPermissionLocalNetwork) {
++    types.push_back(ContentSettingsType::LOCAL_NETWORK);
++  }
++  if (permissions & RCPermissionThisMac) {
++    types.push_back(ContentSettingsType::LOOPBACK_NETWORK);
++  }
+   ContentSetting setting = state > 0   ? CONTENT_SETTING_ALLOW
+                            : state < 0 ? CONTENT_SETTING_BLOCK
+                                        : CONTENT_SETTING_DEFAULT;
+@@ -2074,6 +2107,21 @@
+   }];
+ }
+ 
+++ (void)forgetBlockedDownloads {
++  [self whenStarted:^(HostContentSettingsMap* settings) {
++    constexpr auto kType = ContentSettingsType::AUTOMATIC_DOWNLOADS;
++    for (const ContentSettingPatternSource& site :
++         settings->GetSettingsForOneType(kType)) {
++      if (site.source == content_settings::ProviderType::kPrefProvider &&
++          site.GetContentSetting() == CONTENT_SETTING_BLOCK) {
++        settings->SetContentSettingCustomScope(site.primary_pattern,
++                                               site.secondary_pattern, kType,
++                                               CONTENT_SETTING_DEFAULT);
++      }
++    }
++  }];
++}
++
+ + (void)setAutomaticPictureInPicture:(NSInteger)state
+                            forOrigin:(NSString*)origin
+                         unlessChosen:(BOOL)unlessChosen {
+diff --git a/chrome/browser/download/download_request_limiter.cc b/chrome/browser/download/download_request_limiter.cc
+--- a/chrome/browser/download/download_request_limiter.cc
++++ b/chrome/browser/download/download_request_limiter.cc
+@@ -308,24 +308,16 @@
+ }
+ 
+ void DownloadRequestLimiter::TabDownloadState::OnUserInteraction() {
+-  // See PromptUserForDownload(): if there's no PermissionRequestManager, then
+-  // DOWNLOADS_NOT_ALLOWED is functionally equivalent to PROMPT_BEFORE_DOWNLOAD.
+-  bool no_permission_request_manager =
+-      (permissions::PermissionRequestManager::FromWebContents(web_contents()) ==
+-       nullptr);
+-
+   for (auto it = download_status_map_.begin();
+        it != download_status_map_.end();) {
+     ContentSetting setting =
+         GetAutoDownloadContentSetting(web_contents(), it->first.GetURL());
+     // If an origin has non-block content setting and does not have
+-    // |DOWNLOADS_NOT_ALLOWED| or |ALLOW_ALL_DOWNLOADS| status, remove
+-    // it from the map so that it is able to initiate one download
+-    // without asking the user.
+-    if (setting != CONTENT_SETTING_BLOCK && it->second != ALLOW_ALL_DOWNLOADS &&
+-        ((no_permission_request_manager &&
+-          it->second == DOWNLOADS_NOT_ALLOWED) ||
+-         it->second != DOWNLOADS_NOT_ALLOWED)) {
++    // |ALLOW_ALL_DOWNLOADS| status, remove it from the map so that it is able
++    // to initiate one download without asking the user. That's so for
++    // |DOWNLOADS_NOT_ALLOWED| in Rise: Chrome keeps refusing until the page is
++    // reloaded, and says so in its address bar, where Rise would say nothing.
++    if (setting != CONTENT_SETTING_BLOCK && it->second != ALLOW_ALL_DOWNLOADS) {
+       it = download_status_map_.erase(it);
+     } else {
+       ++it;

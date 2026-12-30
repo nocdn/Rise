@@ -1,0 +1,124 @@
+diff --git a/chrome/browser/rise/RiseChromium.h b/chrome/browser/rise/RiseChromium.h
+--- a/chrome/browser/rise/RiseChromium.h
++++ b/chrome/browser/rise/RiseChromium.h
+@@ -47,6 +47,12 @@
+ /// that checks before asking sees them allowed, and needs Rise's changes to them.
+ /// `permissions` are `RCPermission` flags, declared below.
+ + (void)setPermissions:(NSUInteger)permissions state:(NSInteger)state forOrigin:(NSString *)origin;
++/// Whether `origin`'s call or video may open its own floating window as its tab is left, as Meet's
++/// does: allowed (1), so without Chrome's question over the window, blocked (-1), or to ask (0).
++/// `unlessChosen` leaves a site alone that Chrome's question or settings have an answer for.
+++ (void)setAutomaticPictureInPicture:(NSInteger)state forOrigin:(NSString *)origin unlessChosen:(BOOL)unlessChosen;
++/// What Chrome has for that, from its question, its settings or Rise; 0 too before it has started.
+++ (NSInteger)automaticPictureInPictureForOrigin:(NSString *)origin;
+ /// Stops Chromium; call as the app terminates.
+ + (void)shutdown;
+ @end
+@@ -406,6 +412,9 @@
+ /// hasn't crashed, no dialog of its own (print preview, say) is over it, and it doesn't forbid it,
+ /// as a PDF without the right to print does.
+ @property (nonatomic, readonly) BOOL canPrint;
++/// Whether the page is in a call it opens a floating window of its own for as its tab is left, as
++/// Meet does: it uses the camera or microphone, has asked for the window, and isn't refused it.
++@property (nonatomic, readonly) BOOL opensOwnFloatingWindow;
+ /// Prints the page as Chrome's File > Print does, in Chrome's print preview over the page: the
+ /// frame with focus, or the PDF a PDF viewer shows rather than the viewer.
+ - (void)printPage;
+diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
+--- a/chrome/browser/rise/rise_bridge.mm
++++ b/chrome/browser/rise/rise_bridge.mm
+@@ -39,6 +39,8 @@
+ #include "base/scoped_observation.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "chrome/browser/ui/cocoa/l10n_util.h"
++#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
++#include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate.h"
+ #include "chrome/browser/profiles/profile_manager.h"
+@@ -161,6 +163,7 @@
+ #include "components/search_engines/template_url_service.h"
+ #include "content/browser/renderer_host/render_frame_host_impl.h"
+ #include "content/public/browser/host_zoom_map.h"
++#include "content/public/browser/media_session.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/navigation_entry.h"
+ #include "content/public/browser/navigation_handle.h"
+@@ -2071,6 +2074,44 @@
+   }];
+ }
+ 
+++ (void)setAutomaticPictureInPicture:(NSInteger)state
++                           forOrigin:(NSString*)origin
++                        unlessChosen:(BOOL)unlessChosen {
++  GURL url(base::SysNSStringToUTF8(origin));
++  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
++    return;
++  }
++  ContentSetting setting = state > 0   ? CONTENT_SETTING_ALLOW
++                           : state < 0 ? CONTENT_SETTING_BLOCK
++                                       : CONTENT_SETTING_DEFAULT;
++  [self whenStarted:^(HostContentSettingsMap* settings) {
++    constexpr auto kType = ContentSettingsType::AUTO_PICTURE_IN_PICTURE;
++    if (unlessChosen &&
++        settings->GetContentSetting(url, url, kType) != CONTENT_SETTING_ASK) {
++      return;
++    }
++    settings->SetContentSettingDefaultScope(url, GURL(), kType, setting);
++  }];
++}
++
+++ (NSInteger)automaticPictureInPictureForOrigin:(NSString*)origin {
++  GURL url(base::SysNSStringToUTF8(origin));
++  Profile* profile = g_started ? RiseProfile() : nullptr;
++  if (!profile || !url.is_valid()) {
++    return 0;
++  }
++  switch (HostContentSettingsMapFactory::GetForProfile(profile)
++              ->GetContentSetting(
++                  url, url, ContentSettingsType::AUTO_PICTURE_IN_PICTURE)) {
++    case CONTENT_SETTING_ALLOW:
++      return 1;
++    case CONTENT_SETTING_BLOCK:
++      return -1;
++    default:
++      return 0;
++  }
++}
++
+ + (void)setNotificationsAsk:(BOOL)ask {
+   [self whenStarted:^(HostContentSettingsMap* settings) {
+     settings->SetDefaultContentSetting(
+@@ -2818,6 +2859,32 @@
+     _contents->Stop();
+   }
+ }
++
++- (BOOL)opensOwnFloatingWindow {
++  content::MediaSession* session =
++      _contents ? content::MediaSession::GetIfExists(_contents) : nullptr;
++  if (!session || !MediaCaptureDevicesDispatcher::GetInstance()
++                       ->GetMediaStreamCaptureIndicator()
++                       ->IsCapturingUserMedia(_contents)) {
++    return NO;
++  }
++  const auto actions = session->GetMediaSessionActionsSync();
++  if (std::ranges::find(actions, media_session::mojom::MediaSessionAction::
++                                     kEnterAutoPictureInPicture) ==
++      actions.end()) {
++    return NO;
++  }
++  // As Chrome decides it, which takes having to ask for a no in a private window.
++  Profile* profile = Profile::FromBrowserContext(_contents->GetBrowserContext());
++  const GURL& url = _contents->GetLastCommittedURL();
++  ContentSetting setting =
++      HostContentSettingsMapFactory::GetForProfile(profile)->GetContentSetting(
++          url, url, ContentSettingsType::AUTO_PICTURE_IN_PICTURE);
++  return url.SchemeIs(url::kHttpsScheme) &&
++         (setting == CONTENT_SETTING_ALLOW ||
++          (setting == CONTENT_SETTING_ASK && !profile->IsOffTheRecord()));
++}
++
+ // As chrome::CanPrint and chrome::Print, for this page rather than the active tab of Chrome's
+ // tab strip, which needn't be the one Rise shows.
+ - (BOOL)canPrint {

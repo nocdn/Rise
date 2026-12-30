@@ -10,11 +10,15 @@
 //   Nor does native full screen, which would take the whole screen away.
 // - What's dragged out of a window goes on the drag pasteboard, and the drag ends there, with no
 //   picture of it on the screen.
+// - No other app opens, be it Finder, System Settings or the one a file or link is for: the log says
+//   which would have. Nor does macOS ask whether the app may show notifications; it's refused them,
+//   unless macOS already has an answer.
 // - macOS doesn't slow it down for being out of sight.
 //
 // RISE_ONSCREEN=1 turns all of it off, for what can only be tested in front. Ask first.
 #import "include/Offstage.h"
 #import <AppKit/AppKit.h>
+#import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
 
 static BOOL on, active;
@@ -166,6 +170,38 @@ static void Menus(void) {
     });
 }
 
+#pragma mark Other apps
+
+static void WouldOpen(id what) { fprintf(stderr, "Offstage: would open here: %s\n", [what description].UTF8String); }
+typedef void (^Opened)(NSRunningApplication *, NSError *);
+static void Finish(Opened opened) {
+    if (!opened) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ opened(nil, [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:nil]); });
+}
+static void OtherApps(void) {
+    Class workspace = NSWorkspace.class;
+    // As if it had, since nothing went wrong.
+    Replace(workspace, @selector(openURL:), ^BOOL(NSWorkspace *self, NSURL *url) { WouldOpen(url); return YES; });
+    Replace(workspace, @selector(openURL:configuration:completionHandler:), ^(NSWorkspace *self, NSURL *url, NSWorkspaceOpenConfiguration *how, Opened opened) {
+        WouldOpen(url); Finish(opened);
+    });
+    Replace(workspace, @selector(openURLs:withApplicationAtURL:configuration:completionHandler:), ^(NSWorkspace *self, NSArray<NSURL *> *urls, NSURL *app, NSWorkspaceOpenConfiguration *how, Opened opened) {
+        WouldOpen([NSString stringWithFormat:@"%@ with %@", [urls componentsJoinedByString:@", "], app]); Finish(opened);
+    });
+    Replace(workspace, @selector(openApplicationAtURL:configuration:completionHandler:), ^(NSWorkspace *self, NSURL *app, NSWorkspaceOpenConfiguration *how, Opened opened) {
+        WouldOpen(app); Finish(opened);
+    });
+    Replace(workspace, @selector(activateFileViewerSelectingURLs:), ^(NSWorkspace *self, NSArray<NSURL *> *urls) { WouldOpen(urls); });
+    Replace(workspace, @selector(selectFile:inFileViewerRootedAtPath:), ^BOOL(NSWorkspace *self, NSString *file, NSString *root) { WouldOpen(file ?: root); return YES; });
+    // Asked only where macOS has no answer yet, so it would come up on the screen.
+    Replace(UNUserNotificationCenter.class, @selector(requestAuthorizationWithOptions:completionHandler:), ^(UNUserNotificationCenter *self, UNAuthorizationOptions options, void (^answered)(BOOL, NSError *)) {
+        [self getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
+            if (settings.authorizationStatus == UNAuthorizationStatusNotDetermined) fprintf(stderr, "Offstage: macOS would ask here whether it may show notifications\n");
+            if (answered) answered(settings.authorizationStatus == UNAuthorizationStatusAuthorized, nil);
+        }];
+    });
+}
+
 __attribute__((constructor)) static void Start(void) {
     if ([NSProcessInfo.processInfo.environment[@"RISE_ONSCREEN"] isEqual:@"1"]) return;
     on = YES;
@@ -173,6 +209,6 @@ __attribute__((constructor)) static void Start(void) {
     // by which Chromium takes a process for one of its helpers.
     ProcessSerialNumber this = {0, kCurrentProcess};
     TransformProcessType(&this, kProcessTransformToBackgroundApplication);
-    Windows(); App(); Menus(); Drags();
+    Windows(); App(); Menus(); Drags(); OtherApps();
     awake = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep|NSActivityLatencyCritical reason:@"Rise's tests"];
 }

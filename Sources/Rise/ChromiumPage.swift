@@ -22,9 +22,13 @@ enum RisePages {
     static let components = URL(string: "rise://components")!
     /// Setting Rise up, in the first tab a new Rise opens, which Rise draws itself too.
     static let onboarding = URL(string: "rise://onboarding")!
+    /// Every permission a site can ask for, to try, which Rise draws itself as well.
+    static let debug = URL(string: "rise://debug")!
+    /// The site that page asks as: a real one's shape, at an address no one can have.
+    static let debugOrigin = "https://debug.rise:443"
     /// The page Rise draws for an address, rather than its engine; nil for any other.
     @MainActor static func nativePage(for url: URL) -> NativePage? {
-        isSame(url, components) ? ComponentsPage() : isSame(url, onboarding) ? OnboardingPage() : nil
+        isSame(url, components) ? ComponentsPage() : isSame(url, onboarding) ? OnboardingPage() : isSame(url, debug) ? DebugPage() : nil
     }
     /// The icon those have in the sidebar.
     @MainActor static let icon: NSImage = {
@@ -34,7 +38,7 @@ enum RisePages {
             image.draw(in: bounds.insetBy(dx: -3.6, dy: -3.6), from: .zero, operation: .sourceOver, fraction: 1); return true
         }
     }()
-    static func isNative(_ url: URL) -> Bool { isSame(url, components) || isSame(url, onboarding) }
+    static func isNative(_ url: URL) -> Bool { [components, onboarding, debug].contains { isSame(url, $0) } }
     /// The same one of Rise's pages, whatever's after its name.
     static func isSame(_ a: URL, _ b: URL) -> Bool {
         a.scheme?.lowercased() == "rise" && b.scheme?.lowercased() == "rise" && a.host?.lowercased() == b.host?.lowercased()
@@ -120,9 +124,35 @@ enum RisePages {
         case .microphone: kind = .microphone
         case .location: kind = .location
         case .notifications: setNotifications(permission, origin: origin); return
+        case .downloads: kind = .downloads
+        case .clipboard: kind = .clipboard
+        case .localNetwork: kind = .localNetwork
+        case .thisMac: kind = .thisMac
         }
         guard keepsSitePermissions else { return }
         RCEngine.setPermissions(kind.rawValue, state: permission == .allow ? 1 : permission == .block ? -1 : 0, forOrigin: origin)
+    }
+    /// Lets the sites refused several downloads, before Rise asked for them, download again (patch
+    /// 0065). Whether it's been done.
+    static func forgetBlockedDownloads() -> Bool {
+        guard isRunning, (RCEngine.self as AnyObject).responds(to: #selector(RCEngine.forgetBlockedDownloads)) else { return false }
+        RCEngine.forgetBlockedDownloads(); return true
+    }
+    /// Whether Chrome takes Rise's word for which sites open a floating window of their own as their
+    /// tab is left, as Meet's call does (patch 0064).
+    private static var sharesAutomaticPictureInPicture: Bool {
+        isRunning && (RCEngine.self as AnyObject).responds(to: #selector(RCEngine.setAutomaticPictureInPicture(_:forOrigin:unlessChosen:)))
+    }
+    /// `unlessChosen` leaves a site alone that Chrome's own question or settings have an answer for.
+    static func setAutomaticPictureInPicture(_ permission: SitePermission, origin: String, unlessChosen: Bool) {
+        guard sharesAutomaticPictureInPicture else { return }
+        RCEngine.setAutomaticPictureInPicture(permission == .allow ? 1 : permission == .block ? -1 : 0, forOrigin: origin, unlessChosen: unlessChosen)
+    }
+    /// Chrome's own answer for the site, whoever gave it.
+    static func automaticPictureInPicture(origin: String) -> SitePermission {
+        guard sharesAutomaticPictureInPicture else { return .ask }
+        let state = RCEngine.automaticPictureInPicture(forOrigin: origin)
+        return state > 0 ? .allow : state < 0 ? .block : .ask
     }
 }
 
@@ -133,6 +163,10 @@ enum RisePages {
 @MainActor final class ChromiumPage: NSObject, WebPage, RCBrowserViewDelegate {
     let browserView: RCBrowserView
     var view: NSView { browserView }
+    /// Whether the page is in a call it floats itself as its tab is left, as Meet does (patch 0064).
+    var opensOwnFloatingWindow: Bool {
+        browserView.responds(to: #selector(getter: RCBrowserView.opensOwnFloatingWindow)) && browserView.opensOwnFloatingWindow
+    }
     /// Find in the PDFs Chromium draws itself.
     let documentFinder = DocumentFinder()
     var onChange: ((WebPageChange) -> Void)?
@@ -317,6 +351,10 @@ enum RisePages {
             if permissions.contains(.microphone) { capabilities.append(.microphone) }
             if permissions.contains(.location) { capabilities.append(.location) }
             if permissions.contains(.notifications) { capabilities.append(.notifications) }
+            if permissions.contains(.downloads) { capabilities.append(.downloads) }
+            if permissions.contains(.clipboard) { capabilities.append(.clipboard) }
+            if permissions.contains(.localNetwork) { capabilities.append(.localNetwork) }
+            if permissions.contains(.thisMac) { capabilities.append(.thisMac) }
             guard let onPermissionRequest else { decide([]); return }
             onPermissionRequest(capabilities, SitePermissions.origin(URL(string: origin))) { decide($0 ? permissions : []) }
         }

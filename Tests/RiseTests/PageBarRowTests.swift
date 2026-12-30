@@ -143,13 +143,19 @@ import AppKit
                                     keyCode: binding.key == "\r" ? 36 : 51)!
         }
         XCTAssertFalse(browser.handleTabSwitchEvent(key("Command+Alt+Enter")), "Nothing asking, the keys are the page's")
+        let bar = browser.selectedBar, copy = bar.copyButton.frame.minX
         coordinator.request(in: tab.page.view, origin: origin, capabilities: [.camera]) { replies.append($0) }
+        bar.layoutSubtreeIfNeeded()
+        XCTAssertEqual(bar.permissionButton.frame.minX, copy, accuracy: 0.01, "Its icon has the place beside the extensions")
+        XCTAssertEqual(bar.copyButton.frame.minX, copy-PlainNavBar.Metrics.extensionStride, accuracy: 0.01, "And the rest move over for it")
         wait { coordinator.isShowingPrompt }
-        XCTAssertEqual(coordinator.panel.allowButton.hoverHint?.shortcut, "⌘⌥↩")
-        XCTAssertEqual(coordinator.panel.denyButton.hoverHint?.shortcut, "⌘⌥⌫")
+        XCTAssertEqual(coordinator.panel.allowButton.shortcut, "⌘⌥↩")
+        XCTAssertEqual(coordinator.panel.denyButton.shortcut, "⌘⌥⌫")
         XCTAssertTrue(browser.handleTabSwitchEvent(key("Command+Alt+Backspace")))
         XCTAssertEqual(replies, [false])
         wait { !coordinator.panel.isLeaving }
+        wait { bar.permissionButton.isHidden }; bar.layoutSubtreeIfNeeded()
+        XCTAssertEqual(bar.copyButton.frame.minX, copy, accuracy: 0.01, "Answered, they come back")
         coordinator.request(in: tab.page.view, origin: origin, capabilities: [.camera]) { replies.append($0) }
         wait { coordinator.isShowingPrompt }
         XCTAssertTrue(browser.handleTabSwitchEvent(key("Command+Alt+Enter")))

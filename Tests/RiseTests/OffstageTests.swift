@@ -25,4 +25,15 @@ import XCTest
         first.orderOut(nil)
         XCTAssertFalse(first.isKeyWindow)
     }
+    func testNoOtherAppOpens() throws {
+        _ = NSApplication.shared
+        try XCTSkipUnless(OffstageIsOn(), "RISE_ONSCREEN=1")
+        // Nothing opens these, so macOS itself would say it couldn't.
+        let url = try XCTUnwrap(URL(string: "rise-offstage-test://nothing")), app = URL(fileURLWithPath: "/nowhere/Nothing.app"), done = expectation(description: "Told"); done.expectedFulfillmentCount = 2
+        XCTAssertTrue(NSWorkspace.shared.open(url), "It's as if it had")
+        NSWorkspace.shared.open(url, configuration: .init()) { opened, error in XCTAssertNil(opened); XCTAssertEqual((error as? CocoaError)?.code, .userCancelled); done.fulfill() }
+        NSWorkspace.shared.openApplication(at: app, configuration: .init()) { _, error in XCTAssertEqual((error as? CocoaError)?.code, .userCancelled); done.fulfill() }
+        XCTAssertTrue(NSWorkspace.shared.selectFile("/nowhere", inFileViewerRootedAtPath: ""))
+        wait(for: [done], timeout: 5)
+    }
 }

@@ -48,6 +48,12 @@ enum TablerIcon {
     /// Tabler's outlined bell with its clapper, for notifications.
     static let bellWithClapper = bell+"M9 17v1a3 3 0 0 0 6 0v-1"
     static let mapPin = "M9 11a3 3 0 1 0 6 0a3 3 0 0 0-6 0M17.657 16.657l-4.243 4.243a2 2 0 0 1-2.827 0l-4.244-4.243a8 8 0 1 1 11.314 0z"
+    static let download = "M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M7 11l5 5l5-5M12 4v12"
+    static let clipboard = "M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2"
+    static let wifi = "M12 18h.01M9.172 15.172a4 4 0 0 1 5.656 0M6.343 12.343a8 8 0 0 1 11.314 0M3.515 9.515c4.686-4.687 12.284-4.687 17 0"
+    static let laptop = "M3 19h18M5 7a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"
+    /// In the picture of files coming down.
+    static let arrowDown = "M12 5v14M18 13l-6 6l-6-6"
     /// Tabler's clapper, lowered a unit so the filled bell keeps a gap above it.
     static let bellClapper = "M10 20h4a2 2 0 0 1-4 0"
 

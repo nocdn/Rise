@@ -6,6 +6,8 @@ final class TabDetachmentTests: XCTestCase {
     @MainActor private func browser() -> BrowserController {
         _ = NSApplication.shared
         let browser = BrowserController(sessionURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("session.json"), restore: false)
+        // Its own size, not the last one saved: in a wide window the page's split target reaches where a tab's let go.
+        browser.window?.setFrameAutosaveName(""); browser.window?.setContentSize(NSSize(width: 1000, height: 700))
         browser.showWindow(nil)
         browser.sidebar.crossingClick = {}; browser.sidebar.detachmentClick = {}
         return browser

@@ -1,0 +1,16 @@
+diff --git a/chrome/services/mac_notifications/mac_notification_service_un.mm b/chrome/services/mac_notifications/mac_notification_service_un.mm
+--- a/chrome/services/mac_notifications/mac_notification_service_un.mm
++++ b/chrome/services/mac_notifications/mac_notification_service_un.mm
+@@ -845,9 +845,9 @@
+     callback.Run();  // IN-TEST
+     return;
+   }
+-  base::mac::OpenSystemSettingsPane(
+-      base::mac::SystemSettingsPane::kNotifications,
+-      base::apple::MainBundleIdentifier());
++  // Not in Rise, whose service asks as it starts (MacNotificationProviderImpl)
++  // rather than as a site does: without macOS's leave, System Settings would
++  // open every time Rise does.
+ }
+ 
+ void MacNotificationServiceUN::InitializeDeliveredNotifications() {

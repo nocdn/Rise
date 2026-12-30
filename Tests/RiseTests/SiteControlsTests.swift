@@ -27,6 +27,52 @@ final class SiteControlsTests: XCTestCase {
         store.setAutomaticPictureInPicture(false, origin: origin)
         XCTAssertFalse(SitePermissions(preferences: defaults).automaticPictureInPicture(origin: origin))
     }
+    /// One switch, for Rise's floating video and for a site's own window, as Meet's call has.
+    @MainActor func testAutomaticPictureInPictureIsOneSwitchWithChromes() {
+        let suite = "Rise.PiPTests.\(UUID())", defaults = UserDefaults(suiteName: suite)!, meet = "https://meet.example.com:443"
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var chrome: [String: SitePermission] = [:]
+        func store() -> SitePermissions {
+            let store = SitePermissions(preferences: defaults)
+            store.chromesPictureInPicture = { chrome[$0] ?? .ask }
+            store.tellChromePictureInPicture = { value, origin, unlessChosen in
+                if unlessChosen, chrome[origin] != nil { return }
+                chrome[origin] = value == .ask ? nil : value
+            }
+            return store
+        }
+        let first = store()
+        XCTAssertTrue(first.automaticPictureInPicture(origin: meet), "On from the start")
+        XCTAssertNil(chrome[meet], "But Chrome still asks for a site that's been let do nothing")
+        first.set(.allow, for: .camera, origin: meet)
+        XCTAssertEqual(chrome[meet], .allow, "A site let use the camera opens its call's window without asking again")
+        first.set(.allow, for: .microphone, origin: meet); first.set(.block, for: .camera, origin: meet)
+        XCTAssertEqual(chrome[meet], .allow, "It still has the microphone")
+        first.set(.ask, for: .microphone, origin: meet)
+        XCTAssertNil(chrome[meet], "With neither, Chrome asks again")
+        // Turned off, it stays off, whatever else the site's allowed, and after a relaunch.
+        first.setAutomaticPictureInPicture(false, origin: meet); first.set(.allow, for: .camera, origin: meet)
+        XCTAssertEqual(chrome[meet], .block); XCTAssertFalse(first.automaticPictureInPicture(origin: meet))
+        chrome = [:]; let second = store(); second.shareChoices()
+        XCTAssertEqual(chrome[meet], .block, "Turned off before Rise could tell Chrome, Chrome hears of it at launch")
+        second.setAutomaticPictureInPicture(true, origin: meet); XCTAssertEqual(chrome[meet], .allow)
+        second.reset(origin: meet); XCTAssertEqual(chrome[meet], .allow, "The site's own choice stays as its permissions are reset")
+        // A no to Chrome's own question is a no to the switch, until it's turned on.
+        let other = "https://other.example.com:443"
+        chrome[other] = .block; second.set(.allow, for: .camera, origin: other); second.shareChoices()
+        XCTAssertEqual(chrome[other], .block); XCTAssertFalse(second.automaticPictureInPicture(origin: other))
+        second.set(.ask, for: .camera, origin: other); XCTAssertEqual(chrome[other], .block, "Nor is it forgotten with the camera")
+        second.setAutomaticPictureInPicture(true, origin: other); XCTAssertTrue(second.automaticPictureInPicture(origin: other)); XCTAssertEqual(chrome[other], .allow)
+        // Reset, a site only let make calls is as it was.
+        let third = "https://third.example.com:443"
+        second.set(.allow, for: .camera, origin: third); second.reset(origin: third)
+        XCTAssertNil(chrome[third]); XCTAssertNil((defaults.dictionary(forKey: SitePermissions.preferenceKey) as? [String: [String: String]])?[third])
+        // A private window's choices are its own.
+        let hidden = SitePermissions(preferences: defaults, remembers: false); var told = 0
+        hidden.tellChromePictureInPicture = { _, _, _ in told += 1 }
+        hidden.set(.allow, for: .camera, origin: third); hidden.setAutomaticPictureInPicture(false, origin: third); hidden.reset(origin: third)
+        XCTAssertEqual(told, 0)
+    }
     @MainActor private func browser(at address: String, _ defaults: UserDefaults) -> BrowserController {
         _ = NSApplication.shared
         let browser = BrowserController(sessionURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), restore: false, preferences: defaults)
@@ -86,7 +132,7 @@ final class SiteControlsTests: XCTestCase {
         // Without the engine, More is a menu too.
         menus = []; browser.presentContextMenu = { menu, _, _ in menus.append(menu) }
         choose(try XCTUnwrap(decided.items.last))
-        XCTAssertEqual(menus.first?.items.filter { !$0.isSeparatorItem }.map(\.title), ["Copy URL", "Site Information", "Save Page Screenshot…", "Split View", "Search Engine", "Theme", "AI Provider", "Gmail Preview Category", "Hide Notification Counts", "Show Repository Under Pull and Merge Request Tabs", "Live Page While Expanding Peek", "Animate Developer Tools", "Simulated Full Screen", "Clear Browsing History…", "Microphone", "Location"])
+        XCTAssertEqual(menus.first?.items.filter { !$0.isSeparatorItem }.map(\.title), ["Copy URL", "Site Information", "Save Page Screenshot…", "Split View", "Search Engine", "Theme", "AI Provider", "Gmail Preview Category", "Hide Notification Counts", "Show Repository Under Pull and Merge Request Tabs", "Live Page While Expanding Peek", "Animate Developer Tools", "Simulated Full Screen", "Clear Browsing History…", "Microphone", "Location", "Multiple Downloads", "Clipboard", "Local Network", "Apps on This Mac"])
         XCTAssertFalse(browser.cookieConsent.isEnabled(for: tab.url))
         let privacy = browser.riseSettingRows("privacy")
         XCTAssertEqual(privacy.first?["key"] as? String, "notificationPermission")
@@ -216,7 +262,7 @@ final class SiteControlsTests: XCTestCase {
         for offset in 0..<3 { prompt.noteReload(at: start+70+Double(offset)) }
         XCTAssertFalse(prompt.panel.isPresented)
     }
-    @MainActor func testPermissionPanelDismissalReversalAndAllowCompleteOnlyOnce() throws {
+    @MainActor func testPermissionCardDismissalReversalAndAllowCompleteOnlyOnce() throws {
         _ = NSApplication.shared
         let suite = "Rise.PromptTests.\(UUID())", defaults = UserDefaults(suiteName: suite)!
         let browser = BrowserController(sessionURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), restore: false, preferences: defaults)
@@ -232,20 +278,37 @@ final class SiteControlsTests: XCTestCase {
             while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         }
         coordinator.request(in: tab.page.view, origin: origin, capabilities: [.camera]) { replies.append($0) }
-        // Its icon grows in, then Find's panel comes down from under the bar with the question.
+        // Its icon grows in, then the card opens out of it with the question.
         wait { coordinator.isShowingPrompt }
         XCTAssertTrue(coordinator.isShowingPrompt)
         let question = try XCTUnwrap(panel.question)
         XCTAssertEqual(question.heading, "Camera permissions"); XCTAssertEqual(question.message, "Let example.com use your camera?")
         let bar = browser.selectedBar
-        XCTAssertFalse(bar.permissionButton.isHidden); XCTAssertTrue(bar.permissionButton.frame.maxX <= bar.settingsButton.frame.minX)
+        XCTAssertFalse(bar.permissionButton.isHidden); XCTAssertGreaterThan(bar.permissionButton.frame.minX, bar.copyButton.frame.maxX)
+        XCTAssertGreaterThan(bar.copyButton.frame.minX, bar.settingsButton.frame.maxX, "Right of the site controls and the copy button")
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            XCTAssertNotNil(panel.panel.layer?.animation(forKey: CardMotionAnimator.inKeys[0]) as? CASpringAnimation, "On the cards' motion, as an extension's popup")
+        }
         XCTAssertTrue(panel.superview === browser.root); XCTAssertEqual(panel.frame.maxX, browser.pageShadow.frame.maxX, accuracy: 1)
-        wait { !panel.isMoving }
-        XCTAssertEqual(panel.panel.frame.minY, PlainNavBar.Metrics.height+FindBar.top, accuracy: 1, "It rests where Find's does")
-        XCTAssertEqual(panel.panel.frame.height, FindBar.rowHeight)
-        // As Find's chevrons and close: 26 by 28, a point apart, 8 from the edge.
-        XCTAssertEqual(panel.allowButton.frame.size, NSSize(width: 26, height: 28)); XCTAssertEqual(panel.denyButton.frame.minX-panel.allowButton.frame.maxX, 1)
-        XCTAssertEqual(panel.panel.frame.width-panel.denyButton.frame.maxX, 8)
+        let card = panel.panel.convert(panel.panel.bounds, to: browser.root), icon = bar.permissionButton.convert(bar.permissionButton.bounds, to: browser.root)
+        XCTAssertEqual(card.minY, icon.maxY+ExtensionPopup.gap, accuracy: 0.5, "As far under its icon as an extension's popup is under its button")
+        XCTAssertEqual(card.maxX, icon.maxX, accuracy: 0.5, "Their right edges in line")
+        XCTAssertEqual(card.width, PermissionCard.width)
+        // The picture and the two answers are the same way in from every side, and their corners run alongside the card's.
+        let picture = panel.picture.frame, deny = panel.denyButton.frame, allow = panel.allowButton.frame
+        XCTAssertEqual([picture.minX, picture.minY, card.width-picture.maxX], Array(repeating: PermissionCard.inset, count: 3))
+        XCTAssertEqual([deny.minX, card.width-allow.maxX, card.height-deny.maxY, card.height-allow.maxY], Array(repeating: PermissionCard.inset, count: 4))
+        XCTAssertEqual(allow.minX-deny.maxX, PermissionCard.inset); XCTAssertEqual(allow.width, deny.width)
+        for part in [panel.picture, panel.denyButton, panel.allowButton] as [NSView] { XCTAssertEqual(part.layer?.cornerRadius, FindBar.radius-PermissionCard.inset) }
+        XCTAssertEqual(panel.allowButton.accessibilityLabel(), "Allow: Let example.com use your camera?")
+        XCTAssertEqual(panel.allowButton.shortcut, KeyboardShortcut("Command+Alt+Enter")?.display, "Its keys show as it's pointed at")
+        // A narrow page, as beside another in a split, has a narrower one that stays on it.
+        let frame = panel.frame; panel.frame.size.width = 240; panel.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThanOrEqual(panel.panel.frame.minX, ExtensionPopup.margin); XCTAssertLessThanOrEqual(panel.panel.frame.maxX, 240)
+        panel.frame = frame; panel.layoutSubtreeIfNeeded()
+        // An open find panel has its place, and the card goes under it.
+        panel.stackOffset = FindBar.rowHeight+FindBar.top
+        XCTAssertEqual(panel.panel.frame.minY, panel.topInset+2*FindBar.top+FindBar.rowHeight); panel.stackOffset = 0
         // Its icon puts it away unanswered, its icon staying, and brings it back.
         coordinator.togglePrompt()
         XCTAssertFalse(coordinator.isShowingPrompt); XCTAssertEqual(replies, []); XCTAssertNotNil(bar.requestedPermission)
@@ -257,6 +320,9 @@ final class SiteControlsTests: XCTestCase {
         coordinator.request(in: tab.page.view, origin: origin, capabilities: [.camera]) { replies.append($0) }
         XCTAssertTrue(coordinator.isShowingPrompt); XCTAssertEqual(replies, [])
         panel.denyButton.performClick(nil)
+        XCTAssertEqual(replies, [], "A press as it comes down was meant for the page")
+        wait { CACurrentMediaTime()-panel.presentedAt > PermissionCard.deafFor }
+        panel.denyButton.performClick(nil)
         XCTAssertEqual(replies, [false, false], "The page hears at once")
         replies = [false]
         coordinator.cancel()
@@ -265,7 +331,7 @@ final class SiteControlsTests: XCTestCase {
         XCTAssertEqual(replies, [false]); XCTAssertEqual(browser.sitePermissions.permission(.camera, origin: origin), .ask)
         coordinator.request(in: tab.page.view, origin: origin, capabilities: [.camera]) { replies.append($0) }
         // Asked again while the last goes, it comes down once that one has gone.
-        wait { coordinator.isShowingPrompt }
+        wait { coordinator.isShowingPrompt && CACurrentMediaTime()-panel.presentedAt > PermissionCard.deafFor }
         panel.allowButton.performClick(nil)
         XCTAssertEqual(replies, [false, true]); XCTAssertEqual(browser.sitePermissions.permission(.camera, origin: origin), .allow)
         coordinator.request(in: tab.page.view, origin: origin, capabilities: [.camera, .microphone]) { replies.append($0) }
@@ -281,7 +347,9 @@ final class SiteControlsTests: XCTestCase {
     @MainActor func testPermissionQuestionsAreShortQuestions() {
         let cases: [([SiteCapability], String)] = [([.notifications], "Let a.com send notifications?"), ([.location], "Let a.com use your location?"),
                                                    ([.camera, .microphone], "Let a.com use your camera and mic?"), ([.camera], "Let a.com use your camera?"),
-                                                   ([.microphone], "Let a.com use your microphone?")]
+                                                   ([.microphone], "Let a.com use your microphone?"), ([.downloads], "Let a.com download several files?"),
+                                                   ([.clipboard], "Let a.com read your clipboard?"), ([.localNetwork], "Let a.com connect to devices on your network?"),
+                                                   ([.thisMac], "Let a.com connect to apps on your Mac?")]
         let suite = "Rise.ResetTests.\(UUID())", defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let permissions = SitePermissions(preferences: defaults), origin = "https://a.com:443"
@@ -293,7 +361,117 @@ final class SiteControlsTests: XCTestCase {
         XCTAssertEqual(permissions.permission(.camera, origin: "https://b.com:443"), .allow, "Other sites keep theirs")
         XCTAssertEqual(SitePermissions(preferences: defaults).permission(.camera, origin: origin), .ask, "And it's saved")
         for (capabilities, message) in cases { XCTAssertEqual(PermissionQuestion(host: "a.com", capabilities: capabilities).message, message) }
-        let text = PermissionQuestion(host: "a.com", capabilities: [.camera]).text(theme: .neutral, font: .systemFont(ofSize: 13))
-        XCTAssertEqual(text.attribute(.foregroundColor, at: 4, effectiveRange: nil) as? NSColor, SiteCapability.camera.accent(.neutral), "The site is in the camera's colour")
+        XCTAssertEqual(cases.map { PermissionQuestion(host: "a.com", capabilities: $0.0).asks },
+                       ["Get notifications?", "Use your location?", "Use your camera and microphone?", "Use your camera?", "Use your microphone?",
+                        "Download several files?", "Read your clipboard?", "Connect to devices on your network?", "Connect to apps on your Mac?"])
+        // On one line, at the card's width, whatever it asks.
+        for (capabilities, _) in cases {
+            let words = NSAttributedString(string: PermissionQuestion(host: "a.com", capabilities: capabilities).asks, attributes: [.font: NSFont.systemFont(ofSize: 15, weight: .semibold)])
+            XCTAssertLessThan(words.size().width+4, PermissionCard.width-2*PermissionCard.textInset, words.string)
+        }
+    }
+    @MainActor func testARefusalIsKeptOnlyForWhatPagesAskByThemselves() throws {
+        _ = NSApplication.shared
+        let suite = "Rise.RefusalTests.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+        let browser = BrowserController(sessionURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), restore: false, preferences: defaults)
+        defer { browser.permissionCoordinator.cancel(); browser.saveWork?.cancel(); browser.window?.orderOut(nil); defaults.removePersistentDomain(forName: suite) }
+        let tab = browser.addTab(); tab.requestedURL = URL(string: "https://example.com")
+        browser.showWindow(nil); browser.update()
+        let origin = try XCTUnwrap(SitePermissions.origin(tab.url)), coordinator = browser.permissionCoordinator; var replies: [Bool] = []
+        for capability in SiteCapability.allCases {
+            // Left rather than answered, as by another tab being chosen, nothing's kept.
+            coordinator.request(in: tab.page.view, origin: origin, capabilities: [capability]) { replies.append($0) }; coordinator.cancel()
+            XCTAssertFalse(browser.sitePermissions.hasDecision(capability, origin: origin), capability.title)
+            coordinator.request(in: tab.page.view, origin: origin, capabilities: [capability]) { replies.append($0) }; coordinator.resolve(false)
+            XCTAssertEqual(browser.sitePermissions.permission(capability, origin: origin), [.localNetwork, .thisMac].contains(capability) ? .block : .ask, capability.title)
+        }
+        XCTAssertEqual(replies, Array(repeating: false, count: 2*SiteCapability.allCases.count))
+        // Then it isn't asked again, and the site controls have it, to change.
+        coordinator.request(in: tab.page.view, origin: origin, capabilities: [.thisMac]) { replies.append($0) }
+        XCTAssertEqual(replies.last, false); XCTAssertNil(browser.selectedBar.requestedPermission)
+        XCTAssertTrue(browser.makeSiteControlsMenu().items.contains { $0.title == "Apps on This Mac" })
+        XCTAssertFalse(browser.makeSiteControlsMenu().items.contains { $0.title == "Multiple Downloads" })
+    }
+    @MainActor func testSitesOnceRefusedDownloadsAreLetGoOfOnce() {
+        let suite = "Rise.DownloadTests.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let permissions = SitePermissions(preferences: defaults); var told: [String] = [], ready = false
+        permissions.tellChrome = { value, capability, _ in told.append("\(value.rawValue) \(capability.rawValue)") }
+        permissions.forgetBlockedDownloads = { if ready { told.append("forgotten") }; return ready }
+        permissions.set(.block, for: .downloads, origin: "https://a.com:443"); told = []
+        permissions.shareChoices(); XCTAssertEqual(told, ["block downloads"], "Not before Chromium can")
+        ready = true; told = []
+        permissions.shareChoices(); XCTAssertEqual(told, ["forgotten", "block downloads"], "Before what's been chosen since")
+        told = []; permissions.shareChoices(); XCTAssertEqual(told, ["block downloads"], "And once")
+    }
+    @MainActor func testAllowThisTimeLastsUntilTheSiteIsClosedAndNeverPastQuitting() {
+        let suite = "Rise.ThisTimeTests.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var chrome: [String: SitePermission] = [:], floats: [String: SitePermission] = [:]
+        func store(remembers: Bool = true) -> SitePermissions {
+            let store = SitePermissions(preferences: defaults, remembers: remembers)
+            store.tellChrome = { chrome["\($1.rawValue) \($2)"] = $0 }
+            store.chromesPictureInPicture = { floats[$0] ?? .ask }
+            store.tellChromePictureInPicture = { value, origin, unlessChosen in if !unlessChosen || floats[origin] ?? .ask == .ask { floats[origin] = value } }
+            return store
+        }
+        let meet = "https://meet.example:443", other = "https://other.example:443", first = store()
+        first.set(.allow, for: .microphone, origin: meet)
+        first.allowThisTime([.camera, .microphone], origin: meet, site: meet)
+        XCTAssertEqual(first.permission(.camera, origin: meet), .allow); XCTAssertTrue(first.isThisTime(.camera, origin: meet))
+        XCTAssertFalse(first.isThisTime(.microphone, origin: meet), "What's allowed for good stays so")
+        XCTAssertEqual(floats[meet], .allow, "And its call may float meanwhile")
+        XCTAssertFalse(first.decidedSites.contains { $0.capability == .camera }, "It's no decision to list in settings")
+        chrome["camera \(meet)"] = .allow // As Chrome's asking leaves it.
+        first.endThisTime { [meet, other] }
+        XCTAssertEqual(first.permission(.camera, origin: meet), .allow, "Still open")
+        first.endThisTime { [other] }
+        XCTAssertEqual(first.permission(.camera, origin: meet), .ask); XCTAssertEqual(chrome["camera \(meet)"], .ask)
+        XCTAssertEqual(first.permission(.microphone, origin: meet), .allow)
+        // Asked for from a frame of another site's, it lasts while that site's page is open.
+        first.allowThisTime([.location], origin: other, site: meet); first.endThisTime { [meet] }
+        XCTAssertEqual(first.permission(.location, origin: other), .allow)
+        first.endThisTime { [] }; XCTAssertEqual(first.permission(.location, origin: other), .ask)
+        // Decided for good meanwhile, or reset, it isn't for this time any more.
+        first.allowThisTime([.camera], origin: other, site: other); first.set(.block, for: .camera, origin: other); first.endThisTime { [] }
+        XCTAssertEqual(first.permission(.camera, origin: other), .block); XCTAssertEqual(chrome["camera \(other)"], .block)
+        first.allowThisTime([.location], origin: other, site: other); first.reset(origin: other)
+        XCTAssertEqual(first.permission(.location, origin: other), .ask); XCTAssertEqual(chrome["location \(other)"], .ask)
+        // Rise quits, or crashes, with the site open: Chrome, which kept it, is told as Rise next starts.
+        let third = "https://third.example:443"
+        first.allowThisTime([.camera], origin: third, site: third); chrome["camera \(third)"] = .allow
+        XCTAssertEqual(floats[third], .allow)
+        let next = store(); XCTAssertEqual(next.permission(.camera, origin: third), .ask)
+        next.shareChoices()
+        XCTAssertEqual(chrome["camera \(third)"], .ask); XCTAssertEqual(floats[third], .ask); XCTAssertEqual(chrome["microphone \(meet)"], .allow)
+        XCTAssertNil(defaults.dictionary(forKey: SitePermissions.passingKey))
+    }
+    @MainActor func testAllowThisTimeEndsWithTheTabAndIsntOfferedInPrivate() throws {
+        _ = NSApplication.shared
+        let suite = "Rise.ThisTimeTabTests.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+        let browser = BrowserController(sessionURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), restore: false, preferences: defaults)
+        defer { browser.permissionCoordinator.cancel(); browser.saveWork?.cancel(); browser.window?.orderOut(nil); defaults.removePersistentDomain(forName: suite) }
+        let tab = browser.addTab(); tab.requestedURL = URL(string: "https://example.com")
+        browser.showWindow(nil); browser.update()
+        let origin = try XCTUnwrap(SitePermissions.origin(tab.url)); var replies: [Bool] = []
+        browser.permissionCoordinator.request(in: tab.page.view, origin: origin, capabilities: [.camera]) { replies.append($0) }
+        browser.permissionCoordinator.resolve(.allowThisTime)
+        XCTAssertEqual(replies, [true]); XCTAssertTrue(browser.sitePermissions.isThisTime(.camera, origin: origin))
+        let menu = browser.makePermissionItem(.camera, origin: origin).submenu
+        XCTAssertEqual(menu?.items.map(\.title), ["Ask Every Time", "Allow This Time", "Allow", "Block"])
+        XCTAssertEqual(menu?.items.filter { $0.state == .on }.map(\.title), ["Allow This Time"])
+        browser.closeTab(tab.id)
+        XCTAssertEqual(browser.sitePermissions.permission(.camera, origin: origin), .ask)
+        // It's on a right-click of Allow, but not in a private window.
+        let card = PermissionCard(); card.frame.size = NSSize(width: 600, height: 400); var answers: [PermissionCard.Answer] = []
+        card.answer = { answers.append($0) }
+        for offered in [false, true] {
+            card.ask(PermissionQuestion(host: "a.com", capabilities: [.camera]), offersThisTime: offered) { _ in nil }; card.present()
+            XCTAssertEqual(card.allowButton.makeMenu?()?.items.map(\.title), offered ? ["Allow This Time"] : nil)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(PermissionCard.deafFor+0.05))
+        let item = try XCTUnwrap(card.allowButton.makeMenu?()?.items.first)
+        _ = item.target?.perform(item.action, with: item)
+        XCTAssertEqual(answers, [.allowThisTime])
     }
 }

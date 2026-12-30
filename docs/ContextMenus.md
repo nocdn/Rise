@@ -81,6 +81,11 @@ checkable actions. Cookie dismissal and YouTube autoplay default off on desktop;
 Automatic PiP and link preloading default on. Cookie dismissal and PiP follow the
 current site, while preloading and YouTube autoplay are browser-wide (the latter
 also in Settings → Tabs; see `docs/YouTubeAutoplay.md`).
+Automatic PiP is the one switch for Rise's floating video and for a floating window
+of the site's own, as Meet's call has: Rise keeps Chrome's automatic
+picture-in-picture setting for the site in step with it (engine patch 0064). On, a
+site let use the camera or microphone opens its call's window without Chrome's
+question; a no in Chrome's settings, or to that question, shows as off.
 Explicit choices persist. The site controls don't repeat these four; Developer Mode
 remains in Develop. iOS keeps its existing cookie-dismissal default.
 

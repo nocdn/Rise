@@ -18,6 +18,7 @@
 <key>NSMicrophoneUsageDescription</key><string>Allow websites you choose to use your microphone, and dictate in the chat.</string>
 <!-- Sharing a screen with its sound (as Google Meet asks) records system audio: without this, macOS refuses it without asking. -->
 <key>NSAudioCaptureUsageDescription</key><string>Allow websites you share your screen with to hear your Mac's sound too.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Open pages on your network, and allow websites you choose to connect to devices on it.</string>
 <key>NSLocationUsageDescription</key><string>Allow websites you choose to use your location.</string>
 <!-- Only fields marked for one-time codes are offered them; otherwise macOS checks every field focused, which flashes the first time. -->
 <key>NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac</key><true/>

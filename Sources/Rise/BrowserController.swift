@@ -423,6 +423,7 @@ import RiseCore
         tabPictures = TabPictureStore(folder: sessionURL.deletingLastPathComponent().appendingPathComponent("Tab Pictures"))
         let window = BrowserWindow(contentRect: NSRect(x: 0, y: 0, width: 1496, height: 944), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         super.init(window: window)
+        sitePermissions.onChange = { [weak self] in self?.refreshDebug() }
         signedInPages.isPrivate = isPrivate; linkPullRequests.summaries.isPrivate = isPrivate
         if ChromiumEngine.isRunning, !isPrivate {
             syncedTabMetadata = SyncedTabMetadata(icons: suggestionFavicons)
@@ -1124,6 +1125,8 @@ import RiseCore
         refreshTabScroll()
         nowPlaying.setNeedsRefresh()
         refreshTabHoverCard(); refreshGroupIconPicker(); refreshPersonCalendar(); refreshPullRequestTabs(); preloadGmailInbox(); preloadProtonMailInbox(); preloadChatInbox(); preloadCalendarAgenda()
+        // What a site was let use for this time ends with its last page: closed, gone elsewhere or asleep.
+        sitePermissions.endThisTime { Set((tabs+allPeekTabs).compactMap { $0.page.url == nil ? nil : SitePermissions.origin($0.url) }) }
         // The Window menu, Mission Control and the Dock's list tell a private window apart.
         let name = isPrivate ? "Private Browsing" : "Rise"
         window?.title = (selectedTab?.title).map { "\($0) — \(name)" } ?? name

@@ -1,17 +1,27 @@
 import AppKit
 import UserNotifications
 
+/// What hangs from a page's bar over the page: a permission's card, and the notices.
+@MainActor protocol PageBarPanel: NSView {
+    /// The height of the bar over the page, and the bookmarks bar's under it.
+    var topInset: CGFloat { get set }
+    /// How far below Find's place it sits, clear of an open find panel.
+    var stackOffset: CGFloat { get set }
+    var developer: Bool { get set }
+}
+
 /// A single native prompt owns its completion. Its ✕, tab changes and navigation deny it once;
-/// a permission can only be saved by choosing its ✓. A click elsewhere leaves the prompt, and its
+/// a permission can only be given by choosing Allow. A click elsewhere leaves the prompt, and its
 /// icon in the bar puts it away unanswered and brings it back.
 @MainActor final class PermissionCoordinator: NSObject, UNUserNotificationCenterDelegate {
     weak var browser: BrowserController?
-    /// The prompt: Find's panel, coming down from under the asking page's bar.
-    let panel = PermissionPanel()
+    /// The prompt: a card out of its icon in the asking page's bar.
+    let panel = PermissionCard()
     /// The page asking, as its view, and the bar over it, whose icon for what it asks shows meanwhile.
     private weak var requestingWebView: NSView?
     private weak var requestingBar: PlainNavBar?
-    private var reply: ((Bool) -> Void)?
+    /// Given the answer, and whether it was chosen, rather than the page or its tab being left.
+    private var reply: ((PermissionCard.Answer, _ chosen: Bool) -> Void)?
     var requestNotificationAuthorization: (@escaping (Bool) -> Void) -> Void = { done in
         guard Bundle.main.bundleIdentifier != nil else { done(false); return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { allowed, _ in
@@ -23,6 +33,11 @@ import UserNotifications
         panel.applyTheme(browser.theme)
         panel.answer = { [weak self] in self?.resolve($0) }
         panel.onGone = { [weak self] in self?.panelGone() }
+        // The pages under the card would otherwise take its pointer for their own hover.
+        panel.onPointer = { [weak browser] inside in
+            guard let browser else { return }
+            if inside { (browser.tabs+[browser.peekTab].compactMap { $0 }).forEach { browser.setCovered(true, $0) } } else { browser.updatePeekCovers() }
+        }
     }
     private let pages = NSHashTable<AnyObject>.weakObjects()
     /// Only for an engine from before Chrome showed sites' notifications itself (patch 0039).
@@ -58,17 +73,20 @@ import UserNotifications
         let documentURL = browser.page(showing: web)?.url
         let waiting = Waiting(origin: origin, capabilities: capabilities, completion: completion)
         self.waiting = waiting
-        reply = { [weak self, weak browser, weak web] allowed in
+        reply = { [weak self, weak browser, weak web] answer, chosen in
+            let allowed = answer != .deny
             guard let browser, let web, web.window === browser.window else { waiting.answer(false); return }
             let finish: (Bool) -> Void = { [weak web, weak browser] granted in
                 guard let browser, let web, browser.page(showing: web)?.url == documentURL, web.window === browser.window else { waiting.answer(false); return }
-                if granted { capabilities.forEach { browser.sitePermissions.set(.allow, for: $0, origin: origin) } }
+                if granted, answer == .allowThisTime { browser.sitePermissions.allowThisTime(capabilities, origin: origin, site: SitePermissions.origin(documentURL)) }
+                else if granted { capabilities.forEach { browser.sitePermissions.set(.allow, for: $0, origin: origin) } }
+                else if chosen, !allowed { capabilities.filter(\.keepsRefusal).forEach { browser.sitePermissions.set(.block, for: $0, origin: origin) } }
                 waiting.answer(granted)
             }
             if allowed && capabilities.contains(.notifications), let self { self.requestNotificationAuthorization(finish) }
             else { finish(allowed) }
         }
-        question = PermissionQuestion(host: url.host ?? origin, capabilities: capabilities)
+        question = PermissionQuestion(host: PermissionQuestion.host(of: origin), capabilities: capabilities)
         // Its icon shows in the bar over the asking page, and the prompt comes down under it.
         let bar = browser.allPageBarTabs.first { $0.tab.page.view === web }?.bar ?? browser.selectedBar
         requestingBar = bar
@@ -108,7 +126,14 @@ import UserNotifications
         guard reply != nil, let question, !panel.isPresented, !panel.isLeaving, let browser,
               let web = requestingWebView, web.window === browser.window else { return }
         snoozed = false
-        panel.ask(question)
+        let origin = waiting?.origin
+        // Only the page's own icon: a frame's site mustn't ask under it. In a private window every
+        // answer lasts only as long as the window.
+        panel.ask(question, offersThisTime: !browser.isPrivate) { [weak browser, weak web] theme in
+            guard let browser, let web, let tab = (browser.tabs+browser.allPeekTabs).first(where: { $0.page.view === web }),
+                  SitePermissions.origin(tab.url) == origin else { return nil }
+            return tab.favicon(for: theme)
+        }
         layoutPanel()
         panel.present()
     }
@@ -117,9 +142,15 @@ import UserNotifications
         guard let browser, let web = requestingWebView ?? (panel.isHidden ? nil : lastPageView) else { return }
         lastPageView = web
         Self.place(panel, over: web, in: browser)
+        if let bar = requestingBar ?? leavingBar, reply != nil || !panel.isHidden {
+            bar.layoutSubtreeIfNeeded()
+            let icon = bar.permissionButton
+            if !icon.isHidden { panel.iconFrame = icon.convert(icon.bounds, to: panel) }
+            panel.refreshPicture()
+        }
     }
     /// `panel` over `web`'s page, under its bar, in front of the pages and behind Find, held below an open find panel.
-    static func place(_ panel: PermissionPanel, over web: NSView, in browser: BrowserController) {
+    static func place(_ panel: any PageBarPanel, over web: NSView, in browser: BrowserController) {
         if let peek = browser.peekTab, peek.page.view === web, let clip = browser.peekCard?.subviews.first {
             let find = browser.findBars[peek.id]
             if panel.superview !== clip {
@@ -147,13 +178,14 @@ import UserNotifications
     private weak var lastPageView: NSView?
     func applyTheme(_ theme: RiseTheme) { panel.applyTheme(theme) }
     /// Answered, the page hears at once, and the prompt goes back up under the bar, its icon then going.
-    func resolve(_ allowed: Bool) {
+    func resolve(_ allowed: Bool) { resolve(allowed ? .allow : .deny) }
+    func resolve(_ answer: PermissionCard.Answer, chosen: Bool = true) {
         guard let completion = reply else { return }
         reply = nil; requestingWebView = nil; waiting = nil; snoozed = false
         pendingShow?.cancel(); pendingShow = nil
         let bar = requestingBar; requestingBar = nil
         if panel.isPresented || panel.isLeaving { leavingBar = bar; panel.hide() } else { removeIcon(from: bar) }
-        completion(allowed)
+        completion(answer, chosen)
     }
     private func removeIcon(from bar: PlainNavBar?) {
         // A page asking again from the same bar meanwhile keeps its icon.
@@ -161,7 +193,7 @@ import UserNotifications
         bar.requestedPermission = nil; browser?.layoutChrome()
     }
     func cancel(for web: NSView? = nil) {
-        if web == nil || requestingWebView === web { resolve(false) }
+        if web == nil || requestingWebView === web { resolve(.deny, chosen: false) }
     }
     /// A page that asked again while one went gets its prompt once it's gone, unless its icon
     /// put the prompt away.

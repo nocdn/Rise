@@ -145,7 +145,7 @@ A tab with a Peek shows the Peek's icon at the end of its row. Hover over that i
 - ⭐ **Floating video**: when you leave Rise while a video plays with sound, the video floats in its own small window. Drag or flick it into a corner. Pinch to resize it, also from another app, or drag one of its edges or corners. Flick it past the side of the screen to tuck it away. The same thin strip of it stays on the screen whatever its size, and it grows a little when you point at it. Click the tucked window, or flick it back out, and it goes back to where you tucked it from. Right-click it to play, pause or untuck it.
 - ⭐ **Now Playing**: when media plays in a tab that you left, a card at the bottom of the sidebar has its controls. Short sounds, such as a site's notification sound, do not show a card.
 - **Tab audio**: a tab that plays sound has a button to pause or mute it.
-- ⭐ **Meet's floating window**: move it with two fingers on its title bar, and flick it into a corner.
+- ⭐ **Meet's floating window**: when you leave a Google Meet call's tab, the call opens in its own small window. Move it with two fingers on its title bar, and flick it into a corner. To stop it from opening by itself, go to the call's tab and turn off View → Page Options → Automatic PiP, which also turns off Rise's floating video for that site. Meet has a setting of its own for this too, in a call's Settings → General.
 - **YouTube**: videos that you open wait for you to press play. Turn autoplay on in Settings → Tabs or View → Page Options.
 
 ### Privacy, permissions and notifications
@@ -153,7 +153,7 @@ A tab with a Peek shows the Peek's icon at the end of its row. Hover over that i
 - ⭐ **Private windows**: choose File → New Private Window, or press ⇧⌘N. A private window is dark with a hint of purple. Its cookies, history and site data are forgotten when the last private window closes. Right-click a link or a bookmark to open it in a private window.
 - ⭐ **Ad blocking**: Rise has uBlock Origin built in. Uncheck Block Ads and Trackers in the site controls to turn it off for a site.
 - **Cookie banners**: Rise closes cookie banners for you. Turn this off in View → Page Options.
-- **Site permissions**: Rise asks before a site can use your camera, microphone or location. Your answer stays for that site. Press ⌥⌘Return to allow or ⌥⌘⌫ to deny.
+- **Site permissions**: Rise asks before a site can use your camera, microphone or location, send notifications, download several files, read your clipboard, or connect to devices on your network or apps on your Mac. A card opens below the icon in the page bar, with a picture of what the site gets. **Allow** stays for that site. Right-click Allow for **Allow This Time**, which stops when you close the site's last tab, go to a different site or quit Rise. **Don't Allow** refuses this one request, but Rise remembers it for your network and your Mac, because sites ask for those each time they load. Change an answer in the site controls. Press ⌥⌘Return to allow or ⌥⌘⌫ to deny.
 - **Notifications**: allowed sites, such as Google Chat, show their notifications in Notification Centre.
 - ⭐ **Passkeys**: use Touch ID, security keys such as YubiKeys, password manager extensions, or your phone.
 - ⭐ **Link preloading**: turn on View → Page Options → Preload Links on Hover to load links before you click them. It is off by default.

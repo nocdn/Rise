@@ -65,7 +65,7 @@ struct Corner {
     /// Its radius in the set, or `own` with the set off.
     func callAsFunction(_ own: CGFloat) -> CGFloat { StyleSet.isOn ? radius : own }
     /// For a shape a few points inside another, following its corner. In the set it's the step
-    /// that's within a point, if there is one; only the closest shapes fall between two.
+    /// that's within a point, if there is one; a few shapes fall between two.
     static func inside(_ outer: CGFloat, by gap: CGFloat) -> CGFloat {
         let exact = max(0, outer-gap)
         guard StyleSet.isOn else { return exact }

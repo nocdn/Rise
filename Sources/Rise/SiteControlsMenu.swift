@@ -63,7 +63,7 @@ import AppKit
     }
 
     /// What a site can be let use from its controls, shown there once it has been answered.
-    static let siteControlCapabilities: [SiteCapability] = [.camera, .microphone, .location]
+    static let siteControlCapabilities: [SiteCapability] = [.camera, .microphone, .location, .downloads, .clipboard, .localNetwork, .thisMac]
 
     private func submenuItem(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: ""), submenu = NSMenu(title: title)
@@ -99,11 +99,14 @@ import AppKit
 
     /// Whether a site may use `capability`: asking each time, allowed or blocked.
     func makePermissionItem(_ capability: SiteCapability, origin: String) -> NSMenuItem {
-        let current = sitePermissions.permission(capability, origin: origin)
-        return submenuItem(capability.title, SitePermission.allCases.map { permission in
-            menuItem(permission == .ask ? "Ask Every Time" : permission == .allow ? "Allow" : "Block", checked: current == permission) { [weak self] in
+        let thisTime = sitePermissions.isThisTime(capability, origin: origin), current = sitePermissions.permission(capability, origin: origin)
+        var items = SitePermission.allCases.map { permission in
+            menuItem(permission == .ask ? "Ask Every Time" : permission == .allow ? "Allow" : "Block", checked: !thisTime && current == permission) { [weak self] in
                 self?.setSitePermission(permission, for: capability, origin: origin)
             }
-        })
+        }
+        // As the prompt let it, until the site's closed.
+        if thisTime { items.insert(menuItem("Allow This Time", checked: true) {}, at: 1) }
+        return submenuItem(capability.title, items)
     }
 }

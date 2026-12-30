@@ -82,8 +82,9 @@ import RiseCore
                     print("SET", theme.isDark ? "DARK " : "LIGHT", specimen.component.name, "|", specimen.specification.map { "\($0.key): \($0.value)" }.joined(separator: "; "))
                 }
             }
-            // A tab in a group is 2 pt inside its card, too close for the step below.
-            XCTAssertEqual(corners, [.radius(4), .radius(8), .radius(10), .radius(12), .radius(16), .full])
+            // A tab in a group is 2 pt inside its card, too close for the step below, and a
+            // permission's picture is 6 pt inside its own, halfway between two.
+            XCTAssertEqual(corners, [.radius(4), .radius(6), .radius(8), .radius(10), .radius(12), .radius(16), .full])
             // The tab switcher is Light in both themes, so Dark has its shadow and border as well.
             let drawnIn = theme.isDark ? [true, false] : [false]
             let allowed = Set(drawnIn.flatMap { dark in [Lift.resting, .raised, .floating].map { lift -> String in

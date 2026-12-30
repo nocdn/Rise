@@ -1,28 +1,5 @@
 import AppKit
 
-/// What a site asks to use, in as few words as say it: a question ending in "?", its site in the
-/// colour of what's asked for.
-struct PermissionQuestion {
-    let heading: String, message: String, host: String
-    let icon: String, capability: SiteCapability
-    init(host: String, capabilities: [SiteCapability]) {
-        let (subject, use): (String, String)
-        if capabilities == [.notifications] { (subject, use) = ("Notification", "send notifications") }
-        else if capabilities == [.location] { (subject, use) = ("Location", "use your location") }
-        else if Set(capabilities) == [.camera, .microphone] { (subject, use) = ("Camera and microphone", "use your camera and mic") }
-        else if capabilities.first == .camera { (subject, use) = ("Camera", "use your camera") }
-        else { (subject, use) = ("Microphone", "use your microphone") }
-        heading = "\(subject) permissions"; message = "Let \(host) \(use)?"; self.host = host
-        capability = capabilities.first ?? .camera; icon = capability.tablerIcon
-    }
-    func text(theme: RiseTheme, font: NSFont) -> NSAttributedString {
-        let text = NSMutableAttributedString(string: message, attributes: [.font: font, .foregroundColor: theme.text])
-        let site = (message as NSString).range(of: host)
-        if site.location != NSNotFound { text.addAttribute(.foregroundColor, value: capability.accent(theme), range: site) }
-        return text
-    }
-}
-
 /// Find's buttons, a check or a cross, which takes its colour while the pointer is on it.
 final class PermissionChoiceButton: ChromeButton {
     var restingTint = NSColor.gray { didSet { tint() } }
@@ -31,17 +8,16 @@ final class PermissionChoiceButton: ChromeButton {
     private func tint() { contentTintColor = hover ? hoverTint : restingTint }
 }
 
-/// A site asking to use something, in Find's panel, coming down from under the page bar as it
-/// does: its icon in the colour of what's asked for, the question, then Allow and Don't Allow as
-/// Find's chevrons and close are. Only they answer it; its icon in the bar puts it away and
-/// brings it back. Covers the asking page and clips to it; only the panel takes clicks.
-@MainActor final class PermissionPanel: FlippedView {
+/// Something done to a page, or offered for it, in Find's panel, coming down from under the page bar
+/// as it does: an icon, a line of words, then Revert, or a check and a cross as Find's chevrons and
+/// close are. Covers the page and clips to it; only the panel takes clicks.
+@MainActor final class PermissionPanel: FlippedView, PageBarPanel {
     static let iconSize: CGFloat = 16, textX: CGFloat = 12+16+7, buttonsWidth: CGFloat = 2*26+1
     static let font = NSFont.systemFont(ofSize: 13)
     let panel = CardPanel(isLit: false)
     private let content = FlippedView()
     private var stripes: DeveloperStripes!
-    /// Asking for a developer mode page, it takes the page's bar's stripes, as Find's panel does,
+    /// Over a developer mode page, it takes the page's bar's stripes, as Find's panel does,
     /// and its buttons the red of that bar's icons.
     var developer = false { didSet { if developer != oldValue { applyTheme(theme) } } }
     private let icon = NSImageView()
@@ -63,7 +39,6 @@ final class PermissionChoiceButton: ChromeButton {
     private var slide = MotionSpring(0), stack = MotionSpring(0)
     private var link: CADisplayLink?, lastTick: CFTimeInterval?
     private var theme = RiseTheme.neutral
-    private(set) var question: PermissionQuestion?
     private(set) var isPresented = false
     /// The page bar's height, which the panel comes down from under.
     var topInset: CGFloat = 0 { didSet { if topInset != oldValue { needsLayout = true } } }
@@ -126,29 +101,19 @@ final class PermissionChoiceButton: ChromeButton {
         revertButton.hoverTint = SiteCapability.location.accent(theme)
         fill()
     }
-    func ask(_ question: PermissionQuestion) { self.question = question; notice = nil; fill() }
-    func tell(_ notice: Notice) { self.notice = notice; noticeAsks = false; question = nil; fill() }
-    func offer(_ notice: Notice) { self.notice = notice; noticeAsks = true; question = nil; fill() }
+    func tell(_ notice: Notice) { self.notice = notice; noticeAsks = false; fill() }
+    func offer(_ notice: Notice) { self.notice = notice; noticeAsks = true; fill() }
     /// Revert's hint, with the key that reverts while it can.
     func setRevertShortcut(_ shortcut: String) { revertButton.setHoverHint("Revert", shortcut: shortcut) }
     private func fill() {
         allowButton.isHidden = !hasChoice; denyButton.isHidden = !hasChoice; revertButton.isHidden = hasChoice
-        if let notice {
-            icon.image = notice.image; icon.contentTintColor = notice.accent(theme)
-            text.attributedStringValue = notice.text(theme, Self.font)
-            panel.setAccessibilityLabel(notice.message)
-            needsLayout = true
-            return
-        }
-        guard let question else { return }
-        icon.image = TablerIcon.image(question.icon, size: Self.iconSize, description: question.heading)
-        icon.contentTintColor = question.capability.accent(theme)
-        text.attributedStringValue = question.text(theme: theme, font: Self.font)
-        panel.setAccessibilityLabel(question.message)
-        allowButton.setAccessibilityLabel("Allow: \(question.message)")
+        guard let notice else { return }
+        icon.image = notice.image; icon.contentTintColor = notice.accent(theme)
+        text.attributedStringValue = notice.text(theme, Self.font)
+        panel.setAccessibilityLabel(notice.message)
         needsLayout = true
     }
-    /// Its icon, the question in full where it fits, and the buttons.
+    /// Its icon, the words in full where they fit, and the buttons.
     private var panelWidth: CGFloat {
         let words = ceil(text.attributedStringValue.size().width)+4
         let widest = max(FindBar.width, min(FindBar.width+140, bounds.width-2*FindBar.margin))

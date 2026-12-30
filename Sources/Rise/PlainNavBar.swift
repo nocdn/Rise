@@ -191,6 +191,8 @@ import RiseCore
                 permissionButton.setAccessibilityLabel(requestedPermission.title)
             }
             popsPermission = oldValue == nil && requestedPermission != nil
+            // The page's other icons make room for it, unless its place is still there.
+            if popsPermission, !permissionLeaving { slideRow(asFor: permissionButton) }
             if requestedPermission != nil { stopPermissionLeaving() }
             else if oldValue != nil { permissionLeaves() }
             needsLayout = true; updateFieldControls(animated: true)
@@ -234,6 +236,7 @@ import RiseCore
     private func permissionLeaves() {
         permissionLeaving = leave(permissionButton) { [weak self] in
             guard let self, self.permissionLeaving else { return }
+            self.slideRow(asFor: self.permissionButton)
             self.stopPermissionLeaving(); self.needsLayout = true; self.updateFieldControls(animated: false)
         }
     }
@@ -321,7 +324,15 @@ import RiseCore
     private var url: URL?, title = ""
     private(set) var pageZoom: CGFloat = 1
     var showsZoom: Bool { url != nil && !PageZoom.isActual(pageZoom) }
-    private var zoomLeaving: UUID?, animateZoomLayout = false
+    private var zoomLeaving: UUID?
+    /// An icon has come into the row or left it, and the rest spring to their new places.
+    private var slidesRow = false
+    /// That icon, which has a motion of its own.
+    private weak var rowGuest: ChromeButton?
+    private func slideRow(asFor button: ChromeButton) {
+        guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        slidesRow = true; rowGuest = button
+    }
     /// Remove its slot immediately, keeping only the fading icon at its old position. The
     /// surrounding controls spring into their new slots, including when they're not hovered.
     func setPageZoom(_ zoom: CGFloat, animated: Bool) {
@@ -331,7 +342,7 @@ import RiseCore
         pageZoom = zoom
         let motion = animated && window != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if wasShown != showsZoom {
-            animateZoomLayout = motion
+            if motion { slideRow(asFor: zoomButton) }
             zoomLeaving = nil
             if !showsZoom, motion, zoomButton.alphaValue > 0 {
                 let token = UUID(); zoomLeaving = token
@@ -478,20 +489,21 @@ import RiseCore
     private var fieldControls: [SidebarHoverButton] { [zoomButton, copyButton, settingsButton] }
     private var showsPermission: Bool { url != nil && (requestedPermission != nil || permissionLeaving) }
     private var showsCurrency: Bool { url != nil && (replacedCurrencyCode != nil || currencyLeaving) }
-    /// The page's buttons, as the extensions' are: what it's zoomed to and asking for while it
-    /// is, its controls and its address's copy, for any page with an address.
+    /// The page's buttons, as the extensions' are: its controls and its address's copy, for any page
+    /// with an address, and what it's zoomed to while it is; then what it's asking for, right beside
+    /// the extensions.
     private var pageButtons: [SidebarHoverButton] {
         guard url != nil else { return [] }
-        let leading = (showsPermission ? [permissionButton] : []) + [settingsButton]
         let optional = (showsZoom ? [zoomButton] : []) + (showsCurrency ? [currencyButton] : [])
         // A bar with buttons of its own after the copy button keeps it beside them.
-        return trailingButtons.isEmpty ? leading + [copyButton] + optional : leading + optional + [copyButton]
+        let row = trailingButtons.isEmpty ? [settingsButton, copyButton] + optional : [settingsButton] + optional + [copyButton]
+        return row + (showsPermission ? [permissionButton] : [])
     }
 
     override func layout() {
         super.layout()
-        let moveControls = animateZoomLayout
-        animateZoomLayout = false
+        let moveControls = slidesRow, guest = rowGuest
+        slidesRow = false; rowGuest = nil
         let scale = window?.backingScaleFactor ?? 2, mid = Metrics.midY
         let oldField = field.presentation() ?? field
         let fieldPosition = oldField.position, fieldWidth = oldField.bounds.width
@@ -516,7 +528,7 @@ import RiseCore
         for (index, button) in pageButtons.enumerated() {
             let from = button.layer?.presentation()?.position ?? button.layer?.position
             button.frame = NSRect(x: rowCentre(index)-14, y: mid-14, width: 28, height: 28)
-            if moveControls, button !== zoomButton, let layer = button.layer, let from {
+            if moveControls, button !== guest, let layer = button.layer, let from {
                 // A fast reversal can already be at its new destination. Retire the old trip
                 // even then, rather than let it carry on towards the previous slot and snap back.
                 springControl(layer, keyPath: "position", from: from, to: layer.position)
@@ -525,8 +537,8 @@ import RiseCore
         zoomButton.isHidden = !showsZoom && zoomLeaving == nil
         permissionButton.isHidden = !showsPermission; currencyButton.isHidden = !showsCurrency
         if developerProgress > 0.5, let start = developerControlsMinX {
-            // Leftwards from developer mode's buttons, the prices' icon nearest them.
-            let staying = (showsPermission ? [permissionButton] : []) + (showsCurrency ? [currencyButton] : [])
+            // Leftwards from developer mode's buttons, what the page asks for nearest them.
+            let staying = (showsCurrency ? [currencyButton] : []) + (showsPermission ? [permissionButton] : [])
             for (index, button) in staying.reversed().enumerated() {
                 button.frame = NSRect(x: start-8-28-Metrics.extensionStride*CGFloat(index), y: mid-14, width: 28, height: 28)
             }
@@ -811,8 +823,8 @@ import RiseCore
     /// while the pointer's on either and fade as it leaves, as they did in the field.
     private func hoverArea(contains point: NSPoint) -> Bool {
         if fieldRect.contains(point) { return true }
-        // Up to the copy button, or the prices' icon past it, which shows them as hovering them does.
-        let end = max(copyButton.frame.maxX, showsZoom ? zoomButton.frame.maxX : 0, showsCurrency ? currencyButton.frame.maxX : 0)
+        // Up to the copy button, or the icons past it, which show them as hovering them does.
+        let end = max(copyButton.frame.maxX, showsZoom ? zoomButton.frame.maxX : 0, showsCurrency ? currencyButton.frame.maxX : 0, showsPermission ? permissionButton.frame.maxX : 0)
         guard url != nil, end > fieldRect.maxX else { return false }
         return NSRect(x: fieldRect.maxX, y: 0, width: end-fieldRect.maxX, height: bounds.height).contains(point)
     }

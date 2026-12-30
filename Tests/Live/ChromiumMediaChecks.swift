@@ -1145,7 +1145,10 @@ private final class HeaderRecordingServer {
         browser.select(muted.id)
         _ = try await value("v.play(); 0", in: muted)
         try await Task.sleep(for: .milliseconds(150))
-        browser.sitePermissions.setAutomaticPictureInPicture(false, origin: try XCTUnwrap(SitePermissions.origin(muted.url)))
+        // Chromium keeps it too, in the profile these checks share, so it's put back for the next one.
+        let origin = try XCTUnwrap(SitePermissions.origin(muted.url))
+        browser.sitePermissions.setAutomaticPictureInPicture(false, origin: origin)
+        defer { browser.sitePermissions.tellChromePictureInPicture(.ask, origin, false) }
         _ = browser.addTab()
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertNil(browser.pictureInPicture.panel, "The site's Automatic Picture-In-Picture setting is respected")

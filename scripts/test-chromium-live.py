@@ -1,6 +1,6 @@
 """Rise's features on Chromium pages in an actual Rise window.
 
-    python3 scripts/test-chromium-live.py [peek|features|extensions|upgrade|profile|settings|passkeys|scripts|app|float|capture|tools|youtube|media|devtools|certificates|path/to/Check.swift]
+    python3 scripts/test-chromium-live.py [peek|features|extensions|upgrade|profile|settings|passkeys|scripts|app|float|capture|tools|youtube|media|devtools|certificates|calls|permissions|access|path/to/Check.swift]
 
 peek: Peek's motion, frame by frame (Tests/Live/ChromiumPeekBenchmarks.swift).
 features: history after a relaunch, downloads, find, permissions, picture in picture and the
@@ -23,6 +23,15 @@ certificates: a site asking for a client certificate gets macOS's chooser, on a 
 client.badssl.com (Tests/Live/ChromiumClientCertificateChecks.swift). It puts a test identity, and
 badssl.com's public client certificate, in a keychain of its own for the run (not the login keychain),
 granted to Rise's signing team so nothing asks for a password, and deletes that keychain after.
+calls: a call's own floating window, as Meet's, opens by itself as its tab is left, and Rise's
+Automatic PiP turns it off and on (Tests/Live/ChromiumCallChecks.swift), on a page served locally at
+Meet's address, with Chromium's made-up camera.
+permissions: a site's permission request, as a card under its icon in the page bar, answered with real
+clicks, and what Chrome keeps of each answer, Allow This Time's until the site is left
+(Tests/Live/ChromiumPermissionChecks.swift), on pages served and with a camera made up as calls' are.
+access: the rest a site asks for on that card: several downloads, the clipboard (read, never shown or
+changed), devices on the network and apps on this Mac, which are two servers of the check's own
+(Tests/Live/ChromiumAccessChecks.swift).
 scripts: Rise's page scripts and messages, in frames of both sites (Tests/Live/ChromiumScriptChecks.swift).
 profile: a copy of the everyday profile (~/Library/Application Support/Rise, or RISE_PROFILE_SOURCE)
 opens intact in this build (Tests/Live/ChromiumProfileCopyChecks.swift), with its key from Rise's
@@ -75,13 +84,16 @@ checks = {"peek": "ChromiumPeekBenchmarks.swift", "features": "ChromiumFeatureCh
           "youtube": "ChromiumYouTubeChecks.swift", "media": "ChromiumMediaChecks.swift",
           "scripts": "ChromiumScriptChecks.swift", "app": "ChromiumAppChecks.swift", "devtools": "ChromiumDevToolsChecks.swift",
           "certificates": "ChromiumClientCertificateChecks.swift", "profile": "ChromiumProfileCopyChecks.swift",
-          "settings": "ChromiumSettingsPagesChecks.swift"}
+          "settings": "ChromiumSettingsPagesChecks.swift", "calls": "ChromiumCallChecks.swift",
+          "permissions": "ChromiumPermissionChecks.swift", "access": "ChromiumAccessChecks.swift"}
 check = sys.argv[1] if len(sys.argv) > 1 else "peek"
 # Checks written as XCTest cases, with pages at the HTTPS addresses they name.
 fixtures = check in ("youtube", "media")
+# Those, and the others with pages at such addresses.
+serves_fixtures = fixtures or check in ("calls", "permissions", "access")
 fixture_hosts = ["www.youtube.com", "youtube.com", "videos.example", "other.example", "media.example",
                  "fullscreen.example", "example.com", "vimeo.com", "mail.google.com", "mail.proton.me", "calendar.google.com", "github.com", "lamps.example", "runs.example",
-                 "chat.google.com", "contacts.google.com", "clients6.google.com"]
+                 "chat.google.com", "contacts.google.com", "clients6.google.com", "meet.google.com"]
 if check not in checks and not check.endswith(".swift"):
     raise SystemExit(f"Unknown check {check}; choose from {', '.join(checks)}.")
 
@@ -183,7 +195,7 @@ if check in ("features", "float") or check.endswith(".swift"):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=30", "-f", "lavfi",
                     "-i", "sine=frequency=440", "-t", "30", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
                     "-shortest", str(folder / "clip.mp4")], check=True)
-if check in ("features", "scripts", "float", "capture", "tools", "passkeys", "devtools", "upgrade") or check.endswith(".swift"):
+if check in ("features", "scripts", "float", "capture", "tools", "passkeys", "devtools", "upgrade", "access") or check.endswith(".swift"):
     # Two sites: localhost and 127.0.0.1 are different sites.
     ports = []
     for _ in range(2):
@@ -210,7 +222,7 @@ if check == "features" or check.endswith(".swift"):
     # rise-check.test is an ordinary site to the filter lists, which leave local addresses alone.
     arguments = ["--autoplay-policy=no-user-gesture-required", "--use-fake-device-for-media-stream",
                  "--host-resolver-rules=MAP rise-check.test 127.0.0.1, MAP *.rise-check.test 127.0.0.1, MAP other-check.test 127.0.0.1, MAP pagead2.googlesyndication.com 127.0.0.1"]
-if fixtures:
+if serves_fixtures:
     # One HTTPS server for every fixture address, with a certificate made for the run.
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=rise-check",
                     "-keyout", str(folder / "fixture-key.pem"), "-out", str(folder / "fixture-cert.pem")], check=True, capture_output=True)
@@ -221,6 +233,12 @@ if fixtures:
                                     stdout=subprocess.DEVNULL, stderr=open(folder / "fixture-server.log", "w")))
     arguments = ["--autoplay-policy=no-user-gesture-required", "--ignore-certificate-errors",
                  "--host-resolver-rules=" + ", ".join(f"MAP {host} 127.0.0.1:{secure_port}" for host in fixture_hosts)]
+    if check in ("calls", "permissions"):
+        arguments.append("--use-fake-device-for-media-stream")
+    if check == "access":
+        # The sites are out on the web, the first of the two local servers is a device on the network,
+        # and the second is this Mac's own.
+        arguments.append(f"--ip-address-space-overrides=127.0.0.1:{secure_port}=public,127.0.0.1:{ports[0]}=local")
 if check == "tools":
     # A company's own GitLab server, on the local site.
     arguments = ["--host-resolver-rules=MAP gitlab.rise-check.test 127.0.0.1"]
