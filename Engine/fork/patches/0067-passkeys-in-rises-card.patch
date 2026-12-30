@@ -1,0 +1,939 @@
+diff --git a/chrome/app/framework.exports b/chrome/app/framework.exports
+--- a/chrome/app/framework.exports
++++ b/chrome/app/framework.exports
+@@ -31,6 +31,10 @@
+ _OBJC_METACLASS_$_RCFrame
+ _OBJC_CLASS_$_RCDownload
+ _OBJC_METACLASS_$_RCDownload
++_OBJC_CLASS_$_RCPasskeyOption
++_OBJC_METACLASS_$_RCPasskeyOption
++_OBJC_CLASS_$_RCPasskeyStep
++_OBJC_METACLASS_$_RCPasskeyStep
+ _OBJC_CLASS_$_RCContextMenu
+ _OBJC_CLASS_$_RCExtensionShortcut
+ _OBJC_CLASS_$_RCExtensionMenuItem
+diff --git a/chrome/app/framework.order b/chrome/app/framework.order
+--- a/chrome/app/framework.order
++++ b/chrome/app/framework.order
+@@ -44,6 +44,10 @@
+ _OBJC_METACLASS_$_RCFrame
+ _OBJC_CLASS_$_RCDownload
+ _OBJC_METACLASS_$_RCDownload
++_OBJC_CLASS_$_RCPasskeyOption
++_OBJC_METACLASS_$_RCPasskeyOption
++_OBJC_CLASS_$_RCPasskeyStep
++_OBJC_METACLASS_$_RCPasskeyStep
+ _OBJC_CLASS_$_RCContextMenu
+ _OBJC_CLASS_$_RCExtensionShortcut
+ _OBJC_CLASS_$_RCExtensionMenuItem
+diff --git a/chrome/browser/rise/BUILD.gn b/chrome/browser/rise/BUILD.gn
+--- a/chrome/browser/rise/BUILD.gn
++++ b/chrome/browser/rise/BUILD.gn
+@@ -21,6 +21,8 @@
+     "rise_bridge.mm",
+     "rise_browser_window.cc",
+     "rise_browser_window.h",
++    "rise_passkeys.h",
++    "rise_passkeys.mm",
+   ]
+   deps = [
+     ":rise",
+@@ -64,7 +66,10 @@
+     "//chrome/browser/ui/translate",
+     "//chrome/browser/ui/user_education",
+     "//chrome/browser/ui/views:bubble_anchor_util_views",
++    "//chrome/browser/ui/views/webauthn",
++    "//chrome/browser/ui/webauthn",
+     "//chrome/browser/ui/webui/tab_search:mojo_bindings",
++    "//chrome/browser/webauthn",
+     "//chrome/common/rise:mojom",
+     "//components/content_settings/core/browser",
+     "//components/download/public/common:public",
+@@ -76,6 +81,7 @@
+     "//components/spellcheck/browser",
+     "//components/spellcheck/common",
+     "//content/public/browser",
++    "//device/fido",
+     "//mojo/public/cpp/bindings",
+     "//net",
+     "//skia",
+diff --git a/chrome/browser/rise/RiseChromium.h b/chrome/browser/rise/RiseChromium.h
+--- a/chrome/browser/rise/RiseChromium.h
++++ b/chrome/browser/rise/RiseChromium.h
+@@ -133,6 +133,126 @@
+   RCPermissionThisMac = 1 << 7,
+ };
+ 
++/// Where a page's request for a passkey or security key has got to.
++typedef NS_ENUM(NSInteger, RCPasskeyStepKind) {
++  /// Choosing one of `options`: passkeys, or where to look for one or save it.
++  RCPasskeyStepChoose,
++  /// Using the only one of `options`, the likeliest.
++  RCPasskeyStepConfirm,
++  /// Waiting for a security key to be plugged in and touched.
++  RCPasskeyStepTouchKey,
++  /// The key's PIN: its own, a first one, or a new one it won't work without.
++  RCPasskeyStepEnterPIN,
++  RCPasskeyStepSetPIN,
++  RCPasskeyStepChangePIN,
++  /// Touching the key once more, after its PIN.
++  RCPasskeyStepTouchKeyAgain,
++  /// Adding a fingerprint to the key, `progress` along, and one it didn't know.
++  RCPasskeyStepAddFingerprint,
++  RCPasskeyStepRetryFingerprint,
++  /// Choosing one of the accounts in `options`.
++  RCPasskeyStepChooseAccount,
++  /// Scanning `code` with a phone, which then connects, and is where the rest is done.
++  RCPasskeyStepScanCode,
++  RCPasskeyStepConnectPhone,
++  RCPasskeyStepUsePhone,
++  /// Bluetooth, which reaching a phone needs: turned on from here, or in System Settings, or
++  /// allowed there.
++  RCPasskeyStepTurnOnBluetooth,
++  RCPasskeyStepBluetoothIsOff,
++  RCPasskeyStepAllowBluetooth,
++  /// Saving a passkey on this Mac, on a key, or from a private window.
++  RCPasskeyStepSaveOnThisMac,
++  RCPasskeyStepSaveOnKey,
++  RCPasskeyStepSaveFromPrivate,
++  /// It didn't work: see `problem`.
++  RCPasskeyStepProblem,
++};
++
++/// Why a request for a passkey didn't work.
++typedef NS_ENUM(NSInteger, RCPasskeyProblem) {
++  RCPasskeyProblemNone,
++  RCPasskeyProblemTimedOut,
++  /// A key the site doesn't know, or one it already has.
++  RCPasskeyProblemWrongKey,
++  RCPasskeyProblemAlreadySaved,
++  /// None on this Mac for the site.
++  RCPasskeyProblemNoPasskeys,
++  /// The key can't do what the site wants, or has no room left.
++  RCPasskeyProblemUnsupported,
++  RCPasskeyProblemKeyFull,
++  /// Too many wrong PINs: until it's plugged in again, or until it's reset.
++  RCPasskeyProblemKeyLocked,
++  RCPasskeyProblemKeyBlocked,
++  RCPasskeyProblemKeyRemoved,
++  /// The phone couldn't be reached.
++  RCPasskeyProblemPhone,
++  RCPasskeyProblemNotVerified,
++};
++
++typedef NS_ENUM(NSInteger, RCPasskeyOptionKind) {
++  RCPasskeyOptionOther,
++  RCPasskeyOptionPasskey,
++  RCPasskeyOptionPassword,
++  RCPasskeyOptionThisMac,
++  RCPasskeyOptionApplePasswords,
++  RCPasskeyOptionSecurityKey,
++  RCPasskeyOptionPhone,
++};
++
++/// Whether a security key keeps a record of the site.
++typedef NS_ENUM(NSInteger, RCPasskeyRecord) {
++  RCPasskeyRecordNo,
++  RCPasskeyRecordMaybe,
++  RCPasskeyRecordYes,
++};
++
++/// Something to choose in a request for a passkey: a passkey or its account, or where one is.
++RC_EXPORT @interface RCPasskeyOption : NSObject
++@property(nonatomic, copy, readonly) NSString *name;
++@property(nonatomic, copy, readonly, nullable) NSString *detail;
++@property(nonatomic, readonly) RCPasskeyOptionKind kind;
++@property(nonatomic, readonly) BOOL onThisMac;
++@end
++
++/// One step of a page's request for a passkey or security key, which Chromium runs and Rise shows.
++/// What's chosen counts only while the step's still the one it's at.
++RC_EXPORT @interface RCPasskeyStep : NSObject
++/// The same for one step, however often it's shown again as its details change.
++@property(nonatomic, readonly) NSInteger number;
++@property(nonatomic, readonly) RCPasskeyStepKind kind;
++@property(nonatomic, readonly) RCPasskeyProblem problem;
++/// The site the passkey is for, which the page may be only part of.
++@property(nonatomic, copy, readonly) NSString *site;
++/// Saving a new passkey rather than signing in with one, for `account`.
++@property(nonatomic, readonly) BOOL saves;
++@property(nonatomic, copy, readonly, nullable) NSString *account;
++@property(nonatomic, copy, readonly) NSArray<RCPasskeyOption *> *options;
++/// What was wrong with the last try, such as a wrong PIN and how many are left.
++@property(nonatomic, copy, readonly, nullable) NSString *error;
++/// The text of the QR code a phone scans, and whether a security key does as well.
++@property(nonatomic, copy, readonly, nullable) NSString *code;
++@property(nonatomic, readonly) BOOL takesSecurityKey;
++@property(nonatomic, readonly) NSInteger minimumPINLength;
++@property(nonatomic, readonly) double progress;
++/// Chromium is busy with the last answer.
++@property(nonatomic, readonly) BOOL waits;
++@property(nonatomic, readonly) BOOL canAccept;
++@property(nonatomic, readonly) BOOL hasOtherWays;
++/// Saving on a security key: whether it keeps a record of the site, and whether the site may see
++/// its make and model.
++@property(nonatomic, readonly) RCPasskeyRecord keepsRecord;
++@property(nonatomic, readonly) BOOL identifiesKey;
++/// Goes on, or tries again.
++- (void)accept;
++- (void)acceptWithPIN:(NSString *)pin;
++- (void)chooseOptionAtIndex:(NSInteger)index;
++/// Back to every way there is.
++- (void)showOtherWays;
++/// Ends the request, whatever step it's at.
++- (void)cancel;
++@end
++
+ /// A dialog a page asks for: `alert()`, `confirm()`, `prompt()`, or, leaving or reloading a page
+ /// with changes it hasn't saved, whether to.
+ typedef NS_ENUM(NSInteger, RCDialogKind) {
+@@ -283,6 +403,11 @@
+                 decide:(void (^)(RCPermission allowed))decide;
+ /// A permission request was withdrawn, as by navigating away, before it was decided.
+ - (void)browserViewDidWithdrawPermissionRequest:(RCBrowserView *)browserView;
++/// The page's request for a passkey or security key is at `step`, or its details changed. NO leaves
++/// the request to Chrome's own dialog.
++- (BOOL)browserView:(RCBrowserView *)browserView showPasskeyStep:(RCPasskeyStep *)step;
++/// The request is over, or Chrome's dialog has it now.
++- (void)browserViewDidEndPasskeyRequest:(RCBrowserView *)browserView;
+ /// The page is about to go somewhere, before its request goes out.
+ - (void)browserView:(RCBrowserView *)browserView willNavigate:(RCNavigationKind)kind;
+ /// The page has finished loading.
+diff --git a/chrome/browser/rise/rise_bridge.mm b/chrome/browser/rise/rise_bridge.mm
+--- a/chrome/browser/rise/rise_bridge.mm
++++ b/chrome/browser/rise/rise_bridge.mm
+@@ -46,6 +46,7 @@
+ #include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/rise/chrome_browser_main_extra_parts_rise.h"
+ #include "chrome/browser/rise/rise_browser_window.h"
++#include "chrome/browser/rise/rise_passkeys.h"
+ #include "chrome/browser/search_engines/template_url_service_factory.h"
+ #include "chrome/browser/ui/browser.h"
+ #include "chrome/browser/ui/browser_active_state_manager/browser_active_state_manager.h"
+@@ -159,6 +160,7 @@
+ #include "components/viz/common/frame_sinks/copy_output_result.h"
+ #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/webauthn/authenticator_request_dialog_view_controller.h"
+ #include "components/search_engines/template_url.h"
+ #include "components/search_engines/template_url_service.h"
+ #include "content/browser/renderer_host/render_frame_host_impl.h"
+@@ -742,6 +744,8 @@
+                     origin:(NSString*)origin
+                     decide:(void (^)(RCPermission allowed))decide;
+ - (void)withdrawPermissionRequest;
++- (BOOL)showPasskeyStep:(RCPasskeyStep*)step;
++- (void)endPasskeyRequest;
+ - (BOOL)takesDownloads;
+ - (NSURL*)destinationForDownload:(download::DownloadItem*)item
+                    suggestedName:(NSString*)name;
+@@ -1604,6 +1608,24 @@
+     content::WebContents* contents,
+     permissions::PermissionPrompt::Delegate* delegate) {
+   return std::make_unique<RisePermissionPrompt>(contents, delegate);
++}
++
++// The same for a page's requests for a passkey or security key.
++std::unique_ptr<AuthenticatorRequestDialogViewController> MakePasskeyDialog(
++    content::WebContents* contents,
++    AuthenticatorRequestDialogModel* model) {
++  __weak RCBrowserView* view = ViewOf(contents);
++  if (!view) {
++    return nullptr;
++  }
++  return MakeRisePasskeyDialog(
++      contents, model,
++      ^bool(RCPasskeyStep* step) {
++        return [view showPasskeyStep:step];
++      },
++      ^{
++        [view endPasskeyRequest];
++      });
+ }
+ 
+ // Chrome's DevTools, in a page of Rise's for another page: what the front end
+@@ -2572,6 +2594,8 @@
+     permissions->set_view_factory_for_testing(
+         base::BindRepeating(&MakePermissionPrompt));
+   }
++  AuthenticatorRequestDialogViewController::SetFactory(
++      base::BindRepeating(&MakePasskeyDialog));
+   _observer = std::make_unique<TabObserver>(self, _contents);
+   [Views() setObject:self forKey:[NSValue valueWithPointer:_contents]];
+   _contents->SetPageBaseBackgroundColor(
+@@ -3509,7 +3533,17 @@
+                     }
+                   }];
+   return YES;
++}
++- (BOOL)showPasskeyStep:(RCPasskeyStep*)step {
++  return [_delegate respondsToSelector:@selector(browserView:showPasskeyStep:)] &&
++         [_delegate browserView:self showPasskeyStep:step];
+ }
++- (void)endPasskeyRequest {
++  if ([_delegate respondsToSelector:@selector
++                 (browserViewDidEndPasskeyRequest:)]) {
++    [_delegate browserViewDidEndPasskeyRequest:self];
++  }
++}
+ - (BOOL)takesDownloads {
+   return [_delegate respondsToSelector:@selector
+                     (browserView:destinationForDownload:suggestedName:)];
+diff --git a/chrome/browser/rise/rise_passkeys.h b/chrome/browser/rise/rise_passkeys.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/rise/rise_passkeys.h
+@@ -0,0 +1,29 @@
++// Copyright 2026 The Rise Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_RISE_RISE_PASSKEYS_H_
++#define CHROME_BROWSER_RISE_RISE_PASSKEYS_H_
++
++#include <memory>
++
++@class RCPasskeyStep;
++class AuthenticatorRequestDialogViewController;
++struct AuthenticatorRequestDialogModel;
++
++namespace content {
++class WebContents;
++}
++
++// A page's request for a passkey or security key, shown by Rise in place of
++// Chrome's dialog. Chrome still runs the request: this only passes each of its
++// steps to `show`, and what's chosen there back. A step Rise has no card for,
++// or one `show` turns down, gets Chrome's dialog. `end` is called once the
++// request is over, however it ends, or Chrome's dialog has taken over.
++std::unique_ptr<AuthenticatorRequestDialogViewController> MakeRisePasskeyDialog(
++    content::WebContents* contents,
++    AuthenticatorRequestDialogModel* model,
++    bool (^show)(RCPasskeyStep* step),
++    void (^end)(void));
++
++#endif  // CHROME_BROWSER_RISE_RISE_PASSKEYS_H_
+diff --git a/chrome/browser/rise/rise_passkeys.mm b/chrome/browser/rise/rise_passkeys.mm
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/rise/rise_passkeys.mm
+@@ -0,0 +1,511 @@
++// Copyright 2026 The Rise Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/rise/rise_passkeys.h"
++
++#import <AppKit/AppKit.h>
++
++#include <algorithm>
++#include <optional>
++#include <string>
++#include <utility>
++#include <variant>
++
++#include "base/functional/bind.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "base/strings/sys_string_conversions.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/sequenced_task_runner.h"
++// Its classes are the framework's own to give out.
++#define RC_EXPORT __attribute__((visibility("default")))
++#import "chrome/browser/rise/RiseChromium.h"
++#include "chrome/browser/ui/views/webauthn/authenticator_request_sheet_view.h"
++#include "chrome/browser/ui/views/webauthn/sheet_view_factory.h"
++#include "chrome/browser/ui/webauthn/authenticator_request_dialog_view_controller.h"
++#include "chrome/browser/ui/webauthn/authenticator_request_sheet_model.h"
++#include "chrome/browser/ui/webauthn/sheet_models.h"
++#include "chrome/browser/ui/webauthn/user_actions.h"
++#include "chrome/browser/ui/webauthn/webauthn_ui_helpers.h"
++#include "chrome/browser/webauthn/authenticator_request_dialog_model.h"
++#include "chrome/browser/webauthn/authenticator_transport.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/gfx/font_list.h"
++
++class RisePasskeyDialog;
++
++@interface RCPasskeyOption ()
++@property(nonatomic, copy, readwrite) NSString* name;
++@property(nonatomic, copy, readwrite) NSString* detail;
++@property(nonatomic, readwrite) RCPasskeyOptionKind kind;
++@property(nonatomic, readwrite) BOOL onThisMac;
++@end
++@implementation RCPasskeyOption
++@synthesize name = _name;
++@synthesize detail = _detail;
++@synthesize kind = _kind;
++@synthesize onThisMac = _onThisMac;
++@end
++
++@interface RCPasskeyStep ()
++@property(nonatomic, readwrite) NSInteger number;
++@property(nonatomic, readwrite) RCPasskeyStepKind kind;
++@property(nonatomic, readwrite) RCPasskeyProblem problem;
++@property(nonatomic, copy, readwrite) NSString* site;
++@property(nonatomic, readwrite) BOOL saves;
++@property(nonatomic, copy, readwrite) NSString* account;
++@property(nonatomic, copy, readwrite) NSArray<RCPasskeyOption*>* options;
++@property(nonatomic, copy, readwrite) NSString* error;
++@property(nonatomic, copy, readwrite) NSString* code;
++@property(nonatomic, readwrite) BOOL takesSecurityKey;
++@property(nonatomic, readwrite) NSInteger minimumPINLength;
++@property(nonatomic, readwrite) double progress;
++@property(nonatomic, readwrite) BOOL waits;
++@property(nonatomic, readwrite) BOOL canAccept;
++@property(nonatomic, readwrite) BOOL hasOtherWays;
++@property(nonatomic, readwrite) RCPasskeyRecord keepsRecord;
++@property(nonatomic, readwrite) BOOL identifiesKey;
++- (void)setDialog:(base::WeakPtr<RisePasskeyDialog>)dialog;
++@end
++
++namespace {
++
++using Model = AuthenticatorRequestDialogModel;
++using Step = Model::Step;
++using Mechanism = Model::Mechanism;
++
++// The step as Rise has it, and what went wrong, if it says so; nothing for the
++// steps left to Chrome's dialog: Google Password Manager's, which need a Google
++// account in the browser, and those of other platforms.
++std::optional<std::pair<RCPasskeyStepKind, RCPasskeyProblem>> KindOf(
++    const Model& model) {
++  auto kind = [](RCPasskeyStepKind kind) {
++    return std::make_pair(kind, RCPasskeyProblemNone);
++  };
++  auto problem = [](RCPasskeyProblem problem) {
++    return std::make_pair(RCPasskeyStepProblem, problem);
++  };
++  switch (model.step()) {
++    case Step::kMechanismSelection:
++      // Asked for at once, with passwords among the choices.
++      if (model.ui_presentation == UIPresentation::kModalImmediate) {
++        return std::nullopt;
++      }
++      return kind(RCPasskeyStepChoose);
++    case Step::kSelectPriorityMechanism:
++      return kind(RCPasskeyStepConfirm);
++    case Step::kUsbInsertAndActivate:
++      return kind(RCPasskeyStepTouchKey);
++    case Step::kClientPinEntry:
++      return kind(RCPasskeyStepEnterPIN);
++    case Step::kClientPinSetup:
++      return kind(RCPasskeyStepSetPIN);
++    case Step::kClientPinChange:
++      return kind(RCPasskeyStepChangePIN);
++    case Step::kClientPinTapAgain:
++      return kind(RCPasskeyStepTouchKeyAgain);
++    case Step::kInlineBioEnrollment:
++      return kind(RCPasskeyStepAddFingerprint);
++    case Step::kRetryInternalUserVerification:
++      return kind(RCPasskeyStepRetryFingerprint);
++    case Step::kSelectAccount:
++    case Step::kPreSelectAccount:
++      return kind(RCPasskeyStepChooseAccount);
++    case Step::kCableV2QRCode:
++      if (!model.cable_qr_string) {
++        return std::nullopt;
++      }
++      return kind(RCPasskeyStepScanCode);
++    case Step::kCableV2Connecting:
++      return kind(RCPasskeyStepConnectPhone);
++    case Step::kCableV2Connected:
++      return kind(RCPasskeyStepUsePhone);
++    case Step::kBlePowerOnAutomatic:
++      return kind(RCPasskeyStepTurnOnBluetooth);
++    case Step::kBlePowerOnManual:
++      return kind(RCPasskeyStepBluetoothIsOff);
++    case Step::kBlePermissionMac:
++      return kind(RCPasskeyStepAllowBluetooth);
++    case Step::kChromeProfileCreatePasskey:
++      return kind(RCPasskeyStepSaveOnThisMac);
++    case Step::kResidentCredentialConfirmation:
++      return kind(RCPasskeyStepSaveOnKey);
++    case Step::kOffTheRecordInterstitial:
++      return kind(RCPasskeyStepSaveFromPrivate);
++    case Step::kTimedOut:
++      return problem(RCPasskeyProblemTimedOut);
++    case Step::kKeyNotRegistered:
++      return problem(RCPasskeyProblemWrongKey);
++    case Step::kKeyAlreadyRegistered:
++      return problem(RCPasskeyProblemAlreadySaved);
++    case Step::kErrorNoPasskeys:
++      return problem(RCPasskeyProblemNoPasskeys);
++    case Step::kErrorNoAvailableTransports:
++    case Step::kMissingCapability:
++      return problem(RCPasskeyProblemUnsupported);
++    case Step::kStorageFull:
++      return problem(RCPasskeyProblemKeyFull);
++    case Step::kClientPinErrorSoftBlock:
++      return problem(RCPasskeyProblemKeyLocked);
++    case Step::kClientPinErrorHardBlock:
++      return problem(RCPasskeyProblemKeyBlocked);
++    case Step::kClientPinErrorAuthenticatorRemoved:
++      return problem(RCPasskeyProblemKeyRemoved);
++    case Step::kCableV2Error:
++      return problem(RCPasskeyProblemPhone);
++    case Step::kErrorInternalUnrecognized:
++      return problem(RCPasskeyProblemNotVerified);
++    default:
++      return std::nullopt;
++  }
++}
++
++RCPasskeyOptionKind KindOf(const Mechanism& mechanism) {
++  if (const auto* credential =
++          std::get_if<Mechanism::Credential>(&mechanism.type)) {
++    return credential->value().source == device::AuthenticatorType::kPhone
++               ? RCPasskeyOptionPhone
++               : RCPasskeyOptionPasskey;
++  }
++  if (std::holds_alternative<Mechanism::Password>(mechanism.type)) {
++    return RCPasskeyOptionPassword;
++  }
++  if (const auto* transport =
++          std::get_if<Mechanism::Transport>(&mechanism.type)) {
++    switch (transport->value()) {
++      case AuthenticatorTransport::kInternal:
++        return RCPasskeyOptionThisMac;
++      case AuthenticatorTransport::kHybrid:
++        return RCPasskeyOptionPhone;
++      default:
++        return RCPasskeyOptionSecurityKey;
++    }
++  }
++  if (std::holds_alternative<Mechanism::Hybrid>(mechanism.type)) {
++    return RCPasskeyOptionPhone;
++  }
++  if (std::holds_alternative<Mechanism::ICloudKeychain>(mechanism.type)) {
++    return RCPasskeyOptionApplePasswords;
++  }
++  return RCPasskeyOptionOther;
++}
++
++NSString* ToNSString(const std::u16string& text) {
++  return text.empty() ? nil : base::SysUTF16ToNSString(text);
++}
++
++}  // namespace
++
++class RisePasskeyDialog : public AuthenticatorRequestDialogViewController,
++                          public Model::Observer {
++ public:
++  RisePasskeyDialog(content::WebContents* contents,
++                    Model* model,
++                    bool (^show)(RCPasskeyStep*),
++                    void (^end)(void))
++      : contents_(contents->GetWeakPtr()),
++        model_(model),
++        show_(show),
++        end_(end) {
++    observation_.Observe(model);
++  }
++  ~RisePasskeyDialog() override { End(); }
++
++  // Model::Observer:
++  void OnStepTransition() override {
++    if (model_->should_dialog_be_closed()) {
++      return;
++    }
++    ++number_;
++    // It observes the model too, so the old one goes first.
++    sheet_.reset();
++    if (chromes_only_ || !KindOf(*model_)) {
++      ShowChromes();
++      return;
++    }
++    chromes_.reset();
++    // Chrome's sheet for the step, never shown: its model has what the step
++    // says and does.
++    sheet_ = CreateSheetViewForCurrentStepOf(model_);
++    Show();
++  }
++  void OnSheetModelChanged() override { Show(); }
++  void OnButtonsStateChanged() override { Show(); }
++
++  // What's chosen in Rise, which counts only for the step it was shown.
++  void Accept(NSInteger number, std::optional<std::u16string> pin) {
++    if (!IsAt(number) ||
++        sheet_->model()->GetAcceptButtonState() !=
++            AuthenticatorRequestSheetModel::AcceptButtonState::kEnabled) {
++      return;
++    }
++    if (pin) {
++      if (!TakesPIN()) {
++        return;
++      }
++      auto* sheet =
++          static_cast<AuthenticatorClientPinEntrySheetModel*>(sheet_->model());
++      if (sheet->mode() !=
++          AuthenticatorClientPinEntrySheetModel::Mode::kPinEntry) {
++        sheet->SetPinConfirmation(*pin);
++      }
++      sheet->SetPinCode(std::move(*pin));
++    } else if (TakesPIN() || model_->step() == Step::kSelectAccount ||
++               model_->step() == Step::kPreSelectAccount) {
++      return;
++    }
++    sheet_->model()->OnAccept();
++  }
++  void Choose(NSInteger number, size_t index) {
++    if (!IsAt(number) || model_->ui_disabled_) {
++      return;
++    }
++    if (model_->step() == Step::kMechanismSelection) {
++      if (index >= model_->mechanisms.size()) {
++        return;
++      }
++      const Mechanism& mechanism = model_->mechanisms[index];
++      webauthn::user_actions::RecordMechanismClick(mechanism);
++      // The choice can replace the list it's from.
++      base::RepeatingClosure choose = mechanism.callback;
++      choose.Run();
++      return;
++    }
++    if ((model_->step() == Step::kSelectAccount ||
++         model_->step() == Step::kPreSelectAccount) &&
++        index < model_->creds.size()) {
++      auto* sheet =
++          static_cast<AuthenticatorSelectAccountSheetModel*>(sheet_->model());
++      sheet->SetCurrentSelection(static_cast<int>(index));
++      sheet->OnAccept();
++    }
++  }
++  void ShowOtherWays(NSInteger number) {
++    if (IsAt(number) && sheet_->model()->IsOtherMechanismButtonVisible()) {
++      sheet_->model()->OnBack();
++    }
++  }
++  void Cancel() {
++    if (sheet_) {
++      sheet_->model()->OnCancel();
++    }
++  }
++
++ private:
++  bool IsAt(NSInteger number) const { return sheet_ && number == number_; }
++  bool TakesPIN() const {
++    return model_->step() == Step::kClientPinEntry ||
++           model_->step() == Step::kClientPinSetup ||
++           model_->step() == Step::kClientPinChange;
++  }
++
++  void Show() {
++    if (!sheet_) {
++      return;
++    }
++    if (!show_(CurrentStep())) {
++      chromes_only_ = true;
++      sheet_.reset();
++      ShowChromes();
++      return;
++    }
++    shown_ = true;
++  }
++  void End() {
++    if (shown_) {
++      shown_ = false;
++      end_();
++    }
++  }
++  // It observes the model itself, and takes the step from being told of it, as
++  // when Chrome makes it, just before the step's announced.
++  void ShowChromes() {
++    End();
++    if (!chromes_ && contents_) {
++      chromes_ = AuthenticatorRequestDialogViewController::CreateChromes(
++          contents_.get(), model_);
++    }
++  }
++
++  RCPasskeyStep* CurrentStep() {
++    const AuthenticatorRequestSheetModel& sheet = *sheet_->model();
++    const auto [kind, problem] = *KindOf(*model_);
++    RCPasskeyStep* step = [[RCPasskeyStep alloc] init];
++    step.number = number_;
++    step.kind = kind;
++    step.problem = problem;
++    // As Chrome shows it: without lookalike letters. Rise shortens it itself.
++    constexpr size_t kWhole = 100000;
++    step.site = base::SysUTF16ToNSString(webauthn_ui_helpers::RpIdToElidedHost(
++        model_->relying_party_id, kWhole, gfx::FontList()));
++    step.saves =
++        model_->request_type == device::FidoRequestType::kMakeCredential;
++    const auto& user = model_->user_entity;
++    if (step.saves && user.name && !user.name->empty()) {
++      step.account = base::SysUTF8ToNSString(*user.name);
++    } else if (step.saves && user.display_name) {
++      step.account = base::SysUTF8ToNSString(*user.display_name);
++    }
++    step.options = Options();
++    step.error = ToNSString(sheet.GetError());
++    if (kind == RCPasskeyStepScanCode) {
++      step.code = base::SysUTF8ToNSString(*model_->cable_qr_string);
++      step.takesSecurityKey = model_->show_security_key_on_qr_sheet;
++    }
++    step.minimumPINLength = model_->min_pin_length;
++    if (model_->max_bio_samples && model_->bio_samples_remaining) {
++      int all = std::max(1, *model_->max_bio_samples);
++      step.progress =
++          std::clamp(1.0 - double(*model_->bio_samples_remaining) / all, 0.0, 1.0);
++    }
++    step.waits =
++        model_->ui_disabled_ || (kind == RCPasskeyStepTurnOnBluetooth &&
++                                 sheet.IsActivityIndicatorVisible());
++    step.canAccept = sheet.GetAcceptButtonState() ==
++                     AuthenticatorRequestSheetModel::AcceptButtonState::kEnabled;
++    step.hasOtherWays = sheet.IsOtherMechanismButtonVisible();
++    if (step.saves) {
++      switch (model_->resident_key_requirement) {
++        case device::ResidentKeyRequirement::kDiscouraged:
++          break;
++        case device::ResidentKeyRequirement::kPreferred:
++          step.keepsRecord = RCPasskeyRecordMaybe;
++          break;
++        case device::ResidentKeyRequirement::kRequired:
++          step.keepsRecord = RCPasskeyRecordYes;
++          break;
++      }
++      step.identifiesKey =
++          model_->attestation_conveyance_preference &&
++          *model_->attestation_conveyance_preference !=
++              device::AttestationConveyancePreference::kNone;
++    }
++    [step setDialog:weak_factory_.GetWeakPtr()];
++    return step;
++  }
++
++  NSArray<RCPasskeyOption*>* Options() const {
++    NSMutableArray<RCPasskeyOption*>* options = [NSMutableArray array];
++    auto add = [&](const std::u16string& name, const std::u16string& detail,
++                   RCPasskeyOptionKind kind, bool on_this_mac) {
++      RCPasskeyOption* option = [[RCPasskeyOption alloc] init];
++      option.name = base::SysUTF16ToNSString(name);
++      option.detail = ToNSString(detail);
++      option.kind = kind;
++      option.onThisMac = on_this_mac;
++      [options addObject:option];
++    };
++    auto add_mechanism = [&](const Mechanism& mechanism) {
++      RCPasskeyOptionKind kind = KindOf(mechanism);
++      add(mechanism.name, mechanism.description, kind,
++          kind == RCPasskeyOptionPasskey || kind == RCPasskeyOptionPassword ||
++              kind == RCPasskeyOptionThisMac ||
++              kind == RCPasskeyOptionApplePasswords);
++    };
++    switch (model_->step()) {
++      case Step::kMechanismSelection:
++        for (const Mechanism& mechanism : model_->mechanisms) {
++          add_mechanism(mechanism);
++        }
++        break;
++      case Step::kSelectPriorityMechanism:
++        if (model_->priority_mechanism_index &&
++            *model_->priority_mechanism_index < model_->mechanisms.size()) {
++          add_mechanism(model_->mechanisms[*model_->priority_mechanism_index]);
++        }
++        break;
++      case Step::kSelectAccount:
++      case Step::kPreSelectAccount:
++        for (const device::DiscoverableCredentialMetadata& credential :
++             model_->creds) {
++          add(base::UTF8ToUTF16(credential.user.name.value_or("")),
++              base::UTF8ToUTF16(credential.user.display_name.value_or("")),
++              RCPasskeyOptionPasskey, false);
++        }
++        break;
++      default:
++        break;
++    }
++    return options;
++  }
++
++  base::WeakPtr<content::WebContents> contents_;
++  // Owns this.
++  raw_ptr<Model> model_;
++  bool (^show_)(RCPasskeyStep*);
++  void (^end_)(void);
++  NSInteger number_ = 0;
++  // Rise has a card up for it.
++  bool shown_ = false;
++  // Rise turned a step down: the rest are Chrome's too.
++  bool chromes_only_ = false;
++  std::unique_ptr<AuthenticatorRequestSheetView> sheet_;
++  std::unique_ptr<AuthenticatorRequestDialogViewController> chromes_;
++  base::ScopedObservation<Model, Model::Observer> observation_{this};
++  base::WeakPtrFactory<RisePasskeyDialog> weak_factory_{this};
++};
++
++@implementation RCPasskeyStep {
++  base::WeakPtr<RisePasskeyDialog> _dialog;
++}
++@synthesize number = _number;
++@synthesize kind = _kind;
++@synthesize problem = _problem;
++@synthesize site = _site;
++@synthesize saves = _saves;
++@synthesize account = _account;
++@synthesize options = _options;
++@synthesize error = _error;
++@synthesize code = _code;
++@synthesize takesSecurityKey = _takesSecurityKey;
++@synthesize minimumPINLength = _minimumPINLength;
++@synthesize progress = _progress;
++@synthesize waits = _waits;
++@synthesize canAccept = _canAccept;
++@synthesize hasOtherWays = _hasOtherWays;
++@synthesize keepsRecord = _keepsRecord;
++@synthesize identifiesKey = _identifiesKey;
++- (void)setDialog:(base::WeakPtr<RisePasskeyDialog>)dialog {
++  _dialog = dialog;
++}
++// Each on a later turn: what it does can end the request, and with it the card
++// whose click this is.
++- (void)accept {
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&RisePasskeyDialog::Accept, _dialog, _number,
++                                std::nullopt));
++}
++- (void)acceptWithPIN:(NSString*)pin {
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE,
++      base::BindOnce(&RisePasskeyDialog::Accept, _dialog, _number,
++                     std::make_optional(base::SysNSStringToUTF16(pin))));
++}
++- (void)chooseOptionAtIndex:(NSInteger)index {
++  if (index < 0) {
++    return;
++  }
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&RisePasskeyDialog::Choose, _dialog, _number,
++                                static_cast<size_t>(index)));
++}
++- (void)showOtherWays {
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE,
++      base::BindOnce(&RisePasskeyDialog::ShowOtherWays, _dialog, _number));
++}
++- (void)cancel {
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&RisePasskeyDialog::Cancel, _dialog));
++}
++@end
++
++std::unique_ptr<AuthenticatorRequestDialogViewController> MakeRisePasskeyDialog(
++    content::WebContents* contents,
++    AuthenticatorRequestDialogModel* model,
++    bool (^show)(RCPasskeyStep* step),
++    void (^end)(void)) {
++  return std::make_unique<RisePasskeyDialog>(contents, model, show, end);
++}
+diff --git a/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc b/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc
+--- a/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc
++++ b/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc
+@@ -7,6 +7,8 @@
+ #include <memory>
+ #include <utility>
+ 
++#include "base/functional/callback.h"
++#include "base/no_destructor.h"
+ #include "base/scoped_observation.h"
+ #include "chrome/browser/ui/views/extensions/security_dialog_tracker.h"
+ #include "chrome/browser/ui/views/webauthn/authenticator_request_dialog_view.h"
+@@ -18,10 +20,36 @@
+ #include "ui/views/widget/widget.h"
+ 
+ // static
++namespace {
++
++AuthenticatorRequestDialogViewController::Factory& RiseFactory() {
++  static base::NoDestructor<AuthenticatorRequestDialogViewController::Factory>
++      factory;
++  return *factory;
++}
++
++}  // namespace
++
++void AuthenticatorRequestDialogViewController::SetFactory(Factory factory) {
++  RiseFactory() = std::move(factory);
++}
++
+ std::unique_ptr<AuthenticatorRequestDialogViewController>
+ AuthenticatorRequestDialogViewController::Create(
+     content::WebContents* web_contents,
+     AuthenticatorRequestDialogModel* model) {
++  if (RiseFactory()) {
++    if (auto dialog = RiseFactory().Run(web_contents, model)) {
++      return dialog;
++    }
++  }
++  return CreateChromes(web_contents, model);
++}
++
++std::unique_ptr<AuthenticatorRequestDialogViewController>
++AuthenticatorRequestDialogViewController::CreateChromes(
++    content::WebContents* web_contents,
++    AuthenticatorRequestDialogModel* model) {
+   // The authenticator request dialog will only be shown for common user-facing
+   // WebContents, which have a |manager|. Most other sources without managers,
+   // like service workers and extension background pages, do not allow WebAuthn
+diff --git a/chrome/browser/ui/webauthn/authenticator_request_dialog_view_controller.h b/chrome/browser/ui/webauthn/authenticator_request_dialog_view_controller.h
+--- a/chrome/browser/ui/webauthn/authenticator_request_dialog_view_controller.h
++++ b/chrome/browser/ui/webauthn/authenticator_request_dialog_view_controller.h
+@@ -7,6 +7,8 @@
+ 
+ #include <memory>
+ 
++#include "base/functional/callback_forward.h"
++
+ struct AuthenticatorRequestDialogModel;
+ 
+ namespace content {
+@@ -21,6 +23,17 @@
+       content::WebContents* web_contents,
+       AuthenticatorRequestDialogModel* model);
+ 
++  // Rise shows these requests itself. Asked first for each, it returns null to
++  // leave one to Chrome's dialog, which `CreateChromes` makes.
++  using Factory = base::RepeatingCallback<
++      std::unique_ptr<AuthenticatorRequestDialogViewController>(
++          content::WebContents* web_contents,
++          AuthenticatorRequestDialogModel* model)>;
++  static void SetFactory(Factory factory);
++  static std::unique_ptr<AuthenticatorRequestDialogViewController>
++  CreateChromes(content::WebContents* web_contents,
++                AuthenticatorRequestDialogModel* model);
++
+   virtual ~AuthenticatorRequestDialogViewController() = default;
+ };
+ 
+diff --git a/content/browser/webauth/virtual_authenticator.cc b/content/browser/webauth/virtual_authenticator.cc
+--- a/content/browser/webauth/virtual_authenticator.cc
++++ b/content/browser/webauth/virtual_authenticator.cc
+@@ -7,6 +7,7 @@
+ #include <optional>
+ #include <utility>
+ 
++#include "base/command_line.h"
+ #include "base/containers/to_vector.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback.h"
+@@ -198,6 +199,17 @@
+         config.pin_uv_auth_token_support = true;
+       }
+       config.internal_uv_support = has_user_verification_;
++      // For Rise's checks: a PIN for the virtual keys DevTools makes, which it
++      // has no way to give them. Real keys never come here.
++      if (const std::string pin =
++              base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++                  "rise-virtual-key-pin");
++          !pin.empty()) {
++        config.pin_support = true;
++        if (state_->pin.empty()) {
++          state_->pin = pin;
++        }
++      }
+       config.cmtg_key_support = has_cmtg_key_;
+       config.is_platform_authenticator =
+           attachment_ == device::AuthenticatorAttachment::kPlatform;

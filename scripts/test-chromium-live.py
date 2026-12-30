@@ -1,6 +1,6 @@
 """Rise's features on Chromium pages in an actual Rise window.
 
-    python3 scripts/test-chromium-live.py [peek|features|extensions|upgrade|profile|settings|passkeys|scripts|app|float|capture|tools|youtube|media|devtools|certificates|calls|permissions|access|path/to/Check.swift]
+    python3 scripts/test-chromium-live.py [peek|features|extensions|upgrade|profile|settings|passkeys|scripts|app|float|capture|tools|youtube|media|devtools|certificates|calls|permissions|access|securitykeys|path/to/Check.swift]
 
 peek: Peek's motion, frame by frame (Tests/Live/ChromiumPeekBenchmarks.swift).
 features: history after a relaunch, downloads, find, permissions, picture in picture and the
@@ -49,6 +49,9 @@ engine (Tests/Live/ChromiumSettingsPagesChecks.swift). Its settings-structure.js
 lists the menu, sections and row counts, to compare two engines. Run it on every engine update.
 passkeys: Real provisioned-platform availability, relying-party isolation and cancellation, without
 creating a passkey or completing biometric authentication (Tests/Live/ChromiumPasskeyChecks.swift).
+securitykeys: a site's request for a security key on Rise's card, from being asked for to its PIN, the
+accounts on it and cancelling (Tests/Live/ChromiumSecurityKeyChecks.swift), with a virtual key made
+through DevTools, so none is needed.
 app: Rise's menus, Dock, links from other apps and quitting (Tests/Live/ChromiumAppChecks.swift).
 tools: Page Assistant, hover cards, Copy Text from Page Image, Share Page, the tab switcher and Smart
 Rename (Tests/Live/ChromiumToolChecks.swift).
@@ -85,7 +88,8 @@ checks = {"peek": "ChromiumPeekBenchmarks.swift", "features": "ChromiumFeatureCh
           "scripts": "ChromiumScriptChecks.swift", "app": "ChromiumAppChecks.swift", "devtools": "ChromiumDevToolsChecks.swift",
           "certificates": "ChromiumClientCertificateChecks.swift", "profile": "ChromiumProfileCopyChecks.swift",
           "settings": "ChromiumSettingsPagesChecks.swift", "calls": "ChromiumCallChecks.swift",
-          "permissions": "ChromiumPermissionChecks.swift", "access": "ChromiumAccessChecks.swift"}
+          "permissions": "ChromiumPermissionChecks.swift", "access": "ChromiumAccessChecks.swift",
+          "securitykeys": "ChromiumSecurityKeyChecks.swift"}
 check = sys.argv[1] if len(sys.argv) > 1 else "peek"
 # Checks written as XCTest cases, with pages at the HTTPS addresses they name.
 fixtures = check in ("youtube", "media")
@@ -201,7 +205,7 @@ if check in ("features", "float") or check.endswith(".swift"):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=30", "-f", "lavfi",
                     "-i", "sine=frequency=440", "-t", "30", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
                     "-shortest", str(folder / "clip.mp4")], check=True)
-if check in ("features", "scripts", "float", "capture", "tools", "passkeys", "devtools", "upgrade", "access") or check.endswith(".swift"):
+if check in ("features", "scripts", "float", "capture", "tools", "passkeys", "devtools", "upgrade", "access", "securitykeys") or check.endswith(".swift"):
     # Two sites: localhost and 127.0.0.1 are different sites.
     ports = []
     for _ in range(2):
@@ -245,6 +249,11 @@ if serves_fixtures:
         # The sites are out on the web, the first of the two local servers is a device on the network,
         # and the second is this Mac's own.
         arguments.append(f"--ip-address-space-overrides=127.0.0.1:{secure_port}=public,127.0.0.1:{ports[0]}=local")
+if check == "securitykeys":
+    with socket.socket() as probe_socket:
+        probe_socket.bind(("127.0.0.1", 0)); devtools_port = probe_socket.getsockname()[1]
+    environment["RISE_DEVTOOLS_PORT"] = str(devtools_port)
+    arguments = [f"--remote-debugging-port={devtools_port}", "--rise-virtual-key-pin=1234"]
 if check == "tools":
     # A company's own GitLab server, on the local site.
     arguments = ["--host-resolver-rules=MAP gitlab.rise-check.test 127.0.0.1"]

@@ -133,6 +133,126 @@ typedef NS_OPTIONS(NSUInteger, RCPermission) {
   RCPermissionThisMac = 1 << 7,
 };
 
+/// Where a page's request for a passkey or security key has got to.
+typedef NS_ENUM(NSInteger, RCPasskeyStepKind) {
+  /// Choosing one of `options`: passkeys, or where to look for one or save it.
+  RCPasskeyStepChoose,
+  /// Using the only one of `options`, the likeliest.
+  RCPasskeyStepConfirm,
+  /// Waiting for a security key to be plugged in and touched.
+  RCPasskeyStepTouchKey,
+  /// The key's PIN: its own, a first one, or a new one it won't work without.
+  RCPasskeyStepEnterPIN,
+  RCPasskeyStepSetPIN,
+  RCPasskeyStepChangePIN,
+  /// Touching the key once more, after its PIN.
+  RCPasskeyStepTouchKeyAgain,
+  /// Adding a fingerprint to the key, `progress` along, and one it didn't know.
+  RCPasskeyStepAddFingerprint,
+  RCPasskeyStepRetryFingerprint,
+  /// Choosing one of the accounts in `options`.
+  RCPasskeyStepChooseAccount,
+  /// Scanning `code` with a phone, which then connects, and is where the rest is done.
+  RCPasskeyStepScanCode,
+  RCPasskeyStepConnectPhone,
+  RCPasskeyStepUsePhone,
+  /// Bluetooth, which reaching a phone needs: turned on from here, or in System Settings, or
+  /// allowed there.
+  RCPasskeyStepTurnOnBluetooth,
+  RCPasskeyStepBluetoothIsOff,
+  RCPasskeyStepAllowBluetooth,
+  /// Saving a passkey on this Mac, on a key, or from a private window.
+  RCPasskeyStepSaveOnThisMac,
+  RCPasskeyStepSaveOnKey,
+  RCPasskeyStepSaveFromPrivate,
+  /// It didn't work: see `problem`.
+  RCPasskeyStepProblem,
+};
+
+/// Why a request for a passkey didn't work.
+typedef NS_ENUM(NSInteger, RCPasskeyProblem) {
+  RCPasskeyProblemNone,
+  RCPasskeyProblemTimedOut,
+  /// A key the site doesn't know, or one it already has.
+  RCPasskeyProblemWrongKey,
+  RCPasskeyProblemAlreadySaved,
+  /// None on this Mac for the site.
+  RCPasskeyProblemNoPasskeys,
+  /// The key can't do what the site wants, or has no room left.
+  RCPasskeyProblemUnsupported,
+  RCPasskeyProblemKeyFull,
+  /// Too many wrong PINs: until it's plugged in again, or until it's reset.
+  RCPasskeyProblemKeyLocked,
+  RCPasskeyProblemKeyBlocked,
+  RCPasskeyProblemKeyRemoved,
+  /// The phone couldn't be reached.
+  RCPasskeyProblemPhone,
+  RCPasskeyProblemNotVerified,
+};
+
+typedef NS_ENUM(NSInteger, RCPasskeyOptionKind) {
+  RCPasskeyOptionOther,
+  RCPasskeyOptionPasskey,
+  RCPasskeyOptionPassword,
+  RCPasskeyOptionThisMac,
+  RCPasskeyOptionApplePasswords,
+  RCPasskeyOptionSecurityKey,
+  RCPasskeyOptionPhone,
+};
+
+/// Whether a security key keeps a record of the site.
+typedef NS_ENUM(NSInteger, RCPasskeyRecord) {
+  RCPasskeyRecordNo,
+  RCPasskeyRecordMaybe,
+  RCPasskeyRecordYes,
+};
+
+/// Something to choose in a request for a passkey: a passkey or its account, or where one is.
+RC_EXPORT @interface RCPasskeyOption : NSObject
+@property(nonatomic, copy, readonly) NSString *name;
+@property(nonatomic, copy, readonly, nullable) NSString *detail;
+@property(nonatomic, readonly) RCPasskeyOptionKind kind;
+@property(nonatomic, readonly) BOOL onThisMac;
+@end
+
+/// One step of a page's request for a passkey or security key, which Chromium runs and Rise shows.
+/// What's chosen counts only while the step's still the one it's at.
+RC_EXPORT @interface RCPasskeyStep : NSObject
+/// The same for one step, however often it's shown again as its details change.
+@property(nonatomic, readonly) NSInteger number;
+@property(nonatomic, readonly) RCPasskeyStepKind kind;
+@property(nonatomic, readonly) RCPasskeyProblem problem;
+/// The site the passkey is for, which the page may be only part of.
+@property(nonatomic, copy, readonly) NSString *site;
+/// Saving a new passkey rather than signing in with one, for `account`.
+@property(nonatomic, readonly) BOOL saves;
+@property(nonatomic, copy, readonly, nullable) NSString *account;
+@property(nonatomic, copy, readonly) NSArray<RCPasskeyOption *> *options;
+/// What was wrong with the last try, such as a wrong PIN and how many are left.
+@property(nonatomic, copy, readonly, nullable) NSString *error;
+/// The text of the QR code a phone scans, and whether a security key does as well.
+@property(nonatomic, copy, readonly, nullable) NSString *code;
+@property(nonatomic, readonly) BOOL takesSecurityKey;
+@property(nonatomic, readonly) NSInteger minimumPINLength;
+@property(nonatomic, readonly) double progress;
+/// Chromium is busy with the last answer.
+@property(nonatomic, readonly) BOOL waits;
+@property(nonatomic, readonly) BOOL canAccept;
+@property(nonatomic, readonly) BOOL hasOtherWays;
+/// Saving on a security key: whether it keeps a record of the site, and whether the site may see
+/// its make and model.
+@property(nonatomic, readonly) RCPasskeyRecord keepsRecord;
+@property(nonatomic, readonly) BOOL identifiesKey;
+/// Goes on, or tries again.
+- (void)accept;
+- (void)acceptWithPIN:(NSString *)pin;
+- (void)chooseOptionAtIndex:(NSInteger)index;
+/// Back to every way there is.
+- (void)showOtherWays;
+/// Ends the request, whatever step it's at.
+- (void)cancel;
+@end
+
 /// A dialog a page asks for: `alert()`, `confirm()`, `prompt()`, or, leaving or reloading a page
 /// with changes it hasn't saved, whether to.
 typedef NS_ENUM(NSInteger, RCDialogKind) {
@@ -283,6 +403,11 @@ RC_EXPORT @interface RCContextMenu : NSObject
                 decide:(void (^)(RCPermission allowed))decide;
 /// A permission request was withdrawn, as by navigating away, before it was decided.
 - (void)browserViewDidWithdrawPermissionRequest:(RCBrowserView *)browserView;
+/// The page's request for a passkey or security key is at `step`, or its details changed. NO leaves
+/// the request to Chrome's own dialog.
+- (BOOL)browserView:(RCBrowserView *)browserView showPasskeyStep:(RCPasskeyStep *)step;
+/// The request is over, or Chrome's dialog has it now.
+- (void)browserViewDidEndPasskeyRequest:(RCBrowserView *)browserView;
 /// The page is about to go somewhere, before its request goes out.
 - (void)browserView:(RCBrowserView *)browserView willNavigate:(RCNavigationKind)kind;
 /// The page has finished loading.

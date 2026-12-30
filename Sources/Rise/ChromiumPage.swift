@@ -180,6 +180,10 @@ enum RisePages {
     /// The page asks for these; `decide` takes whether they're allowed.
     var onPermissionRequest: ((_ capabilities: [SiteCapability], _ origin: String?, _ decide: @escaping (Bool) -> Void) -> Void)?
     var onPermissionWithdrawn: (() -> Void)?
+    /// The page's request for a passkey or security key is at this step; false leaves it to Chrome's
+    /// own dialog.
+    var onPasskeyStep: ((PasskeyStep) -> Bool)?
+    var onPasskeyEnd: (() -> Void)?
     var onEvent: ((PageEvent) -> Void)?
     private var handlers: [String: (PageMessage) -> Void] = [:]
     private var replyingHandlers: [String: (PageMessage, @escaping (Any?, String?) -> Void) -> Void] = [:]
@@ -361,6 +365,12 @@ enum RisePages {
     }
     nonisolated func browserViewDidWithdrawPermissionRequest(_ browserView: RCBrowserView) {
         MainActor.assumeIsolated { onPermissionWithdrawn?() }
+    }
+    nonisolated func browserView(_ browserView: RCBrowserView, show step: RCPasskeyStep) -> Bool {
+        MainActor.assumeIsolated { onPasskeyStep?(PasskeyStep(step)) ?? false }
+    }
+    nonisolated func browserViewDidEndPasskeyRequest(_ browserView: RCBrowserView) {
+        MainActor.assumeIsolated { onPasskeyEnd?() }
     }
     nonisolated func browserView(_ browserView: RCBrowserView, willNavigate kind: RCNavigationKind) {
         MainActor.assumeIsolated {

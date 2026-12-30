@@ -1,8 +1,16 @@
 # Passkeys in Rise
 
 Rise's pages are Chromium's, and so is their WebAuthn: the engine finds security keys, asks
-password manager extensions, shows a phone's QR code and keeps its own Touch ID passkeys, with
-Chrome's own dialog. Rise doesn't override `navigator.credentials` or touch key material.
+password manager extensions, makes a phone's QR code and keeps its own Touch ID passkeys. Rise
+doesn't override `navigator.credentials` or touch key material.
+
+What it asks is on Rise's own card, under the page's bar, rather than in Chrome's dialog. Engine patch
+`0067` hands each step to Rise as an `RCPasskeyStep`, which carries its answers back; a step Rise
+doesn't draw (Google Password Manager's) still gets Chrome's dialog. `PasskeyCoordinator` keeps one
+card for each page's request, `PasskeyStep` has the words, `PasskeyPicture` the drawing and
+`PasskeyMotion` how one step gives way to the next. `rise://debug` shows every step without a key or
+a phone, and `python3 scripts/test-chromium-live.py securitykeys` runs real requests with a virtual
+key whose PIN is 1234. It can't stand in for a real key: try one by hand after changing any of this.
 
 | Where the passkey is | What Rise needs |
 |---|---|

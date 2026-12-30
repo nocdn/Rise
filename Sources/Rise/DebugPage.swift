@@ -4,7 +4,8 @@ import RiseCore
 /// `rise://debug`: every permission a site can ask for, to see its card, answer it and start over.
 /// The cards are the ones sites get, under the page's own bar, and the answers are kept as a site's
 /// are, for an address that's no one's (`RisePages.debugOrigin`). Rise asks for them itself, so that
-/// a yes turns nothing on. Rise draws the page too (`NativePage`).
+/// a yes turns nothing on. Under them is every step of a site asking for a passkey or a security
+/// key (`PasskeyDemo`). Rise draws the page too (`NativePage`).
 @MainActor final class DebugPage: NativePage {
     let debug = DebugView()
     init() { super.init(RisePages.debug, name: "Permissions", content: debug) }
@@ -27,6 +28,10 @@ import RiseCore
     private(set) lazy var tiles = Self.asks.map { ask in
         DebugTile(ask.name, ask.capabilities, ask: { [weak self] in self?.stop(); self?.ask($0) }, reset: { [weak self] in self?.reset($0) })
     }
+    private let passkeysTitle = label("Passkeys and Security Keys", size: 20, weight: .semibold)
+    private let passkeysSubtitle = NSTextField(wrappingLabelWithString: "What a site’s request for one looks like at each step. No key or phone is needed: these go on by themselves. The PIN 0000 is wrong, and any other is right.")
+    private(set) lazy var passkeyTiles = PasskeyDemo.steps.map { one in PasskeyTile(one.name, one.step) { [weak self] in self?.showPasskey($0) } }
+    private var demo: PasskeyDemo?
     /// Those still to be asked for, one card after another, while everything is.
     private(set) var waiting: [DebugTile]?
     /// Which card the last answer is to: one from a card since put away is no answer to this one.
@@ -45,8 +50,8 @@ import RiseCore
         wantsLayer = true
         scroll.drawsBackground = false; scroll.hasVerticalScroller = true; scroll.scrollerStyle = .overlay; scroll.autohidesScrollers = true
         scroll.documentView = content; addSubview(scroll)
-        subtitle.font = .systemFont(ofSize: 13)
-        ([title, subtitle, askAll, resetAll]+tiles).forEach(content.addSubview)
+        subtitle.font = .systemFont(ofSize: 13); passkeysSubtitle.font = .systemFont(ofSize: 13)
+        ([title, subtitle, askAll, resetAll]+tiles+[passkeysTitle, passkeysSubtitle]+passkeyTiles).forEach(content.addSubview)
         applyTheme()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -60,6 +65,7 @@ import RiseCore
         guard let browser else { return }
         let coordinator = browser.permissionCoordinator
         // One still open, for this or another, is put away unanswered.
+        endPasskey()
         turn += 1; let turn = turn
         coordinator.cancel(for: self)
         browser.sitePermissions.reset(origin: RisePages.debugOrigin, tile.capabilities); tile.refused = false
@@ -91,6 +97,13 @@ import RiseCore
         for tile in tile.map({ [$0] }) ?? tiles { browser?.sitePermissions.reset(origin: RisePages.debugOrigin, tile.capabilities); tile.refused = false }
         refresh()
     }
+    private func showPasskey(_ step: PasskeyStep) {
+        guard let browser else { return }
+        stop(); turn += 1; browser.permissionCoordinator.cancel(for: self); refresh()
+        demo = demo ?? PasskeyDemo(show: { [weak self] in if let self { self.browser?.passkeys.show($0, in: self) } }, end: { [weak self] in self?.endPasskey() })
+        demo?.begin(step)
+    }
+    private func endPasskey() { demo = nil; browser?.passkeys.end(in: self) }
     /// What's been answered, here or in the site controls.
     func refresh() {
         askAll.setText(waiting == nil ? "Ask for Everything" : "Stop")
@@ -105,6 +118,7 @@ import RiseCore
         appearance = theme.appearance; layer?.backgroundColor = theme.page.cgColor
         title.textColor = theme.selectedText; subtitle.textColor = theme.muted
         askAll.applyTheme(theme); resetAll.applyTheme(theme); tiles.forEach { $0.applyTheme(theme) }
+        passkeysTitle.textColor = theme.selectedText; passkeysSubtitle.textColor = theme.muted; passkeyTiles.forEach { $0.applyTheme(theme) }
     }
     override func layout() {
         super.layout()
@@ -120,7 +134,12 @@ import RiseCore
         for (index, tile) in tiles.enumerated() {
             tile.frame = NSRect(origin: NSPoint(x: left+CGFloat(index%columns)*(size.width+Self.gap), y: askAll.frame.maxY+24+CGFloat(index/columns)*(size.height+Self.gap)), size: size)
         }
-        content.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, (tiles.last?.frame.maxY ?? 0)+36))
+        passkeysTitle.sizeToFit(); passkeysTitle.setFrameOrigin(NSPoint(x: left-1, y: (tiles.last?.frame.maxY ?? 0)+40))
+        passkeysSubtitle.frame = NSRect(x: left-2, y: passkeysTitle.frame.maxY+4, width: lines, height: passkeysSubtitle.height(within: lines))
+        for (index, tile) in passkeyTiles.enumerated() {
+            tile.frame = NSRect(origin: NSPoint(x: left+CGFloat(index%columns)*(size.width+Self.gap), y: passkeysSubtitle.frame.maxY+18+CGFloat(index/columns)*(size.height+Self.gap)), size: size)
+        }
+        content.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, (passkeyTiles.last?.frame.maxY ?? 0)+36))
     }
 }
 

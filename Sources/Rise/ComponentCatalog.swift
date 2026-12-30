@@ -340,6 +340,13 @@ import RiseCore
                 return ComponentCatalog.panel(card.panel, in: card, kit, label: name) { card.present() }
             }
         },
+        Component("Passkey request", "PasskeyCard") { kit in
+            PasskeyDemo.steps.map { name, step in
+                let card = PasskeyCard(); card.applyTheme(kit.theme); card.frame.size = NSSize(width: 520, height: 480)
+                card.show(step)
+                return ComponentCatalog.panel(card.panel, in: card, kit, label: name) { card.present() }
+            }
+        },
         Component("Page notice", "PermissionPanel") { kit in
             let panel = PermissionPanel(); panel.applyTheme(kit.theme); panel.frame.size = NSSize(width: 520, height: 200)
             panel.tell(PermissionPanel.Notice(image: TablerIcon.coinsImage(size: PermissionPanel.iconSize), accent: { $0.text },

@@ -30,7 +30,7 @@ import AppKit
     func noteReload(at now: Date = Date()) {
         guard let browser, let tab = browser.selectedTab, !tab.developer, browser.adBlocker.enabled,
               let site = AdBlocker.site(of: tab.page.url), browser.adBlocker.allowedSite(for: tab.page.url) == nil,
-              !declined.contains(site), !panel.isPresented, !browser.permissionCoordinator.isShowingPrompt else { return }
+              !declined.contains(site), !panel.isPresented, !browser.permissionCoordinator.isShowingPrompt, browser.passkeys.frontRequest == nil else { return }
         var times = streak.flatMap { $0.tab == tab.id && $0.site == site ? $0.times : nil } ?? []
         times = times.filter { now.timeIntervalSince($0) < Self.within } + [now]
         guard times.count >= Self.reloads else { streak = (tab.id, site, times); return }

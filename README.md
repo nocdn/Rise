@@ -155,7 +155,7 @@ A tab with a Peek shows the Peek's icon at the end of its row. Hover over that i
 - **Cookie banners**: Rise closes cookie banners for you. Turn this off in View → Page Options.
 - **Site permissions**: Rise asks before a site can use your camera, microphone or location, send notifications, download several files, read your clipboard, or connect to devices on your network or apps on your Mac. A card opens below the icon in the page bar, with a picture of what the site gets. **Allow** stays for that site. Right-click Allow for **Allow This Time**, which stops when you close the site's last tab, go to a different site or quit Rise. **Don't Allow** refuses this one request, but Rise remembers it for your network and your Mac, because sites ask for those each time they load. Change an answer in the site controls. Press ⌥⌘Return to allow or ⌥⌘⌫ to deny.
 - **Notifications**: allowed sites, such as Google Chat, show their notifications in Notification Centre.
-- ⭐ **Passkeys**: use Touch ID, security keys such as YubiKeys, password manager extensions, or your phone.
+- ⭐ **Passkeys**: use Touch ID, security keys such as YubiKeys, password manager extensions, or your phone. Rise asks on a card below the page bar, which shows you where to touch your key and takes its PIN. The card stays with its tab, so you can look something up and come back.
 - ⭐ **Link preloading**: turn on View → Page Options → Preload Links on Hover to load links before you click them. It is off by default.
 
 ### Downloads

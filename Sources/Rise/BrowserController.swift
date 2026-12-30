@@ -14,19 +14,19 @@ import RiseCore
     let pageEdge = PageEdge()
     /// The bar over the page, as Dia's.
     private(set) lazy var navBar: PlainNavBar = PlainNavBar(copy: { [weak self] in self?.copyURL() }, settings: { [weak self] in self?.siteMenu() },
-                                               zoom: { [weak self] in self?.actualSize() }, permission: { [weak self] in self?.permissionCoordinator.togglePrompt() },
+                                               zoom: { [weak self] in self?.actualSize() }, permission: { [weak self] in if let self { toggleRequest(in: navBar) } },
                                                currency: { [weak self] in if let self { currencyReplacement.toggle(from: navBar) } })
     var plainBarTimer: Timer?, plainBarColors: [UUID: NSColor] = [:], plainBarTabID: UUID?, plainBarSampling = false
     /// When the page bar's colour was last seen changing, by what (`PlainNavBarController.swift`).
     var plainBarWatchedUntil = Date.distantPast, plainBarPages = "", plainBarMonitor: Any?
     /// A split's right page's own bar (`SplitNavBar.swift`), its buttons, and the page it shows.
     private(set) lazy var splitBar: PlainNavBar = PlainNavBar(copy: { [weak self] in self?.copyURL() }, settings: { [weak self] in self?.siteMenu() },
-                                                 zoom: { [weak self] in self?.actualSize() }, permission: { [weak self] in self?.permissionCoordinator.togglePrompt() },
+                                                 zoom: { [weak self] in self?.actualSize() }, permission: { [weak self] in if let self { toggleRequest(in: splitBar) } },
                                                  currency: { [weak self] in if let self { currencyReplacement.toggle(from: splitBar) } })
     var splitBarButtons: [ChromeButton] = [], splitBarTabID: UUID?
     /// The Peek's own bar, across its card's top (`PeekBar.swift`), its buttons, and the page it shows.
     private(set) lazy var peekBar: PlainNavBar = PlainNavBar(copy: { [weak self] in self?.copyURL() }, settings: { [weak self] in self?.siteMenu() },
-                                                zoom: { [weak self] in self?.actualSize() }, permission: { [weak self] in self?.permissionCoordinator.togglePrompt() },
+                                                zoom: { [weak self] in self?.actualSize() }, permission: { [weak self] in if let self { toggleRequest(in: peekBar) } },
                                                 currency: { [weak self] in if let self { currencyReplacement.toggle(from: peekBar) } })
     var peekBarButtons: [ChromeButton] = [], peekBarTabID: UUID?
     let pageShadow = PageSurface(color: NSColor(hex: 0xFDFCFC), radius: PageAppearance.radius)
@@ -52,6 +52,9 @@ import RiseCore
     let sitePermissions: SitePermissions
     let cookieConsent: CookieConsent
     lazy var permissionCoordinator = PermissionCoordinator(browser: self)
+    lazy var passkeys = PasskeyCoordinator(browser: self)
+    /// The icon of what a page asks for puts its card away and brings it back.
+    func toggleRequest(in bar: PlainNavBar) { if !passkeys.toggle(from: bar) { permissionCoordinator.togglePrompt() } }
     lazy var currencyReplacement = CurrencyReplacement(browser: self)
     lazy var timeReplacement = TimeReplacement(browser: self)
     lazy var measurementReplacement = MeasurementReplacement(browser: self)
@@ -826,7 +829,7 @@ import RiseCore
         retryButton.frame = NSRect(x: body.width/2-55, y: body.height/2+55, width: 110, height: 32)
         // The panels come down from beneath the page bar and what's under it.
         selectedFindBar.frame = pageShadow.frame; selectedFindBar.topInset = barHeight; selectedFindBar.tuckedInset = barHeight
-        permissionCoordinator.layoutPanel(); currencyReplacement.layoutPanel(); timeReplacement.layoutPanel(); measurementReplacement.layoutPanel(); adBlockPrompt.layoutPanel()
+        permissionCoordinator.layoutPanel(); passkeys.layoutPanels(); currencyReplacement.layoutPanel(); timeReplacement.layoutPanel(); measurementReplacement.layoutPanel(); adBlockPrompt.layoutPanel()
         dismissArea.frame = b
         layoutQRCode()
         // Both centred panels share the same window-wide dim.
@@ -1006,6 +1009,11 @@ import RiseCore
             chromium.onPermissionWithdrawn = { [weak self, weak chromium] in
                 if let view = chromium?.view { self?.permissionCoordinator.cancel(for: view) }
             }
+            chromium.onPasskeyStep = { [weak self, weak chromium] step in
+                guard let self, let view = chromium?.view else { return false }
+                self.passkeys.show(step, in: view); return true
+            }
+            chromium.onPasskeyEnd = { [weak self, weak chromium] in if let view = chromium?.view { self?.passkeys.end(in: view) } }
         }
         tab.hidesNotificationCounts = hidesNotificationCounts
         tab.showsRepositorySubtitle = showsRepositorySubtitle

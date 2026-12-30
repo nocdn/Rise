@@ -67,7 +67,7 @@ import UserNotifications
             if !panel.isPresented { snoozed = false; showPrompt() }
             return
         }
-        guard reply == nil else { completion(false); return }
+        guard reply == nil, browser.passkeys.request(in: web) == nil else { completion(false); return }
         browser.siteInfoPopover.close()
         requestingWebView = web
         let documentURL = browser.page(showing: web)?.url
