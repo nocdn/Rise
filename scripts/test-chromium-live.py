@@ -124,6 +124,8 @@ engine_linking = ["-F", str(app / "Contents/Frameworks"), "-framework", "Chromiu
 keep = os.environ.get("RISE_PEEK_OUT")
 folder = Path(keep) if keep else Path(tempfile.mkdtemp(prefix="rise-chromium-peek-"))
 folder.mkdir(parents=True, exist_ok=True)
+bundle_id = subprocess.run(["defaults", "read", str(app / "Contents/Info"), "CFBundleIdentifier"],
+                           capture_output=True, text=True).stdout.strip() or "dev.bartosz.Rise"
 if check == "upgrade":
     # The previous release makes a profile with its own engine and code, from its tag and its disk
     # image, in folder/previous; this build's check then opens it.
@@ -145,6 +147,12 @@ if check == "upgrade":
             subprocess.run(["ditto", str(mount / "Rise.app"), str(source / "build/Rise.app")], check=True)
         finally:
             subprocess.run(["hdiutil", "detach", str(mount)], capture_output=True)
+        # It goes by the name of the app being checked, so a throwaway copy's keeps it from the everyday
+        # Rise's settings too, and stays as far out of sight as this checkout's checks do: releases up to
+        # 0.1.14 open System Settings as they start.
+        subprocess.run(["plutil", "-replace", "CFBundleIdentifier", "-string", bundle_id, str(source / "build/Rise.app/Contents/Info.plist")], check=True)
+        if (source / "Tests/Offstage/Offstage.m").exists():
+            shutil.copy(root / "Tests/Offstage/Offstage.m", source / "Tests/Offstage/Offstage.m")
         seed = source / "ChromiumUpgradeSeed.swift"
         shutil.copy(root / "Tests/Live/ChromiumUpgradeSeed.swift", seed)
         shutil.rmtree(folder / "previous", ignore_errors=True)
@@ -165,8 +173,6 @@ if check == "upgrade":
 probe = folder / "RiseProbe.app"
 shutil.rmtree(probe, ignore_errors=True)
 started = time.time()
-bundle_id = subprocess.run(["defaults", "read", str(app / "Contents/Info"), "CFBundleIdentifier"],
-                           capture_output=True, text=True).stdout.strip() or "dev.bartosz.Rise"
 subprocess.run(["ditto", str(app), str(probe)], check=True)
 # The probe takes Rise's name, so Chromium finds the helpers as "Rise Helper".
 executable = probe / "Contents/MacOS/Rise"
