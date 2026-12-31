@@ -95,6 +95,24 @@
         canvas.width = 0; canvas.height = 0; schedule();
       };
       const exit = () => { stop(); wantsLift = false; lower(); };
+      // Once the page has drawn itself without the canvas: Rise moves it back to
+      // its tab then, where the canvas would show as a black page for a moment.
+      const drawn = () => new Promise(resolve => {
+        const timer = setTimeout(resolve, 200);
+        requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); resolve(); }));
+      });
+      // Draws each frame of the video as the page is given it. Drawn only when
+      // Rise asks, the picture stops for as long as Rise is busy, as it is while
+      // it changes tabs, just as the video starts to float.
+      let followed = -Infinity;
+      const follow = video => {
+        const turn = entries;
+        const next = now => {
+          if (turn !== entries || selected !== video) return;
+          followed = performance.now(); draw(now); video.requestVideoFrameCallback(next);
+        };
+        video.requestVideoFrameCallback?.(next);
+      };
 
       // A video in a frame floats from that frame's viewport. Each frame above
       // it lifts the frame holding it over its own page, at its full viewport,
@@ -171,6 +189,7 @@
         if (![w,h,ratio].every(Number.isFinite) || w <= 0 || h <= 0) return null;
         const previous = {x: originX, y: originY, w: width, h: height}, previousRatio = pixelRatio;
         width = w; height = h; pixelRatio = Math.min(3, Math.max(1, ratio));
+        const unchanged = placed && previous.w === w && previous.h === h && previousRatio === pixelRatio;
         if (!active) return null;
         // innerWidth drops a zoomed viewport's fraction of a pixel, which the visual viewport keeps.
         const view = visualViewport ?? {width: innerWidth, height: innerHeight};
@@ -194,7 +213,9 @@
         const apart = (x, y) => x >= previous.x+previous.w || x+width <= previous.x || y >= previous.y+previous.h || y+height <= previous.y;
         const corners = [{x:0, y:0}, {x:Math.max(0, shownWidth-width), y:Math.max(0, shownHeight-height)}];
         const other = corners.find(c => (c.x !== previous.x || c.y !== previous.y) && apart(c.x, c.y));
-        const next = !placed ? corners[0] : other || corners[0];
+        // The same size again, as when the window is first shown, stays where it is.
+        const stays = unchanged && originX+width <= shownWidth+0.5 && originY+height <= shownHeight+0.5;
+        const next = !placed ? corners[0] : stays ? previous : other || corners[0];
         originX = next.x; originY = next.y; placed = true;
         draw(performance.now());
         return {x: originX, y: originY};
@@ -240,16 +261,20 @@
         canvas.style.cssText = 'all:initial!important;display:block!important;position:fixed!important;left:0!important;top:0!important;margin:0!important;padding:0!important;border:0!important;background:black!important;pointer-events:none!important;z-index:2147483647!important;';
         document.documentElement.appendChild(canvas);
         observer.observe(document, {childList:true, subtree:true});
-        resize(w,h,ratio); schedule(); return true;
+        resize(w,h,ratio); follow(video); schedule(); return true;
       };
       const position = video => {
         const duration = video && Number.isFinite(video.duration) ? video.duration : 0;
         return {time:video?.currentTime || 0, duration};
       };
       const current = () => selected || choose() || candidates()[0];
-      window.risePictureInPicture = {enter, exit, release, resize, status:report,
+      window.risePictureInPicture = {enter, resize, status:report,
+        exit() { exit(); return drawn(); },
+        release() { release(); return drawn(); },
         paint() {
-          if (active && selected && !selected.paused) draw(performance.now());
+          const now = performance.now();
+          // Only where the page isn't given the video's frames to follow.
+          if (active && selected && !selected.paused && now-followed > 100) draw(now);
           return {frames:frameCount, interval:frameInterval, ...position(selected)};
         },
         // A scrub uses fast keyframe seeks; its release lands exactly.

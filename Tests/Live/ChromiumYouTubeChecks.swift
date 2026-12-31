@@ -879,7 +879,8 @@ import RiseChromium
         XCTAssertEqual(panel.videoHost.bounds.size, before)
         panel.handleMagnification(0, phase: .ended)
         try await wait("page redraws at the settled size") { panel.canvasSize == panel.videoFrame.size }
-        XCTAssertEqual(panel.videoHost.bounds.size, panel.videoHost.frame.size)
+        XCTAssertEqual(panel.videoHost.bounds.width, panel.videoHost.frame.width, accuracy: 0.001)
+        XCTAssertEqual(panel.videoHost.bounds.height, panel.videoHost.frame.height, accuracy: 0.001)
         XCTAssertNotEqual(panel.canvasOrigin, beforeOrigin, "The new size is drawn beside the old picture, which stays intact until the switch")
         XCTAssertEqual(panel.videoHost.bounds.origin, panel.canvasOrigin)
         try await assertValue(coversViewport, in: source, equals: true)

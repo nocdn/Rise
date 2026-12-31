@@ -1,6 +1,6 @@
 """Rise's features on Chromium pages in an actual Rise window.
 
-    python3 scripts/test-chromium-live.py [peek|features|extensions|upgrade|profile|settings|passkeys|scripts|app|float|capture|tools|youtube|media|devtools|certificates|calls|permissions|access|securitykeys|path/to/Check.swift]
+    python3 scripts/test-chromium-live.py [peek|features|extensions|upgrade|profile|settings|passkeys|scripts|app|float|floatfilm|capture|tools|youtube|media|devtools|certificates|calls|permissions|access|securitykeys|path/to/Check.swift]
 
 peek: Peek's motion, frame by frame (Tests/Live/ChromiumPeekBenchmarks.swift).
 features: history after a relaunch, downloads, find, permissions, picture in picture and the
@@ -56,6 +56,10 @@ DevTools, so none is needed.
 app: Rise's menus, Dock, links from other apps and quitting (Tests/Live/ChromiumAppChecks.swift).
 tools: Page Assistant, hover cards, Copy Text from Page Image, Share Page, the tab switcher and Smart
 Rename (Tests/Live/ChromiumToolChecks.swift).
+floatfilm: what's on the screen as a video floats and goes back, by recording Rise's own windows,
+out of sight, while a clip whose every frame shows its number plays: the video never stops for
+long enough to see, no old picture shows, and the page never turns black or blank
+(Tests/Live/ChromiumFloatingVideoFilmChecks.swift). What runs it needs screen recording.
 youtube: Rise's floating YouTube player (Tests/Live/ChromiumYouTubeChecks.swift), on a YouTube page
 served locally. media: any site's floating video, the tab's media and sound buttons, page full
 screen, Gmail's and Proton Mail's inbox readers, someone's calendar from Schedule 1:1 in their
@@ -84,7 +88,7 @@ import time
 
 checks = {"peek": "ChromiumPeekBenchmarks.swift", "features": "ChromiumFeatureChecks.swift", "extensions": "ChromiumExtensionChecks.swift",
           "upgrade": "ChromiumUpgradeChecks.swift", "passkeys": "ChromiumPasskeyChecks.swift",
-          "float": "ChromiumFloatingVideoChecks.swift", "capture": "ChromiumCaptureChecks.swift", "tools": "ChromiumToolChecks.swift",
+          "float": "ChromiumFloatingVideoChecks.swift", "floatfilm": "ChromiumFloatingVideoFilmChecks.swift", "capture": "ChromiumCaptureChecks.swift", "tools": "ChromiumToolChecks.swift",
           "youtube": "ChromiumYouTubeChecks.swift", "media": "ChromiumMediaChecks.swift",
           "scripts": "ChromiumScriptChecks.swift", "app": "ChromiumAppChecks.swift", "devtools": "ChromiumDevToolsChecks.swift",
           "certificates": "ChromiumClientCertificateChecks.swift", "profile": "ChromiumProfileCopyChecks.swift",
@@ -206,7 +210,16 @@ if check in ("features", "float") or check.endswith(".swift"):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=30", "-f", "lavfi",
                     "-i", "sine=frequency=440", "-t", "30", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
                     "-shortest", str(folder / "clip.mp4")], check=True)
-if check in ("features", "scripts", "float", "capture", "tools", "passkeys", "devtools", "upgrade", "access", "securitykeys") or check.endswith(".swift"):
+if check == "floatfilm":
+    # Every frame shows its own number, at 60 fps: white, black, twelve bits, and two to check them by, in two rows of eight.
+    block = "(X+8*Y)"
+    number = (f"if(eq({block},0),1,if(eq({block},1),0,if(lt({block},14),mod(floor(N/pow(2,{block}-2)),2),"
+              f"if(eq({block},14),1-mod(N,2),1-mod(floor(N/32),2)))))")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                    f"nullsrc=s=8x2:r=60,format=gray,geq=lum='20+215*{number}',scale=1280:720:flags=neighbor,setsar=1,format=yuv420p",
+                    "-f", "lavfi", "-i", "sine=frequency=330", "-t", "30", "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac",
+                    "-shortest", str(folder / "numbered.mp4")], check=True)
+if check in ("features", "scripts", "float", "floatfilm", "capture", "tools", "passkeys", "devtools", "upgrade", "access", "securitykeys") or check.endswith(".swift"):
     # Two sites: localhost and 127.0.0.1 are different sites.
     ports = []
     for _ in range(2):

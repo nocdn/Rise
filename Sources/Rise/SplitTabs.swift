@@ -17,11 +17,19 @@ import RiseCore
     func attachVisiblePages() {
         let visible = Set(visibleTabIDs)
         pictureInPicture.reconcile(visibleIDs: visible)
+        // A floating video's page takes a few frames to come back, so the one it replaces stays until
+        // then, rather than leaving the window blank.
+        let awaited = tabs.contains { visible.contains($0.id) && pictureInPicture.isBringingBack($0) }
         for tab in tabs {
             // The engine's full-screen window holds the page until it hands it back, and a tab let go
             // on a split's target is in the card bringing it into its half.
             if pictureInPicture.owns(tab) || tab.isInNativeFullscreen || isDroppingIntoSplit(tab) { continue }
             if !visible.contains(tab.id) {
+                if awaited, tab.page.view.superview === pageClip {
+                    // It's been left, though: what's typed isn't for it.
+                    if let focused = window?.firstResponder as? NSView, focused.isDescendant(of: tab.page.view) { window?.makeFirstResponder(nil) }
+                    continue
+                }
                 if tab.page.view.superview !== switcherPictureHost { tab.page.view.removeFromSuperview() }
                 continue
             }

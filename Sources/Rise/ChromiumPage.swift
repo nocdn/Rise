@@ -552,14 +552,18 @@ enum RisePages {
     }
     var showsLiveLayers: Bool { true }
     func liveLayer(showing rect: NSRect?) -> CALayer? { browserView.liveLayerShowing(rect ?? browserView.bounds) }
+    /// Only `rect` is copied from the engine's GPU process: the whole page takes long enough to see.
     func snapshot(rect: NSRect) async -> NSImage? {
-        guard let image = await wholeSnapshot(), let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil), image.size.width > 0 else { return nil }
-        // Image rows run top down; the view's may not.
-        let scale = CGFloat(cg.width)/image.size.width, bounds = browserView.bounds
-        let top = browserView.isFlipped ? rect.minY : bounds.height-rect.maxY
-        let pixels = CGRect(x: rect.minX*scale, y: top*scale, width: rect.width*scale, height: rect.height*scale).integral
-        guard let crop = cg.cropping(to: pixels) else { return nil }
-        return NSImage(cgImage: crop, size: rect.size)
+        let bounds = browserView.bounds, shown = rect.intersection(bounds), scale = browserView.window?.backingScaleFactor ?? 2
+        guard !shown.isEmpty else { return nil }
+        // The engine's rows run top down; the view's may not.
+        let top = browserView.isFlipped ? shown.minY : bounds.height-shown.maxY
+        let image: NSImage? = await withCheckedContinuation { continuation in
+            browserView.snapshotRect(NSRect(x: shown.minX, y: top, width: shown.width, height: shown.height),
+                                     size: NSSize(width: (shown.width*scale).rounded(), height: (shown.height*scale).rounded())) { continuation.resume(returning: $0) }
+        }
+        image?.size = shown.size
+        return image
     }
     /// A DevTools command to the page's engine, and its result.
     private func send(_ method: String, _ params: [String: Any] = [:]) async -> [String: Any]? {

@@ -98,6 +98,8 @@ import os
     func owns(_ tab: BrowserTab) -> Bool {
         sessions.contains { $0.tab === tab && !$0.released }
     }
+    /// Whether the tab's page is on its way back into the browser window, a few frames from now.
+    func isBringingBack(_ tab: BrowserTab) -> Bool { current.map { $0.tab === tab && $0.returning && $0.handingBack } ?? false }
     /// Whether the tab has a floating window, including one still fading out.
     private func floats(_ tab: BrowserTab) -> Bool { sessions.contains { $0.tab === tab } }
     private var sessions: [Session] { (current.map { [$0] } ?? []) + departing.values }
@@ -355,8 +357,8 @@ import os
 
     private func prepare(_ session: Session) {
         guard let tab = session.tab else { return }
-        let token = session.transitionID
-        if tab.page.view.window !== session.panel {
+        let token = session.transitionID, moves = tab.page.view.window !== session.panel
+        if moves {
             if !session.panel.hasVideoFrame { session.panel.showForFirstFrame() }
             session.panel.attach(tab.page.view)
         }
@@ -367,6 +369,22 @@ import os
                   !session.panel.hasVideoFrame else { return }
             self.restore(session, animated: false, pause: false)
         }
+        // The page draws straight to the screen, wherever its view last was there. Asked for the canvas
+        // before the view's move is on it, the browser window showed the canvas for as long as Rise
+        // took to finish changing tabs: a black page with a small, still video in its corner.
+        if moves {
+            // A frame more for it to be drawn, and another where a whole page's picture is left in its place.
+            let frames = standIn == nil ? 1.0 : 2
+            Self.afterCommit {
+                DispatchQueue.main.asyncAfter(deadline: .now()+frames/60) { [weak self, weak session] in
+                    guard let self, let session, self.current === session, session.transitionID == token else { return }
+                    self.enter(session, token: token)
+                }
+            }
+        } else { enter(session, token: token) }
+    }
+    private func enter(_ session: Session, token: UUID) {
+        guard let tab = session.tab else { return }
         let size = session.panel.videoFrame.size, arguments = Self.canvasArguments(size, session.panel.backingScaleFactor, in: tab.page)
         session.call("return await window.risePictureInPicture?.enter('\(token.uuidString)', \(arguments)) ?? false") { [weak self, weak session] value, error in
             guard let self, let session, self.current === session, session.transitionID == token else { return }
@@ -392,6 +410,17 @@ import os
         Self.call("window.risePictureInPicture?.exitNative(\(pause))", in: tab.page, frame: target.info) { _, _ in }
     }
 
+    /// Runs `action` once what's changed so far in the windows is on its way to the screen: after Core
+    /// Animation's own commit, which comes as the run loop goes to sleep.
+    private static func afterCommit(_ action: @escaping @MainActor () -> Void) {
+        let coreAnimation: CFIndex = 2_000_000, activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+        let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, coreAnimation+1) { _, _ in
+            MainActor.assumeIsolated { action() }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+
     /// Under the floating video's own, in the system log: subsystem Rise, category PictureInPicture.
     private static let log = Logger(subsystem: "Rise", category: "PictureInPicture")
     /// The canvas is sized in CSS pixels, which page zoom scales on screen.
@@ -402,9 +431,9 @@ import os
 
     private func startPlaybackClock(_ session: Session) {
         guard session.playbackLink == nil, let screen = session.panel.screen ?? NSScreen.main else { return }
-        // The engine pauses rAF/video presentation callbacks for this background
-        // player. The screen clock drives local painting without reading back,
-        // encoding, transferring or decoding any video pixels.
+        // The page draws the video's frames itself, as it's given them. The screen clock keeps the
+        // progress up to date, sees each new size reach the screen, and draws where the page isn't
+        // given the frames, all without reading back or moving any video pixels.
         let link = screen.displayLink(target: self, selector: #selector(paintVideo(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
         link.add(to: .main, forMode: .common); session.playbackLink = link
@@ -487,39 +516,47 @@ import os
         session.transitionID = UUID()
         let token = session.transitionID, animated = animated && !reduceMotion()
         let web = session.tab?.page
-        // Freeze the current picture, so the live page can return to its tab at
-        // once while only the frozen picture fades. The snapshot is asked for
-        // before exit() runs, which removes the canvas from the page.
-        var frozen: NSImage?, waiting = session.target.inSubframe ? 2 : 1
+        var finished = false
         let finish = { [weak self, weak session] in
-            waiting -= 1
-            guard waiting == 0, let self, let session, session.transitionID == token else { return }
-            self.handBack(session, frozen: frozen, animated: animated, token: token)
+            guard !finished, let self, let session, session.transitionID == token else { return }
+            finished = true
+            self.handBack(session, animated: animated, token: token)
         }
-        let exit = { [weak self, weak session] in
-            guard let self, let session else { return }
-            session.call("window.risePictureInPicture?.exit()") { _, _ in finish() }
+        let leave = { [weak self, weak session] in
+            guard let self, let session, session.transitionID == token else { return }
+            var waiting = session.target.inSubframe ? 2 : 1
+            let done = { waiting -= 1; if waiting == 0 { finish() } }
+            session.call("await window.risePictureInPicture?.exit()") { _, _ in done() }
             // The page goes back to its tab with its frames in place.
-            if session.target.inSubframe { self.lowerFrames(session) { finish() } }
+            if session.target.inSubframe { self.lowerFrames(session) { done() } }
+            // A page too busy to answer goes back as it is, rather than leaving its tab without one.
+            DispatchQueue.main.asyncAfter(deadline: .now()+Self.exitTimeout) { finish() }
         }
-        // The picture is taken before exit() removes the canvas from the page.
-        guard animated, session.panel.hasVideoFrame, let web, web.view.window === session.panel else { exit(); return }
-        waiting += 1
-        let size = session.panel.videoHost.bounds.size
-        // It comes from Chromium's GPU process, so the script waits for it.
-        let rect = CGRect(x: 0, y: web.view.isFlipped ? 0 : web.view.bounds.height-size.height, width: size.width, height: size.height)
-        Task { frozen = await web.snapshot(rect: rect); finish(); exit() }
+        // Freeze the current picture, so the live page can return to its tab at once while only the
+        // frozen picture fades. It's taken, and on the screen, before exit() removes the canvas from
+        // the page; the video plays on in the window until then.
+        guard session.panel.hasVideoFrame, let web, web.view.window === session.panel else { leave(); return }
+        // Where the page draws the picture now: an earlier size's last one can be left elsewhere in it.
+        let rect = web.view.convert(session.panel.videoHost.bounds, from: session.panel.videoHost)
+        Task { [weak session] in
+            let frozen = await web.snapshot(rect: rect)
+            guard let session, session.transitionID == token else { return }
+            guard let frozen else { leave(); return }
+            session.panel.freeze(frozen)
+            Self.afterCommit { leave() }
+        }
     }
+    /// How long a page has to take its canvas away before it's put back in its tab with it.
+    private static let exitTimeout: TimeInterval = 1
     /// A frame's video floats with the frames above it lifted over their pages.
     /// Putting them back from the top also covers a frame that has gone away.
     private func lowerFrames(_ session: Session, completion: @escaping () -> Void = {}) {
         guard session.target.inSubframe else { completion(); return }
-        Self.call("window.risePictureInPicture?.release()", in: session.tab?.page) { _, _ in completion() }
+        Self.call("await window.risePictureInPicture?.release()", in: session.tab?.page) { _, _ in completion() }
     }
 
-    private func handBack(_ session: Session, frozen: NSImage?, animated: Bool, token: UUID) {
+    private func handBack(_ session: Session, animated: Bool, token: UUID) {
         session.handingBack = false; session.released = true
-        if let frozen { session.panel.freeze(frozen) }
         session.panel.dismiss(animated: animated) { [weak self, weak session] in
             guard let self, let session, session.transitionID == token else { return }
             if self.current === session { self.current = nil }
