@@ -124,6 +124,12 @@ import RiseChromium
         _ = await value("document.querySelector('#video').style.pointerEvents='none';return 0", page)
         check(await rightClick("#overlay", in: page, modifiers: .shift)?.items.contains { $0.title == "Download Video" } == true, "A video with pointer events disabled is still recognized behind its player")
         check(await value("return document.querySelector('#video').style.pointerEvents==='none'", page) as? Bool == true, "The video's original pointer-events:none is preserved")
+        _ = await value("document.body.insertAdjacentHTML('beforeend','<div id=layer role=presentation style=\"position:fixed;inset:0\"><div id=menu role=menu style=\"position:absolute;left:30px;top:60px;width:180px;height:80px;background:white\">Copy video address</div></div>');return 0", page)
+        check(await rightClick("#video", in: page, modifiers: .shift)?.items.contains { $0.title == "Download Video" } == true, "A menu of the site's own, left open over the video, isn't in the way")
+        check(await value("const layer=document.querySelector('#layer');return layer.style.pointerEvents==='' && !!document.querySelector('#menu')", page) as? Bool == true, "And stays as it was")
+        _ = await value("document.querySelector('#menu').insertAdjacentHTML('afterend','<div role=dialog>Sure?</div>');return 0", page)
+        check(await rightClick("#video", in: page, modifiers: .shift)?.items.contains { $0.title == "Download Video" } == false, "One with a dialog is")
+        _ = await value("document.querySelector('#layer').remove();return 0", page)
         _ = await value("document.querySelector('#overlay').remove();document.querySelector('#video').style.removeProperty('pointer-events');document.body.insertAdjacentHTML('beforeend','<div id=modal role=dialog style=\"position:fixed;inset:0;background:white\">Unrelated dialog</div>');return 0", page)
         let modal = await rightClick("#modal", in: page, modifiers: .shift)
         check(modal != nil && modal?.items.contains { $0.title == "Download Video" } == false, "An unrelated dialog is not pierced to find a video behind it")
@@ -158,6 +164,9 @@ import RiseChromium
         _ = await value("const player=document.querySelector('#player');player.__reactFiber$riseCheck={memoizedProps:{},return:{memoizedProps:{variants:[{src:'https://video.twimg.com/low.mp4',type:'video/mp4',bitrate:256000},{src:'https://video.twimg.com/high.mp4?tag=29',type:'video/mp4',bitrate:832000},{src:'https://evil.test/other.mp4',type:'video/mp4',bitrate:999999}]},return:{memoizedProps:{variants:[{src:'https://video.twimg.com/wrong-player.mp4',type:'video/mp4',bitrate:9999999}]}}}};return 0", page)
         let variants = try await page.evaluate(ContextMenuVideoSource.xVariants, arguments: ["source": site+"/clip.mp4"], in: nil, world: .page) as? [[String: Any]] ?? []
         check(ContextMenuVideoSource.preferredVariant(variants)?.absoluteString == "https://video.twimg.com/high.mp4?tag=29", "Streaming video resolution uses the clicked player's best safe MP4")
+        _ = await value("document.querySelector('#player').__reactFiber$riseCheck={memoizedProps:{children:[]},return:{memoizedProps:{progressiveSrc:'https://video.twimg.com/fallback.mp4',src:'https://video.twimg.com/list.m3u8'},return:{memoizedProps:{downloadUrl:'https://video.twimg.com/other.mp4',variants:['wide']}}}};return 0", page)
+        let offered = try await page.evaluate(ContextMenuVideoSource.xVariants, arguments: ["source": site+"/clip.mp4"], in: nil, world: .page) as? [[String: Any]] ?? []
+        check(ContextMenuVideoSource.preferredVariant(offered)?.absoluteString == "https://video.twimg.com/fallback.mp4", "And the file the redesigned player offers")
         let absent = try await page.evaluate(ContextMenuVideoSource.xVariants, arguments: ["source": "blob:https://x.com/no-longer-present"], in: nil, world: .page) as? [Any]
         check(absent?.isEmpty == true, "A stale stream never picks another player's video")
         page.reload()

@@ -15,13 +15,18 @@ Players such as X put transparent controls in front of their video. For this ges
 Rise briefly lets hit testing pass through those controls within the clicked player,
 including when the video itself has pointer events disabled. Chromium then builds its
 real media menu. The original styles are restored as soon as the menu opens; ordinary
-clicks and unrelated dialogs keep their usual behavior.
+clicks and unrelated dialogs keep their usual behavior. The website's own menu, left open over
+the video by an ordinary right-click, is looked past in the same way, along with the clear layer
+it lays over the page.
 
-X's MediaSource blobs cannot be saved as files. When Download Video is chosen on X,
-`ContextMenuVideoSource` reads the clicked player's own rendition metadata and chooses
-the highest-bitrate complete MP4. This runs only for that action, matches the original
-blob exactly, and accepts only HTTPS MP4s on `video.twimg.com`. The download still uses
-Chromium's normal download list and animation. Ordinary file/blob downloads are unchanged.
+X's MediaSource blobs cannot be saved as files. When a video is downloaded, opened in a new
+tab, sent with AirDrop or has its address copied on X, `ContextMenuVideoSource` reads the
+clicked player's own metadata: the highest-bitrate complete MP4 of its `variants`, or, since
+X's redesign of late 2026, its `downloadUrl`, else its `progressiveSrc`. This runs only for
+those actions, matches the original blob exactly, and accepts only HTTPS MP4s on
+`video.twimg.com`. The download still uses Chromium's normal download list and animation, and
+the page bar says so when no file is found, as when X changes its player again. Ordinary
+file/blob downloads are unchanged.
 
 This follows [Firefox's Shift–right-click convention](https://developer.mozilla.org/en-US/docs/Web/API/Element/contextmenu_event).
 
@@ -97,8 +102,9 @@ runs from there, with **Pinned** for which show in the page bar; the camera, mic
 and location once the site has been answered about one; and **Site Settings**. **More
 Site Controls…** opens rise://settings.
 
-Site Settings (`SiteData.swift`) has **Clear Cache**, **Clear Cookies** and **Clear
-Both**, each reloading the page after. Cookies are the site's alone: those on its
+Site Settings has **Use Security Key First**, for a site where a password manager's
+extension gets in the way of a security key (see `docs/Passkeys.md`), then (`SiteData.swift`)
+**Clear Cache**, **Clear Cookies** and **Clear Both**, each reloading the page after. Cookies are the site's alone: those on its
 registered domain and everything under it, so clearing mail.google.com's clears
 google.com's too, and those other sites' frames keep inside its pages. What the site
 saved itself, such as local storage, stays. The cache is the whole browser's, as in

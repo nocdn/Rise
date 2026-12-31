@@ -909,6 +909,7 @@ import RiseCore
     }
     static let cookieImage = TablerIcon.image(TablerIcon.cookie, size: 14, description: nil), clearedImage = TablerIcon.image(TablerIcon.bin, size: 14, description: nil)
     static let linkImage = TablerIcon.image(TablerIcon.linkCopied, size: 16, description: nil)
+    static let keyImage = TablerIcon.image(TablerIcon.key, size: 14, description: nil)
     static let copyImage = TablerIcon.image(TablerIcon.copy, size: 14, description: nil)
     /// The arrows of the full screen notices, drawn as heavy as the link.
     static let fullScreenImage = symbol("arrow.up.left.and.arrow.down.right")

@@ -52,7 +52,8 @@ import AppKit
                 menu.addItem(makePermissionItem(capability, origin: origin))
             }
         }
-        let settings = submenuItem("Site Settings", SiteData.allCases.map { data in
+        let keyFirst = menuItem("Use Security Key First", checked: securityKeyFirst.isOn(for: url)) { [weak self] in self?.toggleSecurityKeyFirst() }
+        let settings = submenuItem("Site Settings", [keyFirst, .separator()] + SiteData.allCases.map { data in
             menuItem(data.title) { [weak self] in self?.clearSiteData(data) }
         })
         settings.isEnabled = site != nil

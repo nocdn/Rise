@@ -34,23 +34,39 @@ enum NativeContextMenuOverride {
           if (original === null && !node.style.length) node.removeAttribute('style');
         });
       }
-      function uncoverVideo(event) {
-        if (event.composedPath().some(node => node instanceof HTMLVideoElement)) return;
-        let video;
-        // Some players also disable pointer events on the video itself. Only search
-        // within a player-sized ancestor of the clicked control, never through a modal
-        // or another unrelated part of the page for a video that happens to be behind it.
-        for (const parent of event.composedPath()) {
+      // Some players also disable pointer events on the video itself. Only search
+      // within a player-sized ancestor of the clicked control, never through a modal
+      // or another unrelated part of the page for a video that happens to be behind it.
+      function playerVideo(event, path) {
+        for (const parent of path) {
           if (!(parent instanceof Element) || parent === document.body || parent === document.documentElement) break;
           const bounds = parent.getBoundingClientRect();
-          video = [...parent.querySelectorAll('video')].find(candidate => {
+          const video = [...parent.querySelectorAll('video')].find(candidate => {
             const r = candidate.getBoundingClientRect(), style = getComputedStyle(candidate);
             return r.width > 0 && r.height > 0 && event.clientX >= r.left && event.clientX < r.right &&
               event.clientY >= r.top && event.clientY < r.bottom && bounds.width <= r.width * 1.5 &&
               bounds.height <= r.height * 1.5 && style.visibility === 'visible' && style.opacity !== '0';
           });
-          if (video) break;
+          if (video) return video;
         }
+      }
+      // What's under a menu of the site's own, left open from an ordinary right-click: the menu
+      // and the clear layer it lays over the page to close it, but never a dialog.
+      function underSiteMenu(event) {
+        let layer;
+        for (const parent of event.composedPath()) {
+          if (!(parent instanceof Element) || parent === document.body || parent === document.documentElement ||
+            parent.matches('dialog, [role=dialog], [aria-modal=true]') || parent.querySelector('video, dialog, [role=dialog], [aria-modal=true]')) break;
+          if (parent.matches('[role=menu]') || parent.querySelector('[role=menu]')) layer = parent;
+        }
+        const path = [];
+        let node = layer && document.elementsFromPoint(event.clientX, event.clientY).find(node => !layer.contains(node));
+        for (; node; node = node.parentElement) path.push(node);
+        return path;
+      }
+      function uncoverVideo(event) {
+        if (event.composedPath().some(node => node instanceof HTMLVideoElement)) return;
+        const video = playerVideo(event, event.composedPath()) ?? playerVideo(event, underSiteMenu(event));
         if (!video) return;
         pointerEvents(video, 'auto');
         const stack = video.getRootNode().elementsFromPoint(event.clientX, event.clientY);

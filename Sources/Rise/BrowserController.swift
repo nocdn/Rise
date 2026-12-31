@@ -381,6 +381,7 @@ import RiseCore
     let openTabLinks: OpenTabLinks
     let pageFullscreen: PageFullscreen
     let youTubeAutoplay: YouTubeAutoplay
+    let securityKeyFirst: SecurityKeyFirst
     /// The docked sidebar's state before the visible page entered simulated fullscreen.
     var fullscreenSidebarWasVisible: Bool?
     let fullscreenNavigationHover = FullscreenNavigationHover(frame: .zero)
@@ -417,6 +418,7 @@ import RiseCore
         openTabLinks = OpenTabLinks(preferences: preferences)
         pageFullscreen = PageFullscreen(preferences: preferences)
         youTubeAutoplay = YouTubeAutoplay(preferences: preferences)
+        securityKeyFirst = SecurityKeyFirst(preferences: preferences, remembers: !isPrivate)
         let sessionURL = requestedSession ?? Self.everydaySession
         self.sessionURL = sessionURL
         historyPreload = BrowsingHistory.Preload(storageURL: sessionURL.deletingLastPathComponent().appendingPathComponent("history.json"))
@@ -1028,6 +1030,7 @@ import RiseCore
         pictureInPicture.install(on: tab.page)
         tabMedia.install(on: tab.page)
         youTubeAutoplay.install(on: tab.page)
+        securityKeyFirst.install(on: tab.page)
         RiseRelaunch.install(on: tab.page)
         suggestionFavicons.remember(tab)
         tab.onChange = { [weak self, weak tab] in

@@ -165,6 +165,8 @@ private final class DownloadMenuServer {
         try await wait("The reported Lens video loads", seconds: 25) {
             await self.value("return document.querySelector('video')?.readyState >= 2", in: page) as? Bool == true
         }
+        // A click before the page has first been drawn goes nowhere.
+        try await Task.sleep(for: .milliseconds(700))
         let duration = await value("return document.querySelector('video').duration", in: page) as? Double
         let (menu, context) = try await menu(in: page, locate: "const r=document.querySelector('video').getBoundingClientRect(); return [r.x+r.width/2,r.y+r.height/3]")
         check(context.mediaKind == .video && context.sourceURL?.lastPathComponent == "hero-loop.mp4", "Chromium identifies Lens's actual video, including its query string")

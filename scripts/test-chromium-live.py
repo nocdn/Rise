@@ -50,8 +50,9 @@ lists the menu, sections and row counts, to compare two engines. Run it on every
 passkeys: Real provisioned-platform availability, relying-party isolation and cancellation, without
 creating a passkey or completing biometric authentication (Tests/Live/ChromiumPasskeyChecks.swift).
 securitykeys: a site's request for a security key on Rise's card, from being asked for to its PIN, the
-accounts on it and cancelling (Tests/Live/ChromiumSecurityKeyChecks.swift), with a virtual key made
-through DevTools, so none is needed.
+accounts on it and cancelling, and Use Security Key First, with a stand-in for a password manager's
+extension in the way (Tests/Live/ChromiumSecurityKeyChecks.swift), with a virtual key made through
+DevTools, so none is needed.
 app: Rise's menus, Dock, links from other apps and quitting (Tests/Live/ChromiumAppChecks.swift).
 tools: Page Assistant, hover cards, Copy Text from Page Image, Share Page, the tab switcher and Smart
 Rename (Tests/Live/ChromiumToolChecks.swift).
@@ -253,7 +254,22 @@ if check == "securitykeys":
     with socket.socket() as probe_socket:
         probe_socket.bind(("127.0.0.1", 0)); devtools_port = probe_socket.getsockname()[1]
     environment["RISE_DEVTOOLS_PORT"] = str(devtools_port)
-    arguments = [f"--remote-debugging-port={devtools_port}", "--rise-virtual-key-pin=1234"]
+    # Stands in for a password manager's extension that's locked: on one page alone, it takes requests
+    # for a passkey the way 1Password does, and holds on to them.
+    manager = folder / "manager"
+    manager.mkdir(exist_ok=True)
+    (manager / "manifest.json").write_text("""{
+      "manifest_version": 3, "name": "Rise Test Manager", "version": "1.0",
+      "content_scripts": [{"matches": ["http://localhost/managed.html*"], "js": ["take.js"], "run_at": "document_start", "world": "MAIN", "all_frames": true}]
+    }""")
+    (manager / "take.js").write_text("""
+    window.taken = [];
+    for (const name of ['get', 'create']) {
+      const take = options => { taken.push(name); return new Promise(() => {}); };
+      try { Object.defineProperty(navigator.credentials, name, {configurable: false, enumerable: true, get: () => take, set() {}}); } catch {}
+    }
+    """)
+    arguments = [f"--remote-debugging-port={devtools_port}", "--rise-virtual-key-pin=1234", f"--load-extension={manager}"]
 if check == "tools":
     # A company's own GitLab server, on the local site.
     arguments = ["--host-resolver-rules=MAP gitlab.rise-check.test 127.0.0.1"]

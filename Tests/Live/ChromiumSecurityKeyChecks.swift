@@ -9,7 +9,7 @@ import RiseCore
 @main @MainActor struct ChromiumSecurityKeyMain {
     static func main() {
         setvbuf(stdout, nil, _IONBF, 0)
-        DispatchQueue.main.asyncAfter(deadline: .now()+110) { print("FAIL security key checks timed out"); exit(1) }
+        DispatchQueue.main.asyncAfter(deadline: .now()+170) { print("FAIL security key checks timed out"); exit(1) }
         let app = RCApplication.shared, folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["RISE_PEEK_OUT"]!)
         guard RCEngine.start(withCachePath: folder.path+"/chromium", keychain: false) else { print("FAIL Chromium didn't start"); exit(1) }
         let run = SecurityKeyRun(folder: folder)
@@ -170,6 +170,46 @@ import RiseCore
         _ = await value("signIn(); return ''", tab); _ = await waitUntil(6) { card?.isPresented == true }
         tab.page.reload()
         check(await waitUntil(5) { passkeys.requests.isEmpty }, "Reloading the page ends its request")
+
+        // Where a password manager's extension is in the way (its stand-in is in the script), and the
+        // site is told to use a security key first.
+        let managed = address.replacingOccurrences(of: "keys.html", with: "managed.html")
+        try Self.page.write(to: folder.appendingPathComponent("managed.html"), atomically: true, encoding: .utf8)
+        func loaded(_ tab: BrowserTab) async -> Bool { await waitUntil(10) { await value("return document.readyState === 'complete' && typeof window.save + typeof window.taken", tab) == "functionobject" } }
+        func taken(_ tab: BrowserTab) async -> String? { await value("return window.taken.join()", tab) }
+        func keyFirst() -> NSMenuItem? { browser.makeSiteControlsMenu().item(withTitle: "Site Settings")?.submenu?.item(withTitle: "Use Security Key First") }
+        func choose() async { _ = await value("window.old = 1; return ''", tab); if let item = keyFirst() { NSApp.sendAction(item.action!, to: item.target, from: item) }
+            _ = await waitUntil(8) { await value("return String(window.old)", tab) == "undefined" }; _ = await loaded(tab); await pause(0.3) }
+        tab.load(URL(string: managed)!)
+        check(await loaded(tab), "A page a password manager's extension watches")
+        _ = await value("signIn(); return ''", tab); await pause(1.5)
+        check(await taken(tab) == "get" && passkeys.requests.isEmpty, "The extension takes its request, and Rise hears nothing")
+        check(keyFirst()?.state == .off, "Use Security Key First is off, in the site controls"); await choose()
+        check(keyFirst()?.state == .on, "Chosen, it's on, and the page reloads"); shot("key-first")
+        _ = await value("signIn(); return ''", tab)
+        check(await asked(), "The same request now opens Rise's card, at the key: \(card?.step?.kind as Any)"); shot("key-first-card")
+        check(await taken(tab) == "", "And the extension has nothing")
+        if card?.step?.kind == .enterPIN { type("1234"); key("\r", 36) }
+        check(await at(.chooseAccount), "It goes on as before"); if let row = card?.stepView?.rows.first(where: { $0.option.name == "sam" }) { click(row) }
+        check(await answer("yes sam", tab), "To signing in")
+        _ = await waitUntil(3) { passkeys.requests.isEmpty }
+        _ = await value("const frame = document.createElement('iframe'); frame.src = 'managed.html?frame'; frame.onload = () => { frame.contentWindow.signIn(); }; document.body.append(frame); return ''", tab)
+        check(await asked(), "So does one from a frame in the page"); key("\u{1b}", 53)
+        _ = await waitUntil(5) { passkeys.requests.isEmpty }
+        check(await value("return String(frames[0].taken.length)", tab) == "0", "Which the extension didn't have either")
+        let count = browser.tabs.count
+        _ = await value("window.open('managed.html?window'); return ''", tab)
+        _ = await waitUntil(5) { browser.tabs.count == count+1 }
+        if let window = browser.tabs.first(where: { $0.url?.query == "window" }) ?? browser.selectedTab, window !== tab {
+            _ = await loaded(window); _ = await value("signIn(); return ''", window)
+            check(await waitUntil(8) { passkeys.request(in: window.page.view)?.card.isPresented == true }, "And one from a window it opens")
+            check(await taken(window) == "", "Before the extension there too")
+            browser.closeTab(window.id); browser.select(tab.id); await pause(0.4)
+        } else { check(false, "The page opens a window") }
+        await choose()
+        _ = await value("signIn(); return ''", tab); await pause(1.5)
+        check(keyFirst()?.state == .off && passkeys.requests.isEmpty, "Off again, the card stays away")
+        check(await taken(tab) == "get", "And the extension has its requests back")
         browser.saveWork?.cancel()
     }
 }

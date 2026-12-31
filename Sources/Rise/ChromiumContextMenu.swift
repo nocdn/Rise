@@ -148,12 +148,20 @@ import RiseChromium
             case .video: noun = "Video"
             default: noun = "Audio"
             }
-            add("Open \(noun) in New Tab") { openInNewTab(source) }
-            add("Download \(noun)") {
-                guard info.mediaKind == .video else { info.download(source); return }
-                Task { info.download(await ContextMenuVideoSource.resolve(source, in: page)) }
+            // A stream's own address is only good in its page: a video's file stands in for it.
+            func withFile(_ use: @escaping (URL?) -> Void) {
+                guard info.mediaKind == .video else { use(source); return }
+                Task { use(await ContextMenuVideoSource.resolve(source, in: page)) }
             }
-            add("Copy \(noun) Address") { copy(source) }
+            add("Open \(noun) in New Tab") { withFile { openInNewTab($0 ?? source) } }
+            add("Download \(noun)") { [weak self] in
+                // Saving a stream does nothing, so it says so rather than leave the click unanswered.
+                withFile { file in
+                    if let file { info.download(file) }
+                    else { self?.selectedBar.showNotice("Couldn’t find this video’s file", image: BarNotice.warningImage) }
+                }
+            }
+            add("Copy \(noun) Address") { withFile { copy($0 ?? source) } }
             if info.mediaKind == .image { add("Copy \(noun)", enabled: info.hasImageContents) { info.copyImage() } }
             // The file itself rather than its address, which a link's own AirDrop above would send.
             if AirDropMenuItem.canSend([source]) {

@@ -59,6 +59,8 @@ import RiseChromium
         finish(.cancelled)
         download?.cancel()
     }
+    /// There's no file to get.
+    func fail() { finish(.failed) }
     private func finish(_ outcome: Outcome) {
         guard let done else { return }
         self.done = nil
@@ -98,6 +100,8 @@ import RiseChromium
         page.nextDownload = { [weak transfer] download, name in transfer?.take(download, name: name) }
         DispatchQueue.main.asyncAfter(deadline: .now()+0.25, execute: notice)
         guard video else { info.download(source); return }
-        Task { info.download(await ContextMenuVideoSource.resolve(source, in: page)) }
+        Task { [weak transfer] in
+            if let file = await ContextMenuVideoSource.resolve(source, in: page) { info.download(file) } else { transfer?.fail() }
+        }
     }
 }

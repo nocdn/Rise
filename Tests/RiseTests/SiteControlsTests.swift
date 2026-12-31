@@ -106,7 +106,7 @@ final class SiteControlsTests: XCTestCase {
         func submenu(_ title: String, in menu: NSMenu) -> [String] { menu.item(withTitle: title)?.submenu?.items.map(\.title) ?? [] }
         XCTAssertEqual(submenu("Capture Whole Page", in: menu), ["JPEG", "PDF"])
         XCTAssertEqual(submenu("Extensions", in: menu), ["Get Extensions…"])
-        XCTAssertEqual(submenu("Site Settings", in: menu), ["Clear Cache", "Clear Cookies", "Clear Both"])
+        XCTAssertEqual(submenu("Site Settings", in: menu), ["Use Security Key First", "", "Clear Cache", "Clear Cookies", "Clear Both"])
 
         // The check turns blocking off and on for this site alone.
         func blocking() throws -> NSMenuItem { try XCTUnwrap(browser.makeSiteControlsMenu().item(withTitle: "Block Ads and Trackers")) }
@@ -119,6 +119,13 @@ final class SiteControlsTests: XCTestCase {
         XCTAssertEqual(try blocking().state, .off)
         choose(try blocking())
         XCTAssertTrue(browser.adBlocker.isBlocking(on: tab.url))
+        func keyFirst() throws -> NSMenuItem { try XCTUnwrap(browser.makeSiteControlsMenu().item(withTitle: "Site Settings")?.submenu?.item(withTitle: "Use Security Key First")) }
+        XCTAssertEqual(try keyFirst().state, .off)
+        choose(try keyFirst())
+        XCTAssertEqual(try keyFirst().state, .on)
+        XCTAssertTrue(browser.securityKeyFirst.isOn(for: tab.url) && !browser.securityKeyFirst.isOn(for: URL(string: "https://example.org")))
+        choose(try keyFirst())
+        XCTAssertEqual(try keyFirst().state, .off)
 
         // A permission shows once it has been answered, with its answers in a menu of its own.
         let origin = try XCTUnwrap(SitePermissions.origin(tab.url))

@@ -2,7 +2,8 @@
 
 Rise's pages are Chromium's, and so is their WebAuthn: the engine finds security keys, asks
 password manager extensions, makes a phone's QR code and keeps its own Touch ID passkeys. Rise
-doesn't override `navigator.credentials` or touch key material.
+doesn't touch key material, or `navigator.credentials` except on sites told to use a security key
+first (below).
 
 What it asks is on Rise's own card, under the page's bar, rather than in Chrome's dialog. Engine patch
 `0067` hands each step to Rise as an `RCPasskeyStep`, which carries its answers back; a step Rise
@@ -86,6 +87,26 @@ owner completed credential creation and physical Touch ID; no virtual authentica
 Developer ID signing uses the profile's **Production** CloudKit database and push environment;
 development signing keeps **Development**. The databases are separate and signing does not migrate
 their data. See [TouchIDPasskeyProfile.md](TouchIDPasskeyProfile.md).
+
+### A security key before the extension
+
+Such an extension replaces the page's `navigator.credentials.get` and `create`, so it hears of a
+request first, and Rise's card opens only once it lets go. 1Password 8.12.51 lets go by itself when
+the site hints at security keys alone, when it's unlocked and has no passkey for the site, and when
+it's locked and none of the keys the site lists are its own. Locked, with a site that lists none, it
+asks to be unlocked first (read in its code, not tried with an account).
+
+**Site Settings ▸ Use Security Key First**, in the site controls, turns that around for one site and
+the subdomains under it (`SecurityKeyFirst.swift`), and reloads the page. The engine runs Rise's page
+scripts before any extension's, so on those sites one fixes the browser's own two functions in place,
+in every frame and in windows the site opens, each adding the hint `security-key`: the card then
+starts at the key, with Other Ways for the rest. A passkey the site wants kept on this Mac is asked
+for as it was. Frames go by the page they're in. Pages on every other site get no script at all.
+A private window's choices go with it.
+
+`securitykeys` checks this with a stand-in for a locked extension. With 1Password's own extension
+(no account, its desktop app out of reach) on 31 December 2026, it took a plain request before the
+card opened, stepped aside for a hinted one, and heard nothing with the switch on.
 
 ## Diagnostics
 

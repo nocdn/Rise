@@ -105,6 +105,8 @@ import AppKit
         guard !isLayingOut, let browser, !requests.isEmpty else { return }
         isLayingOut = true; defer { isLayingOut = false }
         for request in requests {
+            // Its tab was closed in the middle of it, page and all.
+            if request.web == nil { request.hasEnded = true }
             guard let web = request.web, isShown(web, in: browser) else {
                 request.opening?.cancel(); request.opening = nil
                 if !request.card.isHidden { request.card.vanish(); request.card.isHidden = true }

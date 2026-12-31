@@ -126,7 +126,7 @@ For more about the engine, see [Engine/README.md](Engine/README.md). For passkey
 - **Zoom**: press ⌘+, ⌘− or ⌘0. The page bar shows the zoom level and a reset button.
 - **Captures and printing**: the File menu can save a screenshot, or the full page as an image or PDF. Press ⌘P to print.
 - **Full screen in the window**: press ⇧⌘F so that pages which go full screen, such as videos, stay inside Rise's window. The sidebar collapses and the URL bar hides until you point at the top of the page. You can turn either off in Settings → System. Press ⇧⌘F again to use the normal full screen.
-- **Rise's own right-click menu**: Shift–right-click to get Rise's menu on sites that have their own menu.
+- **Rise's own right-click menu**: Shift–right-click to get Rise's menu on sites that have their own menu. On a video, such as one on X, it has Download Video.
 
 ### Hover cards
 
@@ -155,7 +155,7 @@ A tab with a Peek shows the Peek's icon at the end of its row. Hover over that i
 - **Cookie banners**: Rise closes cookie banners for you. Turn this off in View → Page Options.
 - **Site permissions**: Rise asks before a site can use your camera, microphone or location, send notifications, download several files, read your clipboard, or connect to devices on your network or apps on your Mac. A card opens below the icon in the page bar, with a picture of what the site gets. **Allow** stays for that site. Right-click Allow for **Allow This Time**, which stops when you close the site's last tab, go to a different site or quit Rise. **Don't Allow** refuses this one request, but Rise remembers it for your network and your Mac, because sites ask for those each time they load. Change an answer in the site controls. Press ⌥⌘Return to allow or ⌥⌘⌫ to deny.
 - **Notifications**: allowed sites, such as Google Chat, show their notifications in Notification Centre.
-- ⭐ **Passkeys**: use Touch ID, security keys such as YubiKeys, password manager extensions, or your phone. Rise asks on a card below the page bar, which shows you where to touch your key and takes its PIN. The card stays with its tab, so you can look something up and come back.
+- ⭐ **Passkeys**: use Touch ID, security keys such as YubiKeys, password manager extensions, or your phone. Rise asks on a card below the page bar, which shows you where to touch your key and takes its PIN. The card stays with its tab, so you can look something up and come back. If a password manager's extension gets in the way of your security key on a site, turn on Site Settings → Use Security Key First in that page's site controls.
 - ⭐ **Link preloading**: turn on View → Page Options → Preload Links on Hover to load links before you click them. It is off by default.
 
 ### Downloads
