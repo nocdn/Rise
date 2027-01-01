@@ -57,6 +57,11 @@ import WebKit
         return checks
     }
     static func exercise(_ browser: BrowserViewController, folder: URL) async throws -> [String: Bool] {
+        // The keyboards made up below aren't the height to open New Page at from now on.
+        let preferences = SearchKeyboard.preferences, suite = "Rise.AddressSuggestions.Audit"
+        SearchKeyboard.preferences = UserDefaults(suiteName: suite)!
+        SearchKeyboard.preferences.removePersistentDomain(forName: suite)
+        defer { SearchKeyboard.preferences = preferences }
         var checks: [String: Bool] = [:]
         func check(_ name: String, _ condition: Bool) throws {
             checks[name] = condition

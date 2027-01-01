@@ -168,6 +168,10 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
     private(set) var panelExpansion: CGFloat = 0
     /// How much of the window the keyboard covers, which Find's panel sits above.
     private var keyboardHeight: CGFloat = 0
+    /// The same for New Page's panel, which keeps its height while a keyboard comes up in steps.
+    private var searchKeyboard = SearchKeyboard()
+    private var searchKeyboardSettling: Task<Void, Never>?
+    private var searchKeyboardBegan: CFTimeInterval = 0
     private lazy var panelPan = UIPanGestureRecognizer(target: self, action: #selector(dragPanel(_:)))
     let panelMotion = PanelMotion()
     #if DEBUG
@@ -981,6 +985,8 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         }
         pullToReload.layoutGap()
         if bottomBar.isMade(.find) { bottomBar.find.maximumAnswerHeight = maximumAnswerHeight }
+        // Turned on its side, the phone has another keyboard.
+        if isPanelOpen, bottomBar.panel == .search, searchKeyboard.width != view.bounds.width { beginSearchKeyboard() }
         layoutBottomBar()
         // Summarise is laid out for the window it started in.
         if let summarise, summarise.bounds.size != view.bounds.size { summarise.finish() }
@@ -1716,7 +1722,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         // leaving, as when tapped open into a panel, stays put and sinks behind the bar growing over it.
         if let toast, !toast.dismissed { toast.place(above: bottomBar.frame.minY, in: bounds, safeTop: view.safeAreaInsets.top) }
         bottomBar.search.visibleHeight = min(SearchPanel.height, max(SearchPanel.fieldHeight,
-            fullSearchHeight-keyboardHeight-BottomBar.searchTop))
+            fullSearchHeight-searchKeyboardHeight-BottomBar.searchTop))
         // Pages scroll clear of the open bar. Its collapsed strip leaves the inset alone, so the
         // page never resizes as the bar collapses; it just shows more of itself.
         let needed = BottomBar.height(collapsed: false, safeBottom: safeBottom)-safeBottom
@@ -1774,9 +1780,49 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
     /// The fifth row starts at the keyboard edge. Short screens expose fewer rows,
     /// while the scroll view still lets every result move fully above the keyboard.
     private var fullSearchHeight: CGFloat {
-        let desired = keyboardHeight > 0 ? keyboardHeight+BottomBar.searchTop+SearchPanel.height
+        let keyboard = searchKeyboardHeight
+        let desired = keyboard > 0 ? keyboard+BottomBar.searchTop+SearchPanel.height
             : (view.bounds.height*Self.panelHeightFraction).rounded()
         return min(view.bounds.height-view.safeAreaInsets.top-12, desired)
+    }
+
+    private var searchKeyboardHeight: CGFloat { bottomBar.panel == .search ? searchKeyboard.height : keyboardHeight }
+
+    /// Sizes New Page's panel for the usual keyboard, before the one it asks for starts to show.
+    private func beginSearchKeyboard() {
+        searchKeyboardBegan = CACurrentMediaTime()
+        searchKeyboard.begin(width: view.bounds.width)
+        awaitSearchKeyboard(searchKeyboard.change(to: keyboardHeight))
+        RiseLog.note(.panel, "keyboard expected", ["height": Double(searchKeyboard.height), "width": Double(searchKeyboard.width),
+                                                   "panel height": Double(fullSearchHeight)])
+    }
+
+    /// For tuning the above: what the keyboard did since the panel opened, and how far that moved
+    /// the panel, which is 0 each time the height it opened at was right.
+    private func noteSearchKeyboard(_ name: String, panelWas before: CGFloat) {
+        RiseLog.note(.panel, name, ["height": Double(keyboardHeight), "panel for": Double(searchKeyboard.height),
+                                    "panel height": Double(fullSearchHeight), "moved": Double(fullSearchHeight-before),
+                                    "held": searchKeyboard.isHolding, "site search": bottomBar.search.siteSearch != nil,
+                                    "after": (CACurrentMediaTime()-searchKeyboardBegan)*1000])
+    }
+
+    /// Once the keyboard has stopped changing, the panel takes up its height if it isn't the usual
+    /// one, as after switching to another maker's, and keeps it for the next time.
+    private func awaitSearchKeyboard(_ isWhole: Bool) {
+        searchKeyboardSettling?.cancel()
+        searchKeyboardSettling = nil
+        guard isWhole else { return }
+        searchKeyboardSettling = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(SearchKeyboard.patience))
+            guard !Task.isCancelled, let self, isPanelOpen, bottomBar.panel == .search else { return }
+            let held = searchKeyboard.height, panel = fullSearchHeight
+            searchKeyboard.settle(at: keyboardHeight)
+            noteSearchKeyboard("keyboard settled", panelWas: panel)
+            guard searchKeyboard.height != held else { return }
+            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction]) {
+                self.setPanel(self.panelExpansion)
+            }
+        }
     }
 
     private func travel(of panel: BottomBar.Panel) -> CGFloat {
@@ -1850,6 +1896,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         bottomBar.restoreAddress()
         bottomBar.panel = panel
         if panel == .search {
+            beginSearchKeyboard()
             // From the switcher, New Page opens a tab of the kind it shows.
             bottomBar.search.begin(privateBrowsing: privateBrowsing ?? (isTabSwitcherOpen ? switcherMode == .private : isPrivateBrowsing))
             updatePrivacyAppearance(animated: false)
@@ -1899,6 +1946,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         guard isPanelOpen, bottomBar.panel == .menu else { return }
         bottomBar.search.setPrivateBrowsing(isPrivateBrowsing)
         bottomBar.expandAddress(currentTab.addressURL)
+        beginSearchKeyboard()
         settlePanelOpen(alongside: { self.bottomBar.menu.address.alignEditingContents() }) { [weak self] in
             guard let self, isPanelOpen, bottomBar.panel == .search else { return }
             bottomBar.search.finishAddressTransition()
@@ -1915,6 +1963,7 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         bottomBar.endEditingInPanels()
         historyReturnPanel = nil
         isPanelOpen = false
+        awaitSearchKeyboard(false)
         findPageTap.isEnabled = false
         dimming.isUserInteractionEnabled = false
         bottomBar.accessibilityViewIsModal = false
@@ -2191,7 +2240,8 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
         } completion: { _ in PageRecede.settle(self.content) }
     }
 
-    /// Find and compact site search follow the keyboard up and down.
+    /// Find and compact site search follow the keyboard up and down. New Page's panel waits for one
+    /// that's still coming up (`SearchKeyboard`).
     @objc private func keyboardWillChange(_ note: Notification) {
         guard let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,
               let screen = view.window?.screen else { return }
@@ -2207,6 +2257,13 @@ final class BrowserViewController: UIViewController, WKUIDelegate, WKNavigationD
             return
         }
         guard isPanelOpen, [.find, .search, .aiPrompt].contains(bottomBar.panel) else { return }
+        if bottomBar.panel == .search {
+            let before = searchKeyboard.height, panel = fullSearchHeight
+            awaitSearchKeyboard(searchKeyboard.change(to: keyboardHeight))
+            noteSearchKeyboard("keyboard", panelWas: panel)
+            // Animated again at the same height, its opening spring would be cut short.
+            guard bottomBar.search.siteSearch != nil || searchKeyboard.height != before else { return }
+        }
         let overlap = BottomBar.aiPromptKeyboardOverlap(keyboard: keyboardHeight, safeBottom: view.window?.safeAreaInsets.bottom ?? 0)
         let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
         let curve = note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 7

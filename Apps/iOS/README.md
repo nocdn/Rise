@@ -76,7 +76,8 @@ grey rather than black in dark mode, whatever the page, so its buttons and panel
 The app follows the system's light or dark appearance. Tabs, on the left, shows the top of the current page as a
 small square card over a tilted one behind it. New Page, the light grey rounded button in
 the middle, grows the bar into a panel with four suggestion rows above the keyboard
-(71% of the window's height without a software keyboard), with Peek's quick spring:
+(at the height your usual keyboard gives it, kept while a slow one comes up, or 71% of the
+window's height before there's been one), with Peek's quick spring:
 its top corners round as it grows, and the page recedes behind it, dimmed, its corners following
 the screen's own, as far in as the page has moved, so it never looks cut square into them: they
 round the moment the panel starts opening, stay round as the page comes back, and square off

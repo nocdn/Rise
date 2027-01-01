@@ -76,7 +76,7 @@ The input has a fixed left inset and no favicon; result rows retain their favico
 A searchable site's extra row appears and disappears immediately as the query changes,
 like the other suggestions. All rows are 56 pt tall, including single-line searches
 and site searches; link titles and subtitles form a centred group with a slightly tighter gap.
-The search and URL-editing panel fills 73% of the window. The site row uses the same
+The search and URL-editing panel shows four rows above the keyboard. The site row uses the same
 standard iOS typography as other results, its favicon,
 and the primary non-neutral colour from that favicon (with a catalog brand colour
 as a fallback before the image loads). Tapping enters site-search mode;
@@ -92,7 +92,22 @@ animating their widths or recreating them. X exits this mode even when terms are
 the original typed prefix, completion and cursor position alongside the full panel
 and suggestions, and keeps input focus. Its sole haptic comes from
 the bar's touch-down feedback. Compact site search follows keyboard height changes,
-including hardware keyboards. Normal search keeps its 73% panel height.
+including hardware keyboards.
+
+Normal search, and editing an address, open at the height the usual keyboard gives them and keep
+it while one comes up (`SearchKeyboard`), as keyboards arrive in steps: another maker's reports
+only a sliver until its extension loads, and the panel used to drop onto it and rise again. On
+the phone, Apple's reported 325 points and then 301 a third of a second later. Once a keyboard
+has kept one height for a second, that's the height the panel has, remembered for each width of
+window, and the keyboard is then followed directly. Anything under 160 points never counts: it's
+a keyboard on its way, or the bar that goes with a hardware one. Until a keyboard has been seen,
+the panel takes up 71% of the window, so the first opening after installing can move once: 31
+points on the iPhone 14 Pro, whose keyboard reported 75 points and then 328.
+
+The phone's log has each opening's `keyboard expected` (the height it opened for), every `keyboard`
+after it and `keyboard settled`, with how long after opening each was and how far it moved the
+panel. `scripts/ios-logs.py report` has them under New Page's keyboard, a line an opening; 0 points
+moved is right.
 
 ChatGPT, Claude and Gemini offer **Ask** instead of Search (on the Mac, **Ask ChatGPT [Tab]**,
 **Ask Claude [Tab]**, **Ask Gemini [Tab]**). Enter opens a fresh chat in the signed-in web

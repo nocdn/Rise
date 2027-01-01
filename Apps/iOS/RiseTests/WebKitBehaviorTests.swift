@@ -37,8 +37,11 @@ final class WebKitBehaviorTests: XCTestCase {
             XCTAssertLessThan(panel.field.convert(panel.field.bounds, to: browser.view).maxY, keyboard.minY, file: file, line: line)
             XCTAssertLessThanOrEqual(panel.list.bounds.height, SearchPanel.rowHeight*4+SearchPanel.keyboardClearance, file: file, line: line)
         } else {
+            // Tall enough for the keyboard last seen, if there has been one.
+            let usual = SearchKeyboard.usualHeight(forWidth: browser.view.bounds.width)
             XCTAssertEqual(browser.bottomBar.bounds.height,
-                           (browser.view.bounds.height*BrowserViewController.panelHeightFraction).rounded(),
+                           usual > 0 ? usual+BottomBar.searchTop+SearchPanel.height
+                               : (browser.view.bounds.height*BrowserViewController.panelHeightFraction).rounded(),
                            accuracy: 1, file: file, line: line)
         }
     }

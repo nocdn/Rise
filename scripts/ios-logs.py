@@ -184,6 +184,38 @@ def clock(event):
     return datetime.datetime.fromtimestamp(event["t"]).strftime("%a %H:%M:%S")
 
 
+def keyboards(events, top):
+    """New Page's panel against the keyboard, an opening a line: the height it opened for, what the keyboard did, and how far that moved it."""
+    openings, current = [], {}
+    for event in events:
+        if event["name"] == "keyboard expected":
+            current[event["run"]] = {"first": event, "steps": [], "settled": None}
+            openings.append(current[event["run"]])
+        elif event["name"] == "closed":
+            current.pop(event["run"], None)
+        elif event["name"] in ("keyboard", "keyboard settled") and event["run"] in current and "after" in event:
+            own = current[event["run"]]
+            own["steps"].append(event)
+            if event["name"] == "keyboard settled":
+                own["settled"] = event
+    if not openings:
+        return print("  Not opened, or by a build from before this was noted.")
+    moved = [opening for opening in openings if any(abs(step["moved"]) >= 1 for step in opening["steps"])]
+    print(f"  Opened {len(openings)} times; the keyboard moved the panel after it opened in {len(moved)}.")
+    rows = []
+    for opening in openings[-top*2:]:
+        first, steps = opening["first"], opening["steps"]
+        path = []
+        for step in steps:
+            if step["name"] == "keyboard" and (not path or path[-1][0] != step["height"]):
+                path.append((step["height"], step["after"]))
+        rows.append([first["run"], clock(first), f"{first['height']:.0f}" if first["height"] else "not known yet",
+                     " > ".join(f"{height:.0f} @{seconds(after)}" for height, after in path) or "none",
+                     f"{opening['settled']['height']:.0f} @{seconds(opening['settled']['after'])}" if opening["settled"] else "closed first",
+                     " ".join(f"{step['moved']:+.0f}" for step in steps if abs(step["moved"]) >= 1) or "0"])
+    table(rows, ["run", "opened", "sized for", "keyboard", "settled", "panel moved, pt"])
+
+
 def report(folder, args):
     info = json.loads((folder / "info.json").read_text()) if (folder / "info.json").exists() else {}
     events = []
@@ -272,6 +304,9 @@ def report(folder, args):
             groups[f"{event['name']} {event.get('panel', '')}".strip()].append(event["took"])
     table([[name, len(took), seconds(percentile(took, 0.5)), seconds(max(took))] for name, took in sorted(groups.items(), key=lambda entry: -max(entry[1]))[:args.top*2]],
           ["what", "times", "usually", "longest"])
+
+    heading("New Page's keyboard")
+    keyboards(by["panel"], args.top)
 
     heading("Pages")
     finished = [event for event in by["page"] if event["name"] == "finished" and "took" in event]
